@@ -485,6 +485,37 @@ public sealed class ManagedAgentCommandHostTests
     }
 
     [Fact]
+    public void Deploy_Json_CarriesThePromoteAndTheWorkspaceEnvironment()
+    {
+        var operations = new FakeOperations
+        {
+            OnResolveDeploymentAgentType = _ => new DeploymentAgentTypeResult { AgentType = AgentTypes.McsAgent, Source = DeploymentAgentTypeSource.DeploymentRecord },
+            OnManagedAgentDeploy = _ => new ManagedAgentDeployResult
+            {
+                AgentId = "agent-1",
+                DisplayName = "Contoso Agent",
+                DeploymentId = "slot-test",
+                DeploymentName = "test",
+                DeploymentType = "test",
+                Action = ManagedAgentDeployResult.PromoteAction,
+                TargetEnvironmentId = "env-test",
+                WorkspaceEnvironmentId = "env-1",
+                TargetMcsAgentId = "cloud-1",
+                SchemaName = "con_agent",
+                DeployedOn = DateTimeOffset.UnixEpoch,
+            },
+        };
+
+        var (exitCode, stdout, _) = Run(operations, "agent", "deploy", "-aid", "agent-1", "-dn", "test", "--json");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        using var document = JsonDocument.Parse(stdout);
+        Assert.Equal("promote", document.RootElement.GetProperty("action").GetString());
+        Assert.Equal("env-1", document.RootElement.GetProperty("workspaceEnvironmentId").GetString());
+        Assert.Equal("env-test", document.RootElement.GetProperty("targetEnvironmentId").GetString());
+    }
+
+    [Fact]
     public void Show_RendersTheAgentIdAsItsOwnField()
     {
         var operations = new FakeOperations();

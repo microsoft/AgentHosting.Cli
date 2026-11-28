@@ -208,6 +208,21 @@ public sealed class ConnectionReadinessPlannerTests
         Assert.False(ConnectionReadinessPlanner.IsReady([ConnectionReadinessPlanner.Observe(view)]));
     }
 
+    [Theory]
+    [InlineData(true, false, ConnectionReadinessPlanner.Unbound)]
+    [InlineData(false, true, ConnectionReadinessPlanner.Unbound)]
+    [InlineData(false, false, ConnectionReadinessPlanner.Undeclared)]
+    public void Observe_InAnEnvironment_ReportsAnUndeclaredReferenceUndeclaredWhereTheWorkspaceDoesNotStand(bool isDeclared, bool workspaceStandsForEnvironment, string expectedState)
+    {
+        var view = ManagedAgentFixtures.Reference("cr_sql", "shared_sql", null, ManagedAgentFixtures.Candidate("conn-1")) with { IsDeclared = isDeclared };
+
+        var observed = ConnectionReadinessPlanner.Observe(view, workspaceStandsForEnvironment);
+
+        Assert.Equal(expectedState, observed.State);
+        Assert.Null(observed.ConnectionId);
+        Assert.Single(observed.Candidates);
+    }
+
     [Fact]
     public void FromActivation_AnIdentifiedObservation_WinsOverASharedDisplayName()
     {
@@ -311,6 +326,30 @@ public sealed class ConnectionReadinessPlannerTests
 
         Assert.Equal(WorkflowStateCache.Activated, entries["wf-1"]);
         Assert.DoesNotContain("wf-2", entries.Keys);
+    }
+
+    [Fact]
+    public void ForEnvironment_WhenTheWorkspaceStandsForIt_KeepsTheList()
+    {
+        IReadOnlyList<CopilotWorkflowView> workflows = [new() { WorkflowId = "wf-1", DisplayName = "Running", IsActivatedLocally = true }];
+
+        Assert.Same(workflows, WorkflowStateProjection.ForEnvironment(workflows, workspaceStandsForEnvironment: true));
+    }
+
+    [Fact]
+    public void ForEnvironment_WhenTheWorkspaceDoesNotStandForIt_DropsOnlyLocalStates()
+    {
+        IReadOnlyList<CopilotWorkflowView> workflows =
+        [
+            new() { WorkflowId = "wf-1", DisplayName = "Running", FilePath = "workflows/running.yaml", ConnectionReferences = ["cr_teams"], CanEnable = true, IsActivatedLocally = true },
+            new() { WorkflowId = "wf-2", DisplayName = "Drafted", IsActivatedLocally = false },
+            new() { WorkflowId = "wf-3", DisplayName = "Unrecorded" },
+        ];
+
+        var projected = WorkflowStateProjection.ForEnvironment(workflows, workspaceStandsForEnvironment: false);
+
+        Assert.All(projected, workflow => Assert.Null(workflow.IsActivatedLocally));
+        Assert.Equal(workflows.Select(workflow => workflow with { IsActivatedLocally = null }), projected);
     }
 
     [Fact]
@@ -1101,7 +1140,7 @@ public sealed class WorkflowSettlementTests
     [Fact]
     public void NewlyStartable_AWorkflowWhoseActivationIsUnknown_IsStarted()
     {
-        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Cloned", ConnectionReferences = ["cr_teams"] }]);
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Cloned", ConnectionReferences = ["cr_teams"] }], true);
 
         Assert.Equal(["wf-1"], settlement.NewlyStartable([Bound("cr_teams")]).Select(change => change.WorkflowId));
     }
@@ -1109,7 +1148,7 @@ public sealed class WorkflowSettlementTests
     [Fact]
     public void NewlyStartable_AWorkflowTheWorkspaceRecordsAsRunning_IsLeftAlone()
     {
-        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Running", ConnectionReferences = ["cr_teams"], IsActivatedLocally = true }]);
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Running", ConnectionReferences = ["cr_teams"], IsActivatedLocally = true }], true);
 
         Assert.Empty(settlement.NewlyStartable([Bound("cr_teams")]));
     }
@@ -1117,7 +1156,7 @@ public sealed class WorkflowSettlementTests
     [Fact]
     public void NewlyStartable_AWorkflowWithAnUnboundReference_IsNotStarted()
     {
-        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Cloned", ConnectionReferences = ["cr_teams", "cr_sql"] }]);
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Cloned", ConnectionReferences = ["cr_teams", "cr_sql"] }], true);
 
         Assert.Empty(settlement.NewlyStartable([Bound("cr_teams")]));
     }
@@ -1125,13 +1164,89 @@ public sealed class WorkflowSettlementTests
     [Fact]
     public void NewlyStartable_AWorkflowThisRunAlreadyStarted_IsNotStartedAgain()
     {
-        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Cloned", ConnectionReferences = ["cr_teams"] }]);
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Cloned", ConnectionReferences = ["cr_teams"] }], true);
         var requested = settlement.NewlyStartable([Bound("cr_teams")]);
 
         settlement.Record(new CopilotWorkflowActivation { Activated = ["Cloned"] }, requested);
 
         Assert.Empty(settlement.NewlyStartable([Bound("cr_teams")]));
     }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void NewlyStartable_WhenTheWorkspaceDoesNotStandFor_IgnoresItsWorkflowStates(bool workspaceStandsForEnvironment, bool startable)
+    {
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Running", ConnectionReferences = ["cr_teams"], IsActivatedLocally = true }], workspaceStandsForEnvironment);
+
+        Assert.Equal(startable, settlement.NewlyStartable([Bound("cr_teams")]).Any(change => change.WorkflowId == "wf-1"));
+    }
+
+    [Fact]
+    public void Record_WhenTheWorkspaceDoesNotStandFor_KeepsOnlyRequestedWorkflows()
+    {
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Requested" }, new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Unrequested" }], false);
+
+        settlement.Record(Reported(refused: false, ("wf-1", "Requested", true), ("wf-2", "Unrequested", true)), [Start("wf-1")]);
+
+        var activation = settlement.Activation;
+        Assert.Equal(["Requested"], activation.Activated);
+        Assert.Equal(["Requested"], activation.Observed.Keys);
+        Assert.Equal(["wf-1"], activation.ObservedById.Keys);
+    }
+
+    [Fact]
+    public void Record_WhenTheWorkspaceDoesNotStandForAndARequestIsRefused_KeepsOnlyChangedStates()
+    {
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Unchanged", IsActivatedLocally = true }, new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Changed", IsActivatedLocally = false }], false);
+
+        settlement.Record(Reported(refused: true, ("wf-1", "Unchanged", true), ("wf-2", "Changed", true)), [Start("wf-1"), Start("wf-2")]);
+
+        var activation = settlement.Activation;
+        Assert.Equal(["Changed"], activation.Activated);
+        Assert.Equal(["Changed"], activation.Observed.Keys);
+        Assert.Equal(["wf-2"], activation.ObservedById.Keys);
+        Assert.Equal(["Workflow 'Unchanged' could not be activated."], activation.Refused);
+    }
+
+    [Fact]
+    public void Record_WhenTheWorkspaceDoesNotStandForAndNothingIsRefused_KeepsARequestInTheWorkspacesState()
+    {
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Running", IsActivatedLocally = true }], false);
+
+        settlement.Record(Reported(refused: false, ("wf-1", "Running", true)), [Start("wf-1")]);
+
+        var activation = settlement.Activation;
+        Assert.Equal(["Running"], activation.Activated);
+        Assert.True(activation.Observed["Running"]);
+        Assert.True(activation.ObservedById["wf-1"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Record_WhenTheWorkspaceStandsFor_KeepsTheWholeResponse(bool refused)
+    {
+        var settlement = new WorkflowSettlement([new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Unchanged", IsActivatedLocally = true }, new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Unrequested" }], true);
+
+        settlement.Record(Reported(refused, ("wf-1", "Unchanged", true), ("wf-2", "Unrequested", true)), [Start("wf-1")]);
+
+        var activation = settlement.Activation;
+        Assert.Equal(["Unchanged", "Unrequested"], activation.Activated);
+        Assert.Equal(["Unchanged", "Unrequested"], activation.Observed.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["wf-1", "wf-2"], activation.ObservedById.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(refused ? 1 : 0, activation.Refused.Count);
+    }
+
+    private static CopilotWorkflowStateChange Start(string workflowId) => new() { WorkflowId = workflowId, Activate = true };
+
+    private static CopilotWorkflowActivation Reported(bool refused, params (string WorkflowId, string DisplayName, bool Running)[] workflows) => new()
+    {
+        Activated = [.. workflows.Where(workflow => workflow.Running).Select(workflow => workflow.DisplayName)],
+        Refused = refused ? [$"Workflow '{workflows[0].DisplayName}' could not be activated."] : [],
+        Observed = workflows.ToDictionary(workflow => workflow.DisplayName, workflow => workflow.Running, StringComparer.OrdinalIgnoreCase),
+        ObservedById = workflows.ToDictionary(workflow => workflow.WorkflowId, workflow => workflow.Running, StringComparer.OrdinalIgnoreCase),
+    };
 }
 
 public sealed class WorkflowStateCacheTests
@@ -1242,6 +1357,49 @@ public sealed class WorkflowStateCacheTests
 
         Assert.Empty(cache.Read(Workspace, "env-1"));
         Assert.Equal(WorkflowStateCache.Activated, cache.Read(Workspace, "env-2")["SubmitExpense"]);
+    }
+
+    [Fact]
+    public void Write_WhatIsAlreadyRecorded_LeavesTheFileUntouched()
+    {
+        var fileSystem = new FakeCopilotFileSystem();
+        var path = Path.Combine(Workspace, ".mcs/workflow-state.json");
+        fileSystem.Files[path] = "{\"env-1\":{\"SubmitExpense\":1}}";
+
+        Cache(fileSystem).Write(Workspace, "ENV-1", new Dictionary<string, int> { ["submitexpense"] = WorkflowStateCache.Activated });
+
+        Assert.Equal("{\"env-1\":{\"SubmitExpense\":1}}", fileSystem.Files[path]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"env-1\":{\"SubmitExpense\":1},\"env-2\":{}}")]
+    public void WriteOrInvalidate_NothingForAnEnvironmentWithNothingRecorded_WritesNothing(string? content)
+    {
+        var fileSystem = new FakeCopilotFileSystem();
+        var path = Path.Combine(Workspace, ".mcs/workflow-state.json");
+        if (content is not null)
+        {
+            fileSystem.Files[path] = content;
+        }
+        var cache = Cache(fileSystem);
+
+        cache.Write(Workspace, "env-2", new Dictionary<string, int>());
+        cache.Invalidate(Workspace, "env-2");
+
+        Assert.Equal(content, fileSystem.Files.GetValueOrDefault(path));
+    }
+
+    [Fact]
+    public void Write_AChangedStateForARecordedWorkflow_ReplacesIt()
+    {
+        var fileSystem = new FakeCopilotFileSystem();
+        fileSystem.Files[Path.Combine(Workspace, ".mcs/workflow-state.json")] = "{\"env-1\":{\"SubmitExpense\":1}}";
+        var cache = Cache(fileSystem);
+
+        cache.Write(Workspace, "env-1", new Dictionary<string, int> { ["SubmitExpense"] = WorkflowStateCache.Draft });
+
+        Assert.Equal(WorkflowStateCache.Draft, cache.Read(Workspace, "env-1")["SubmitExpense"]);
     }
 
     [Fact]
@@ -1397,17 +1555,12 @@ public sealed class ConnectionConsentLinkTests
 [Collection("CurrentDirectory")]
 public sealed class AgentDeploymentConnectionServiceTests
 {
-    private static AgentDeploymentConnectionService Create(JsonAgentConfigStore store, FakeConnectionPort connections, FakeCopilotCatalogPort? catalog = null, IConnectionConsentFlow? consentFlow = null, IConnectorCatalogPort? connectors = null, WorkflowStateCache? workflowStates = null, IConnectionSelectionPrompt? prompt = null)
+    private static AgentDeploymentConnectionService Create(JsonAgentConfigStore store, FakeConnectionPort connections, FakeCopilotCatalogPort? catalog = null, IConnectionConsentFlow? consentFlow = null, IConnectorCatalogPort? connectors = null, WorkflowStateCache? workflowStates = null, IConnectionSelectionPrompt? prompt = null, FakeCopilotWorkspacePort? workspaces = null)
     {
         var selectionPrompt = prompt ?? new ScriptedSelectionPrompt();
 
         return new(
-            new AgentDeploymentConnectionResolver(
-                ManagedAgentFixtures.AgentResolver(store),
-                ManagedAgentFixtures.Resolver(),
-                ManagedAgentFixtures.Identities(),
-                catalog ?? new FakeCopilotCatalogPort { ResolveReturns = "bot-1" },
-                ManagedAgentFixtures.WorkflowWorkspace()),
+            ManagedAgentFixtures.ConnectionResolver(store, catalog ?? new FakeCopilotCatalogPort { ResolveReturns = "bot-1" }, workspaces, ManagedAgentFixtures.ResolverFor("env-1", "env-test")),
             connections,
             new ConnectionBindingCoordinator(
                 selectionPrompt,
@@ -1420,14 +1573,9 @@ public sealed class AgentDeploymentConnectionServiceTests
             CoreServicesClusterCategory.Prod);
     }
 
-    private static AgentDeploymentConnectionReader Reader(JsonAgentConfigStore store, FakeConnectionPort connections, FakeCopilotCatalogPort? catalog = null, WorkflowStateCache? workflowStates = null) =>
+    private static AgentDeploymentConnectionReader Reader(JsonAgentConfigStore store, FakeConnectionPort connections, FakeCopilotCatalogPort? catalog = null, WorkflowStateCache? workflowStates = null, FakeCopilotWorkspacePort? workspaces = null) =>
         new(
-            new AgentDeploymentConnectionResolver(
-                ManagedAgentFixtures.AgentResolver(store),
-                ManagedAgentFixtures.Resolver(),
-                ManagedAgentFixtures.Identities(),
-                catalog ?? new FakeCopilotCatalogPort { ResolveReturns = "bot-1" },
-                ManagedAgentFixtures.WorkflowWorkspace()),
+            ManagedAgentFixtures.ConnectionResolver(store, catalog ?? new FakeCopilotCatalogPort { ResolveReturns = "bot-1" }, workspaces, ManagedAgentFixtures.ResolverFor("env-1", "env-test")),
             connections,
             workflowStates ?? ManagedAgentFixtures.WorkflowStates(),
             CoreServicesClusterCategory.Prod);
@@ -3551,6 +3699,261 @@ public sealed class AgentDeploymentConnectionServiceTests
                 CancellationToken.None));
 
         Assert.Equal("workflow-activation-failed", failure.ErrorKind);
+    }
+
+    [Fact]
+    public async Task List_ForAnEnvironmentTheWorkspaceDoesNotStandFor_ReportsUnobservedWorkflowsAsUnknown()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Unobserved", CanEnable = true, IsActivatedLocally = true });
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Observed", CanEnable = true, IsActivatedLocally = true });
+        var states = ManagedAgentFixtures.WorkflowStates();
+        states.Write(workspace.Root, "env-test", new Dictionary<string, int> { ["wf-2"] = WorkflowStateCache.Draft });
+
+        var result = await Reader(store, connections, workflowStates: states, workspaces: new FakeCopilotWorkspacePort()).ShowAsync(
+            new AgentDeploymentConnectionShowRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal([WorkflowStateProjection.Unknown, WorkflowStateProjection.Draft], result.Workflows.Select(workflow => workflow.State));
+        Assert.False(result.WorkflowsReady);
+    }
+
+    [Fact]
+    public async Task List_ForAnEnvironmentTheWorkspaceDoesNotStandFor_ReadsUnderAnOverlay()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort { OverlayActive = () => workspaces.OverlayActive };
+
+        await Reader(store, connections, workspaces: workspaces).ShowAsync(
+            new AgentDeploymentConnectionShowRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal([true], connections.OverlayStates);
+        Assert.Equal([workspace.Root], connections.Directories);
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+    }
+
+    [Theory]
+    [InlineData("dev", WorkflowStateProjection.Activated)]
+    [InlineData("test", WorkflowStateProjection.Unknown)]
+    public async Task List_ForAnUnconnectedWorkspace_TrustsItsRecordOnlyAtHome(string deploymentName, string expectedState)
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Running", CanEnable = true, IsActivatedLocally = true });
+
+        var result = await Reader(store, connections, workspaces: new FakeCopilotWorkspacePort { WorkspaceExists = false }).ShowAsync(
+            new AgentDeploymentConnectionShowRequest { AgentId = "agent-1", DeploymentName = deploymentName },
+            CancellationToken.None);
+
+        Assert.Equal(expectedState, Assert.Single(result.Workflows).State);
+    }
+
+    [Fact]
+    public async Task List_ForAnEnvironmentTheWorkspaceDoesNotStandFor_ReportsAnUndeclaredReferenceUndeclared()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { IsDeclared = false });
+
+        var result = await Reader(store, connections, workspaces: new FakeCopilotWorkspacePort()).ShowAsync(
+            new AgentDeploymentConnectionShowRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal(ConnectionReadinessPlanner.Undeclared, Assert.Single(result.Connections).State);
+    }
+
+    [Fact]
+    public async Task List_ForTheEnvironmentTheWorkspaceStandsFor_ReadsAndRecordsAsToday()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort { OverlayActive = () => workspaces.OverlayActive };
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Running", CanEnable = true, IsActivatedLocally = true });
+
+        var result = await Reader(store, connections, workspaces: workspaces).ShowAsync(
+            new AgentDeploymentConnectionShowRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Equal([false], connections.OverlayStates);
+        Assert.Empty(workspaces.Overlays);
+        Assert.Equal(WorkflowStateProjection.Activated, Assert.Single(result.Workflows).State);
+    }
+
+    [Fact]
+    public async Task Update_ForAnEnvironmentTheWorkspaceDoesNotStandFor_RunsSyncUnderAnOverlay()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort { OverlayActive = () => workspaces.OverlayActive };
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_office", "shared_office365", null, ManagedAgentFixtures.Candidate("conn-1")));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Escalate", ConnectionReferences = ["cr_office"], CanEnable = true });
+        connections.ActivatedWorkflows.Add("Escalate");
+        var states = ManagedAgentFixtures.WorkflowStates();
+
+        await Create(store, connections, workflowStates: states, workspaces: workspaces).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "test", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Equal(1, connections.BindCalls);
+        Assert.Equal(1, connections.ActivateCalls);
+        Assert.All(connections.Directories, directory => Assert.Equal(workspace.Root, directory));
+        Assert.All(connections.OverlayStates, Assert.True);
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+        Assert.Equal(new KeyValuePair<string, int>("wf-1", WorkflowStateCache.Activated), Assert.Single(states.Read(workspace.Root, "env-test")));
+        Assert.Empty(states.Read(workspace.Root, "env-1"));
+    }
+
+    [Fact]
+    public async Task Update_ForAnEnvironmentTheWorkspaceDoesNotStandFor_StartsAWorkflowTheWorkspaceRuns()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_office", "shared_office365", "conn-existing"));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Escalate", ConnectionReferences = ["cr_office"], CanEnable = true, IsActivatedLocally = true });
+
+        await Create(store, connections, workspaces: new FakeCopilotWorkspacePort()).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "test", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Equal(["wf-1"], connections.StateChanges.Select(change => change.WorkflowId));
+    }
+
+    [Fact]
+    public async Task Update_ForAnEnvironmentTheWorkspaceDoesNotStandFor_RecordsOnlyTheWorkflowsItAskedAbout()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_office", "shared_office365", "conn-existing"));
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_sql", "shared_sql", boundConnectionId: null));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Requested", ConnectionReferences = ["cr_office"], CanEnable = true });
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Unrequested", ConnectionReferences = ["cr_sql"], IsActivatedLocally = true });
+        connections.ActivatedWorkflows.AddRange(["Requested", "Unrequested"]);
+        var states = ManagedAgentFixtures.WorkflowStates();
+
+        var result = await Create(store, connections, workflowStates: states, workspaces: new FakeCopilotWorkspacePort()).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "test", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Equal(["wf-1"], connections.StateChanges.Select(change => change.WorkflowId));
+        Assert.Equal(new KeyValuePair<string, int>("wf-1", WorkflowStateCache.Activated), Assert.Single(states.Read(workspace.Root, "env-test")));
+        Assert.Equal(WorkflowStateProjection.Unknown, result.Workflows.Single(workflow => workflow.WorkflowId == "wf-2").State);
+    }
+
+    [Fact]
+    public async Task Update_ForAnEnvironmentTheWorkspaceDoesNotStandFor_DoesNotRecordARequestTheServiceSkipped()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_office", "shared_office365", "conn-existing"));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Skipped", ConnectionReferences = ["cr_office"], CanEnable = true, IsActivatedLocally = true });
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Started", ConnectionReferences = ["cr_office"], CanEnable = true, IsActivatedLocally = false });
+        connections.ActivatedWorkflows.AddRange(["Skipped", "Started"]);
+        connections.RefusedWorkflows.Add("Workflow 'Skipped' was skipped because a connection it uses is not bound.");
+        var states = ManagedAgentFixtures.WorkflowStates();
+
+        var result = await Create(store, connections, workflowStates: states, workspaces: new FakeCopilotWorkspacePort()).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "test", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Equal(["wf-1", "wf-2"], connections.StateChanges.Select(change => change.WorkflowId));
+        Assert.Equal(new KeyValuePair<string, int>("wf-2", WorkflowStateCache.Activated), Assert.Single(states.Read(workspace.Root, "env-test")));
+        Assert.Equal(WorkflowStateProjection.Unknown, result.Workflows.Single(workflow => workflow.WorkflowId == "wf-1").State);
+        Assert.Equal(WorkflowStateProjection.Activated, result.Workflows.Single(workflow => workflow.WorkflowId == "wf-2").State);
+    }
+
+    [Fact]
+    public async Task Update_ForAnEnvironmentTheWorkspaceDoesNotStandFor_LeavesAnUndeclaredReferenceUnbound()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1"), ManagedAgentFixtures.Candidate("conn-2")) with { IsDeclared = false });
+        var prompt = new ScriptedSelectionPrompt();
+        prompt.Choices.Enqueue(new ConnectionSelection(ConnectionSelectionKind.Back));
+
+        var result = await Create(store, connections, prompt: prompt, workspaces: new FakeCopilotWorkspacePort()).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Empty(prompt.Asked);
+        Assert.Empty(connections.Bound);
+        Assert.Equal("cr_teams is used but not declared. Binding it here would declare it only for this command. Bind it for a deployment in env-1, which declares it, and deploy to test again.", Assert.Single(result.Diagnostics));
+        Assert.Equal(ConnectionReadinessPlanner.Undeclared, Assert.Single(result.Connections).State);
+    }
+
+    [Theory]
+    [InlineData("cr_teams", null)]
+    [InlineData(null, "shared_teams")]
+    [InlineData(null, null)]
+    public async Task Update_AConnectionIdForOnlyUndeclaredReferencesInAnEnvironmentTheWorkspaceDoesNotStandFor_IsRefusedWithTheRemedy(string? connectionReference, string? connector)
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { IsDeclared = false });
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => Create(store, connections, workspaces: new FakeCopilotWorkspacePort()).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "test", ConnectionReference = connectionReference, Connector = connector, ConnectionId = "conn-1", NonInteractive = true },
+            CancellationToken.None));
+
+        Assert.Equal("cr_teams is used but not declared. Binding it here would declare it only for this command. Bind it for a deployment in env-1, which declares it, and deploy to test again.", failure.Message);
+        Assert.Equal(0, connections.BindCalls);
+    }
+
+    [Fact]
+    public async Task Update_ForTheEnvironmentTheWorkspaceStandsFor_RunsInPlaceAsToday()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort { OverlayActive = () => workspaces.OverlayActive };
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_office", "shared_office365", "conn-existing"));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Escalate", ConnectionReferences = ["cr_office"], CanEnable = true, IsActivatedLocally = true });
+
+        var result = await Create(store, connections, workspaces: workspaces).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Empty(workspaces.Overlays);
+        Assert.All(connections.OverlayStates, Assert.False);
+        Assert.Empty(connections.StateChanges);
+        Assert.True(result.WorkflowsReady);
     }
 }
 

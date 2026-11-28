@@ -3,6 +3,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.Core.Rendering;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.Copilot;
@@ -29,7 +30,8 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 
     private static WorkspaceValidationException Invalid(params WorkspaceDiagnostic[] diagnostics) =>
         new([.. diagnostics]);

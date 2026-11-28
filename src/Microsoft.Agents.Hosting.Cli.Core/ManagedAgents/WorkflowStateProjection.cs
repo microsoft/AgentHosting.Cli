@@ -107,6 +107,12 @@ public static class WorkflowStateProjection
             : Recorded(workflow)))];
     }
 
+    /// <summary>The workflows as one environment's report sees them, without the workspace's own states when the workspace does not stand for that environment.</summary>
+    /// <param name="workflows">Every workflow the workspace defines.</param>
+    /// <param name="workspaceStandsForEnvironment">Whether the workspace stands for the environment being reported on.</param>
+    /// <returns>The workflows as given, or each without the state the workspace records.</returns>
+    public static IReadOnlyList<CopilotWorkflowView> ForEnvironment(IReadOnlyList<CopilotWorkflowView> workflows, bool workspaceStandsForEnvironment) => workspaceStandsForEnvironment ? workflows : [.. workflows.Select(workflow => workflow with { IsActivatedLocally = null })];
+
     /// <summary>
     /// Falls back to the state the workspace's own copy of the workflow records.
     /// </summary>

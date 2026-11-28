@@ -265,6 +265,7 @@ known, not extra event types. A dash means the field is omitted.
 | Existing MCS agent push sends changes, publication fails | `updated` | `true` | `failed` | - |
 | Existing MCS agent push has no changes, no `--publish` | `updated-nochange` | `false` | `not-requested` | - |
 | Existing MCS agent push has no changes, publication succeeds | `updated-nochange` | `true` | `succeeded` | - |
+| A promote to another environment the service named differently, with `--publish` (14051) | `created` | `true` | `not-reached` | - |
 | New standalone workflow uploaded as draft, no activation requested | `created` | `false` | `not-requested` | `draft` |
 | Standalone workflow updated and automatically activated without `--publish` | `updated` | `false` | `succeeded` | `published` |
 | Workflow replacement succeeds; requested activation is cancelled, last upsert state was draft | `replaced` | `true` | `unknown` | `draft` |

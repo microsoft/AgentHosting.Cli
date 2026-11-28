@@ -25,8 +25,14 @@ Initial request: $ARGUMENTS
   workflows, and updates local deployment records.
 - A dev deployment refuses remote drift unless `--overwrite` is supplied. Test and prod deployments
   overwrite target drift by design even when the switch is omitted.
-- Deploy can reconnect a missing target, adopt an existing agent with the same schema name, create a
-  target agent, or retarget the workspace when the selected deployment points elsewhere.
+- Deploy can reconnect a missing target, adopt an existing agent with the same schema name, or
+  create a target agent. A deploy to the agent's dev deployment always runs in the workspace: it
+  connects a workspace that is not connected, and moves one connected elsewhere back to dev.
+- A deploy to any other environment the workspace is not connected to, such as a test or prod
+  deployment's, leaves the workspace and its `.mcs` as they are (`action: "promote"`), so the
+  workspace stays connected to dev. `--retarget` moves the workspace to that deployment's environment
+  instead. Pass it only when the user asks to move the workspace to test or prod, never to bring it
+  back to dev, which a dev deploy already does.
 - Omitting `--publish` leaves the uploaded content as a draft.
 
 ## Passing values safely
@@ -50,9 +56,9 @@ msagent agent deploy --help
 ```
 
 Pull help must include `--project` and `--agent-id`. Deploy help must include `--project`,
-`--agent-id`, `--deployment-id`, `--publish`, and `--overwrite`. If `msagent` is not found or these
-options are unavailable, tell the user that a current Microsoft Agent Hosting CLI is required and
-stop.
+`--agent-id`, `--deployment-id`, `--publish`, and `--overwrite`, plus `--retarget` when the user asked
+to move the workspace. If `msagent` is not found or these options are unavailable, tell the user that
+a current Microsoft Agent Hosting CLI is required and stop.
 
 When a cloud `mcsAgentId` is supplied, also verify `msagent agent list --help` supports
 `--environment-id`, `--limit`, and `--json`. Stop if this cloud-target lookup is unavailable.
@@ -138,7 +144,12 @@ Before execution, state:
 - that, when the agent is already connected to Copilot Studio, pull updates the local agent and
   connected component collections first;
 - that deploy uploads the agent and connected component collections as a cloud draft;
-- that deploy can create, adopt, reconnect, or retarget the selected deployment's cloud agent;
+- that deploy can create, adopt, or reconnect the selected deployment's cloud agent, and that a deploy
+  to an environment the workspace is not connected to, normally test or prod, leaves the workspace
+  connected to dev unless the user asked for `--retarget`;
+- that `deployment connection update` for that deployment then works from the dev workspace, while
+  declaring or removing connection references (`deployment connection add`,
+  `deployment connection remove --connection-reference`) belongs to the dev deployment;
 - that workflows and local deployment records can be updated;
 - that the agent will not be published.
 
@@ -155,7 +166,8 @@ step 3's `agent show` projection, treat the agent as never-connected when it has
 (no `mcsAgentId`) and the selected deployment has never been pushed. There is nothing to pull from a
 never-deployed agent, and `msagent agent pull` fails with `errorKind: "workspace-disconnected"` in
 that case. When the agent has never been connected, skip the pull and go straight to step 7, whose
-deploy creates and connects the cloud agent.
+deploy creates the cloud agent and, for the dev deployment or with `--retarget`, connects the
+workspace to it.
 
 Otherwise, before every pull, warn that knowledge-file downloads can replace local bytes without
 a merge conflict, including when JSON says `up-to-date`. Never infer safety from a clean Git
@@ -198,8 +210,9 @@ identity changed. Parse authored settings and require the schema to equal the ex
 msagent agent deploy --project '<project-root>' --agent-id '<local-agent-id>' --deployment-id '<deployment-id>' --json --non-interactive
 ```
 
-Do not pass `--publish`, `--schema-name`, or `--overwrite` on the first attempt. Wait for command
-completion and do not retry except under the rules below.
+Do not pass `--publish`, `--schema-name`, or `--overwrite` on the first attempt. Append `--retarget`
+only when the user asked to move the workspace to the selected deployment's environment. Wait for
+command completion and do not retry except under the rules below.
 
 ### 8. Verify and report
 
@@ -212,8 +225,10 @@ Require JSON output with `success: true` and:
 - pushed component, uploaded file, and auxiliary change counts.
 
 Report any warnings without turning them into success. State whether the action pushed, reattached,
-or retargeted the workspace and whether a target agent was created. Confirm that the cloud content
-remains a draft.
+or retargeted the workspace, or promoted the agent while leaving the workspace as it was
+(`promote`), and whether a target agent was created. Report `workspaceEnvironmentId`, the
+environment the workspace is connected to after the deploy (`null` when it is connected to none).
+Confirm that the cloud content remains a draft.
 
 For a supplied cloud target, also require `targetMcsAgentId` to equal the expected `mcsAgentId`
 and `targetEnvironmentId` to equal the expected `environmentId`. A mismatch is a verification

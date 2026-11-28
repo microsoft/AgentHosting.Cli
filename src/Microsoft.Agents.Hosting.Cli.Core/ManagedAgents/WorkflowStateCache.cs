@@ -78,13 +78,18 @@ public sealed class WorkflowStateCache
 
         using var guard = NamedMutexLock.TryAcquire(WriteGuardNamePrefix, workspaceDirectory, _writeGuardPatience);
 
-        var all = new Dictionary<string, Dictionary<string, int>>(ReadAll(workspaceDirectory), StringComparer.OrdinalIgnoreCase)
-        {
-            [environmentId] = states,
-        };
+        var all = new Dictionary<string, Dictionary<string, int>>(ReadAll(workspaceDirectory), StringComparer.OrdinalIgnoreCase);
 
+        if (Holds(all, environmentId, states))
+        {
+            return;
+        }
+
+        all[environmentId] = states;
         _fileSystem.WriteAllText(PathFor(workspaceDirectory), JsonSerializer.Serialize(all, WriteOptions) + "\n");
     }
+
+    private static bool Holds(Dictionary<string, Dictionary<string, int>> all, string environmentId, Dictionary<string, int> states) => all.TryGetValue(environmentId, out var recorded) ? recorded.Count == states.Count && states.All(state => recorded.TryGetValue(state.Key, out var value) && value == state.Value) : states.Count == 0;
 
     /// <summary>
     /// Reads every environment's observations, degrading an unusable file to no observations.

@@ -27,7 +27,14 @@ Initial request: $ARGUMENTS
   collection warnings withhold publish and leave the pushed content as a draft.
 - A dev deployment refuses remote drift unless `--overwrite` is supplied. Test and prod deployments
   overwrite target drift by design even when the switch is omitted.
-- Deploy can reconnect, adopt, create, or retarget the selected deployment's cloud agent.
+- Deploy can reconnect, adopt, or create the selected deployment's cloud agent. A deploy to the
+  agent's dev deployment always runs in the workspace, moving it back to dev when it is connected
+  elsewhere.
+- A deploy to any other environment the workspace is not connected to, such as a test or prod
+  deployment's, leaves the workspace and its `.mcs` as they are (`action: "promote"`), so the
+  workspace stays connected to dev. `--retarget` moves the workspace to that deployment's environment
+  instead. Pass it only when the user asks to move the workspace to test or prod, never to bring it
+  back to dev, which a dev deploy already does.
 - Publish is synchronous. A publish failure does not undo the preceding push.
 
 ## Passing values safely
@@ -51,9 +58,9 @@ msagent agent deploy --help
 ```
 
 Pull help must include `--project` and `--agent-id`. Deploy help must include `--project`,
-`--agent-id`, `--deployment-id`, `--publish`, and `--overwrite`. If `msagent` is not found or these
-options are unavailable, tell the user that a current Microsoft Agent Hosting CLI is required and
-stop.
+`--agent-id`, `--deployment-id`, `--publish`, and `--overwrite`, plus `--retarget` when the user asked
+to move the workspace. If `msagent` is not found or these options are unavailable, tell the user that
+a current Microsoft Agent Hosting CLI is required and stop.
 
 When a cloud `mcsAgentId` is supplied, also verify `msagent agent list --help` supports
 `--environment-id`, `--limit`, and `--json`. Stop if this cloud-target lookup is unavailable.
@@ -135,8 +142,12 @@ Before execution, state:
 - the project, local agent, deployment, stage, and target environment;
 - that pull can overwrite local knowledge files without a merge conflict, and that the verified
   snapshot and reconciliation below are required before uploading any resulting content;
-- that deploy then uploads local content and may create, adopt, reconnect, or retarget the cloud
-  agent;
+- that deploy then uploads local content and may create, adopt, or reconnect the cloud agent, and
+  that a deploy to an environment the workspace is not connected to, normally test or prod, leaves
+  the workspace connected to dev unless the user asked for `--retarget`;
+- that `deployment connection update` for that deployment then works from the dev workspace, while
+  declaring or removing connection references (`deployment connection add`,
+  `deployment connection remove --connection-reference`) belongs to the dev deployment;
 - that eligible workflows and local deployment records can be updated;
 - that the resulting cloud draft will be made live.
 
@@ -193,8 +204,9 @@ environment, cloud ID, and schema; stop if any identity changed.
 msagent agent deploy --project '<project-root>' --agent-id '<local-agent-id>' --deployment-id '<deployment-id>' --publish --json --non-interactive
 ```
 
-Do not pass `--schema-name` or `--overwrite` on the first attempt. Wait for command completion; do
-not add sleeps or a second publish command.
+Do not pass `--schema-name` or `--overwrite` on the first attempt. Append `--retarget` only when the
+user asked to move the workspace to the selected deployment's environment. Wait for command
+completion; do not add sleeps or a second publish command.
 
 ### 8. Verify and report
 
@@ -206,7 +218,8 @@ Require JSON output with `success: true` and:
 - `published: true` and a nonempty `publishedOn`;
 - pushed component, uploaded file, and auxiliary change counts.
 
-Report warnings, the push action, whether a target agent was created, and the published timestamp.
+Report warnings, the push action (`promote` when the workspace was left as it was),
+`workspaceEnvironmentId`, whether a target agent was created, and the published timestamp.
 Claim the agent is live only when `published` is true.
 
 Require `targetEnvironmentId` to equal the selected effective environment. For a supplied cloud

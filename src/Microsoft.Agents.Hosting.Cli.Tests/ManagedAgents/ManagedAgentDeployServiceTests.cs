@@ -527,15 +527,7 @@ public sealed class ManagedAgentDeployServiceTests
         Assert.Contains(result.Warnings, warning => warning.Contains("could not be activated after the push", StringComparison.Ordinal));
     }
 
-    private static RecordingAttachPort Connecting(FakeCopilotWorkspacePort workspaces) =>
-        new()
-        {
-            OnAttachCommand = command =>
-            {
-                workspaces.WorkspaceExists = true;
-                workspaces.EnvironmentIdByDirectory[Path.GetFileName(command.ProjectDirectory)] = command.Environment.EnvironmentId;
-            },
-        };
+    private static RecordingAttachPort Connecting(FakeCopilotWorkspacePort workspaces) => new() { Connects = workspaces };
 
     private static FakeCopilotWorkspacePort Fresh(out FakeCopilotWorkspacePort workspaces, bool connected = false)
     {
@@ -543,15 +535,15 @@ public sealed class ManagedAgentDeployServiceTests
         return workspaces;
     }
 
-    private static (TemporaryWorkspace Workspace, JsonAgentConfigStore Store) Registered(string stage = DeploymentStages.Dev, string environmentId = "env-1", bool withProjectFile = true, bool withDeployment = true, bool classic = false)
+    private static (TemporaryWorkspace Workspace, JsonAgentConfigStore Store) Registered(string stage = DeploymentStages.Dev, string environmentId = "env-1", bool withProjectFile = true, bool withDeployment = true, bool classic = false, string homeEnvironmentId = "env-1")
     {
         var workspace = classic ? TemporaryWorkspace.Classic() : new TemporaryWorkspace(withProjectFile);
         var store = ManagedAgentFixtures.Store();
 
-        store.Add(workspace.Root, ManagedAgentFixtures.Agent());
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent(environmentId: homeEnvironmentId));
         if (withDeployment)
         {
-            store.Add(workspace.Root, ManagedAgentFixtures.Deployment(name: stage, stage: stage, environmentId: environmentId));
+            store.Add(workspace.Root, ManagedAgentFixtures.Deployment(name: stage, stage: stage, environmentId: environmentId) with { HomeEnvironmentId = homeEnvironmentId });
         }
 
         return (workspace, store);
@@ -595,7 +587,7 @@ public sealed class ManagedAgentDeployServiceTests
     [Fact]
     public async Task Deploy_OfACopyHoldingALeftoverCopyManifest_CreatesItsOwnAgentInTheDeploymentsEnvironmentLikeAnyFirstDeploy()
     {
-        var (workspace, store) = Registered(environmentId: "env-test");
+        var (workspace, store) = Registered(environmentId: "env-test", homeEnvironmentId: "env-test");
         using var _ = workspace;
         using var scope = new CurrentDirectoryScope(workspace.Root);
         workspace.AddFile("copy.sync.yaml", $"status: pending\ndestination:\n  schemaName: con_agent\n  agentId: {ManagedAgentFixtures.CopyAgentId}\n  environmentId: env-1\n");
@@ -697,7 +689,7 @@ public sealed class ManagedAgentDeployServiceTests
             ManagedAgentFixtures.AgentNames(),
             new FixedClock(ManagedAgentFixtures.Now));
 
-        var result = await service.DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "prod" }, CancellationToken.None);
+        var result = await service.DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "prod", Retarget = true }, CancellationToken.None);
 
         Assert.Equal("retarget", result.Action);
         Assert.True(attach.LastCommand!.AllowRetarget);
@@ -1603,6 +1595,467 @@ public sealed class ManagedAgentDeployServiceTests
             CancellationToken.None));
 
         Assert.Equal("not-an-mcs-agent", failure.ErrorKind);
+    }
+
+    private static ManagedAgentDeployService CreatePromotion(JsonAgentConfigStore store, FakeCopilotWorkspacePort workspaces, RecordingAttachPort attach, FakeCopilotCatalogPort? catalog = null, WorkflowActivationPass? activation = null)
+    {
+        attach.Connects ??= workspaces;
+
+        return Create(store, workspaces, attach, catalog, activation, environments: ManagedAgentFixtures.ResolverFor("env-1", "env-test", "env-prod"));
+    }
+
+    private static FakeConnectionPort OneRunnableWorkflow(FakeCopilotWorkspacePort workspaces)
+    {
+        var connections = new FakeConnectionPort { OverlayActive = () => workspaces.OverlayActive };
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "11111111-1111-1111-1111-111111111111", DisplayName = "SubmitExpense", CanEnable = true });
+        connections.ActivatedWorkflows.Add("SubmitExpense");
+
+        return connections;
+    }
+
+    [Fact]
+    public async Task Deploy_ToAnotherEnvironment_PromotesUnderAnOverlay()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        bool? overlayDuringAttach = null;
+        var attach = new RecordingAttachPort { OnAttach = () => overlayDuringAttach = workspaces.OverlayActive };
+        var connections = OneRunnableWorkflow(workspaces);
+
+        var result = await CreatePromotion(store, workspaces, attach, activation: ManagedAgentFixtures.ActivationPass(connections)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal(workspace.Root, attach.LastCommand!.ProjectDirectory);
+        Assert.True(attach.LastCommand.AllowRetarget);
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+        Assert.True(overlayDuringAttach);
+        Assert.Equal([true], workspaces.PushOverlayStates);
+        Assert.NotEmpty(connections.OverlayStates);
+        Assert.All(connections.OverlayStates, Assert.True);
+        Assert.Equal(1, connections.ActivateCalls);
+        Assert.Equal("env-1", result.WorkspaceEnvironmentId);
+        Assert.Equal("env-test", result.TargetEnvironmentId);
+        Assert.Equal(["env-test"], workspaces.PushedWorkspaces.Select(pushed => pushed.EnvironmentId));
+        Assert.Equal("env-1", (await workspaces.ReadWorkspaceInfoAsync(workspace.Root, CancellationToken.None)).EnvironmentId);
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("attach")]
+    [InlineData("push")]
+    [InlineData("cancellation")]
+    public async Task Deploy_APromote_EndsItsOverlay(string outcome)
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { PushThrows = outcome == "push" ? new InvalidOperationException("the connection was reset") : null };
+        var attach = new RecordingAttachPort
+        {
+            Throws = outcome switch
+            {
+                "attach" => new InvalidOperationException("the agent could not be created"),
+                "cancellation" => new OperationCanceledException(),
+                _ => null,
+            },
+        };
+
+        var deploy = CreatePromotion(store, workspaces, attach).DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" }, CancellationToken.None);
+
+        if (outcome == "success")
+        {
+            Assert.Equal(ManagedAgentDeployResult.PromoteAction, (await deploy).Action);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => deploy);
+        }
+
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+    }
+
+    [Fact]
+    public async Task Deploy_APromote_RecordsNoWorkflowState()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        var fileSystem = new FakeCopilotFileSystem();
+        var states = ManagedAgentFixtures.WorkflowStates(fileSystem);
+        states.Write(workspace.Root, "env-test", new Dictionary<string, int> { ["11111111-1111-1111-1111-111111111111"] = WorkflowStateCache.Draft });
+        var recorded = fileSystem.Files.ToDictionary();
+        var connections = OneRunnableWorkflow(workspaces);
+
+        await CreatePromotion(store, workspaces, new RecordingAttachPort(), activation: ManagedAgentFixtures.ActivationPass(connections, states)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal(1, connections.ActivateCalls);
+        Assert.Equal(recorded, fileSystem.Files);
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("reattach")]
+    [InlineData("retarget")]
+    public async Task Deploy_InPlace_BeginsNoOverlayAndRecordsWorkflowStates(string expectedAction)
+    {
+        var (workspace, store) = expectedAction == "retarget" ? Registered(DeploymentStages.Test, "env-test") : Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = expectedAction != "reattach" };
+        var states = ManagedAgentFixtures.WorkflowStates();
+        var connections = OneRunnableWorkflow(workspaces);
+
+        var result = await CreatePromotion(store, workspaces, Connecting(workspaces), activation: ManagedAgentFixtures.ActivationPass(connections, states)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = expectedAction == "retarget" ? "test" : "dev", Retarget = expectedAction == "retarget" },
+            CancellationToken.None);
+
+        Assert.Equal(expectedAction, result.Action);
+        Assert.Empty(workspaces.Overlays);
+        Assert.Equal(WorkflowStateCache.Activated, states.Read(workspace.Root, result.TargetEnvironmentId)["11111111-1111-1111-1111-111111111111"]);
+        Assert.Equal(result.TargetEnvironmentId, result.WorkspaceEnvironmentId);
+    }
+
+    [Fact]
+    public async Task Deploy_APromote_RecordsTheDeployAsToday()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var attach = new RecordingAttachPort();
+
+        await CreatePromotion(store, new FakeCopilotWorkspacePort(), attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        var agent = store.List(workspace.Root).Single();
+        var slot = store.Read(workspace.Root).AgentDeployments.Single();
+        Assert.Equal(attach.AgentId, agent.McsAgentId);
+        Assert.Equal("con_agent", agent.McsSchemaName);
+        Assert.Equal(ManagedAgentFixtures.Now, slot.LastDeployedTime);
+        Assert.NotNull(slot.LastDeployedBy);
+    }
+
+    [Fact]
+    public async Task Deploy_APromote_HonoursOverwrite()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        var attach = new RecordingAttachPort { AgentCreated = false };
+
+        var result = await CreatePromotion(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", Overwrite = true },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.True(attach.LastCommand!.OverwriteSharedEnvironmentVariables);
+        Assert.True(workspaces.LastPushOverwrite);
+        Assert.True(workspaces.LastPushOverwriteSharedEnvironmentVariables);
+    }
+
+    [Theory]
+    [InlineData("test", false, true)]
+    [InlineData("test", true, false)]
+    [InlineData("dev", true, true)]
+    public async Task Deploy_ThatFindsTheAgentInTheTarget_NamesTheAdoptionUnlessAPromoteRedeploysItsSlot(string deploymentName, bool deployedBefore, bool namesTheAdoption)
+    {
+        var (workspace, store) = deploymentName == "test" ? Registered(DeploymentStages.Test, "env-test") : Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Update(workspace.Root, store.List(workspace.Root).Single() with { McsSchemaName = "con_agent" });
+        store.Update(workspace.Root, store.Read(workspace.Root).AgentDeployments.Single() with { LastDeployedTime = deployedBefore ? ManagedAgentFixtures.Now : null });
+        var attach = new RecordingAttachPort { AgentId = "22222222-2222-2222-2222-222222222222", AgentCreated = false };
+
+        var result = await CreatePromotion(store, new FakeCopilotWorkspacePort { WorkspaceExists = deploymentName == "test" }, attach, new FakeCopilotCatalogPort { ResolveReturns = "22222222-2222-2222-2222-222222222222" }).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = deploymentName, Overwrite = !deployedBefore },
+            CancellationToken.None);
+
+        Assert.Equal(deploymentName == "test" ? ManagedAgentDeployResult.PromoteAction : "reattach", result.Action);
+        Assert.Equal("22222222-2222-2222-2222-222222222222", attach.LastCommand!.ExpectedAgentId);
+        Assert.Equal(namesTheAdoption, result.Warnings.Any(warning => warning.Contains("adopted rather than duplicated", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Deploy_APromote_NeverAppliesTheConflictGate()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Dev, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("con_greeting"));
+        workspaces.RemoteChanges.Add(CopilotTestFixtures.Change("con_greeting"));
+
+        var result = await CreatePromotion(store, workspaces, new RecordingAttachPort()).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal(1, workspaces.PushCalls);
+    }
+
+    [Fact]
+    public async Task Deploy_APromoteTheServiceRenames_DeletesTheAgentAndStops()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        var attach = new RecordingAttachPort { SchemaNameReturns = "con_renamed" };
+        var catalog = new FakeCopilotCatalogPort();
+        var connections = OneRunnableWorkflow(workspaces);
+        var configuration = File.ReadAllBytes(workspace.ConfigPath);
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => CreatePromotion(store, workspaces, attach, catalog, ManagedAgentFixtures.ActivationPass(connections)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", Publish = true },
+            CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.Deployment.PromoteRenamedAgent, failure.ErrorCode);
+        Assert.Equal("promote-renamed-agent", failure.ErrorKind);
+        Assert.Contains("con_renamed", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("con_agent", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("The new agent was deleted.", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("--retarget", failure.Remediation, StringComparison.Ordinal);
+        Assert.Equal([attach.AgentId], catalog.DeletedAgentIds);
+        Assert.Equal(["env-test"], catalog.DeletedIn);
+        Assert.Equal(0, workspaces.PushCalls);
+        Assert.Equal(0, connections.ReadCalls);
+        Assert.Equal(0, catalog.PublishCalls);
+        Assert.Equal(configuration, File.ReadAllBytes(workspace.ConfigPath));
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deploy_APromoteWhoseRenamedAgentIsNotDeleted_KeepsTheRecord(bool cancelled)
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        var attach = new RecordingAttachPort { SchemaNameReturns = "con_renamed" };
+        var catalog = new FakeCopilotCatalogPort { DeleteThrows = cancelled ? new OperationCanceledException() : new InvalidOperationException("the caller lacks the delete privilege") };
+        var configuration = File.ReadAllBytes(workspace.ConfigPath);
+
+        var deploy = CreatePromotion(store, workspaces, attach, catalog).DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" }, CancellationToken.None);
+
+        if (cancelled)
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => deploy);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => deploy);
+            Assert.Equal(ErrorCodes.Deployment.PromoteRenamedAgent, failure.ErrorCode);
+            Assert.Contains($"It could not be deleted (the caller lacks the delete privilege); delete agent {attach.AgentId} in Copilot Studio.", failure.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(configuration, File.ReadAllBytes(workspace.ConfigPath));
+        Assert.Equal(0, workspaces.PushCalls);
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+    }
+
+    [Fact]
+    public async Task Deploy_APromoteTheServiceOnlyRecases_Proceeds()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var catalog = new FakeCopilotCatalogPort();
+
+        var result = await CreatePromotion(store, new FakeCopilotWorkspacePort(), new RecordingAttachPort { SchemaNameReturns = "CON_AGENT" }, catalog).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal(0, catalog.DeleteCalls);
+    }
+
+    [Fact]
+    public async Task Deploy_APromoteWithAnotherSchemaName_IsRefusedBeforeAnyCloudWrite()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test", classic: true);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        var attach = new RecordingAttachPort();
+        var configuration = File.ReadAllBytes(workspace.ConfigPath);
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => CreatePromotion(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", SchemaName = "foo_other" },
+            CancellationToken.None));
+
+        Assert.Contains("foo_other", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("con_agent", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("--retarget", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, attach.Calls);
+        Assert.Empty(workspaces.Overlays);
+        Assert.Equal(configuration, File.ReadAllBytes(workspace.ConfigPath));
+    }
+
+    [Fact]
+    public async Task Deploy_APromoteWithTheWorkspacesSchemaNameInAnotherCase_Proceeds()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test", classic: true);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+
+        var result = await CreatePromotion(store, new FakeCopilotWorkspacePort(), new RecordingAttachPort()).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", SchemaName = "CON_AGENT" },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+    }
+
+    [Fact]
+    public async Task Deploy_WithRetarget_TakesTheNameTheServiceGives()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var catalog = new FakeCopilotCatalogPort();
+
+        var result = await CreatePromotion(store, new FakeCopilotWorkspacePort(), new RecordingAttachPort { SchemaNameReturns = "con_renamed" }, catalog).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", Retarget = true },
+            CancellationToken.None);
+
+        Assert.Equal("retarget", result.Action);
+        Assert.Equal("con_renamed", store.List(workspace.Root).Single().McsSchemaName);
+        Assert.Equal(0, catalog.DeleteCalls);
+    }
+
+    [Fact]
+    public async Task Deploy_WithRetargetAndAnotherSchemaName_DeploysAsToday()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test", classic: true);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var attach = new RecordingAttachPort();
+
+        var result = await CreatePromotion(store, new FakeCopilotWorkspacePort(), attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", SchemaName = "foo_other", Retarget = true },
+            CancellationToken.None);
+
+        Assert.Equal("retarget", result.Action);
+        Assert.Equal("foo_other", attach.LastCommand!.SchemaName);
+    }
+
+    [Fact]
+    public async Task Deploy_WithRetarget_RetargetsInPlace()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Test, "env-test");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+
+        var result = await CreatePromotion(store, workspaces, Connecting(workspaces)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", Retarget = true },
+            CancellationToken.None);
+
+        Assert.Equal("retarget", result.Action);
+        Assert.Empty(workspaces.Overlays);
+        Assert.Equal("env-test", result.WorkspaceEnvironmentId);
+    }
+
+    [Fact]
+    public async Task Deploy_WithRetargetToTheConnectedEnvironment_Pushes()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort();
+        var attach = new RecordingAttachPort();
+
+        var result = await CreatePromotion(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev", Retarget = true },
+            CancellationToken.None);
+
+        Assert.Equal("push", result.Action);
+        Assert.Equal(0, attach.Calls);
+        Assert.Empty(workspaces.Overlays);
+    }
+
+    [Theory]
+    [InlineData(DeploymentStages.Dev, "env-1", false, "reattach", false, "env-1")]
+    [InlineData(DeploymentStages.Test, "env-test", false, ManagedAgentDeployResult.PromoteAction, true, null)]
+    [InlineData(DeploymentStages.Test, "env-test", true, "reattach", false, "env-test")]
+    public async Task Deploy_AnUnconnectedWorkspace_ConnectsOnlyAtHomeOrWithRetarget(string stage, string environmentId, bool retarget, string expectedAction, bool overlaid, string? expectedWorkspaceEnvironmentId)
+    {
+        var (workspace, store) = Registered(stage, environmentId);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = false };
+
+        var result = await CreatePromotion(store, workspaces, Connecting(workspaces)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = stage, Retarget = retarget },
+            CancellationToken.None);
+
+        Assert.Equal(expectedAction, result.Action);
+        Assert.Equal(overlaid, workspaces.Overlays.Count == 1);
+        Assert.Equal(expectedWorkspaceEnvironmentId, result.WorkspaceEnvironmentId);
+    }
+
+    [Fact]
+    public async Task Deploy_AConnectionNamingNoEnvironment_IsRepairedInPlaceAtHome()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { EnvironmentIdReturns = string.Empty };
+
+        var result = await CreatePromotion(store, workspaces, Connecting(workspaces)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Equal("retarget", result.Action);
+        Assert.Empty(workspaces.Overlays);
+        Assert.Equal("env-1", result.WorkspaceEnvironmentId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deploy_HomeFromAWorkspaceConnectedElsewhere_MovesItBackInPlace(bool retarget)
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { EnvironmentIdReturns = "env-test" };
+        var attach = Connecting(workspaces);
+
+        var result = await CreatePromotion(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev", Retarget = retarget },
+            CancellationToken.None);
+
+        Assert.Equal("retarget", result.Action);
+        Assert.True(attach.LastCommand!.AllowRetarget);
+        Assert.Equal("env-1", result.WorkspaceEnvironmentId);
+        Assert.Empty(workspaces.Overlays);
+    }
+
+    [Fact]
+    public async Task Deploy_FromAWorkspaceConnectedElsewhere_ToAThirdEnvironment_Promotes()
+    {
+        var (workspace, store) = Registered(DeploymentStages.Prod, "env-prod");
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { EnvironmentIdReturns = "env-test" };
+
+        var result = await CreatePromotion(store, workspaces, new RecordingAttachPort()).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "prod" },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal("env-test", result.WorkspaceEnvironmentId);
+        Assert.Equal("env-prod", result.TargetEnvironmentId);
     }
 }
 

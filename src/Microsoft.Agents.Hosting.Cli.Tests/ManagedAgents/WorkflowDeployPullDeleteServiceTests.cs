@@ -418,6 +418,20 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Equal(configuration, File.ReadAllBytes(_workspace.ConfigPath));
     }
 
+    [Fact]
+    public async Task Deploy_WithRetarget_IsRefusedBeforeAnyCloudCall()
+    {
+        Register();
+        var configuration = File.ReadAllBytes(_workspace.ConfigPath);
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => Service().DeployAsync(Request() with { Retarget = true }, CancellationToken.None));
+
+        Assert.Equal("--retarget applies to an MCS agent, whose workspace connects to one environment. A workflow folder is deployed to each deployment's environment without connecting to it. Remove --retarget.", failure.Message);
+        Assert.Empty(_store.Calls);
+        Assert.Equal(0, _connections.ReadCalls);
+        Assert.Equal(configuration, File.ReadAllBytes(_workspace.ConfigPath));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

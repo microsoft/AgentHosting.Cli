@@ -818,6 +818,9 @@ public sealed record ManagedAgentDeployRequest
     /// </summary>
     public bool Overwrite { get; init; }
 
+    /// <summary>Moves the workspace's connection to the deployment's environment when it is connected elsewhere.</summary>
+    public bool Retarget { get; init; }
+
     /// <summary>
     /// The project directory the command acts on. The current directory when omitted.
     /// </summary>
@@ -827,6 +830,9 @@ public sealed record ManagedAgentDeployRequest
 /// <summary>Result of <c>msagent agent deploy</c> on the MCS path.</summary>
 public sealed record ManagedAgentDeployResult : ITextGridRenderable
 {
+    /// <summary>The action a deploy to another environment reports when it leaves the workspace as it is.</summary>
+    public const string PromoteAction = "promote";
+
     /// <summary>Output-envelope schema version.</summary>
     public int SchemaVersion { get; init; } = 1;
 
@@ -848,11 +854,14 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
     /// <summary>The deployment's stage.</summary>
     public required string DeploymentType { get; init; }
 
-    /// <summary>What the deploy did: <c>reattach</c>, <c>push</c>, or <c>retarget</c>.</summary>
+    /// <summary>What the deploy did: <c>push</c>, <c>reattach</c>, <c>retarget</c> or <c>promote</c> for an agent, and <c>create</c>, <c>replace</c> or <c>update</c> for a standalone workflow.</summary>
     public required string Action { get; init; }
 
     /// <summary>The environment the content was pushed to.</summary>
     public required string TargetEnvironmentId { get; init; }
+
+    /// <summary>The environment the agent's workspace is connected to after the deploy, or <see langword="null"/> when it is connected to none.</summary>
+    public string? WorkspaceEnvironmentId { get; init; }
 
     /// <summary>The agent that was deployed to, which is never the clone source.</summary>
     public string? TargetMcsAgentId { get; init; }
@@ -918,6 +927,11 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
                 $"  pushed     {PushedComponentCount + AuxiliaryChangeCount}{(UploadedFileCount > 0 ? $"; {UploadedFileCount} file(s) uploaded" : string.Empty)}",
                 Published ? "  published  yes — the content is live" : "  published  no — the content is a draft. Re-run with --publish to make it live.",
             };
+
+        if (Action == PromoteAction)
+        {
+            lines.Add(WorkspaceEnvironmentId is null ? "  workspace  unchanged; not connected to an environment" : $"  workspace  unchanged; still connected to {WorkspaceEnvironmentId}");
+        }
 
         lines.AddRange(Warnings.Select(warning => $"  warning    {warning}"));
 
