@@ -92,7 +92,7 @@ public sealed class WorkflowSettlement
             _started.Add(change.WorkflowId);
         }
 
-        var confirmed = _workspaceStandsForEnvironment ? activation : Confirmed(activation, requested);
+        var confirmed = WorkflowStateProjection.Confirmed(_workflows, activation, requested, _workspaceStandsForEnvironment);
         _activated.AddRange(confirmed.Activated);
         _refused.AddRange(activation.Refused);
 
@@ -105,23 +105,5 @@ public sealed class WorkflowSettlement
         {
             _observedById[observation.Key] = observation.Value;
         }
-    }
-
-    private CopilotWorkflowActivation Confirmed(CopilotWorkflowActivation activation, IReadOnlyList<CopilotWorkflowStateChange> requested)
-    {
-        var requestedIds = requested.Select(change => change.WorkflowId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var requestedWorkflows = _workflows.Where(workflow => requestedIds.Contains(workflow.WorkflowId)).ToArray();
-        var refused = activation.Refused.Count > 0;
-
-        bool Confirms(CopilotWorkflowView workflow, bool running) => !refused || workflow.IsActivatedLocally != running;
-        bool ConfirmsNamed(string displayName, bool running) => requestedWorkflows.Any(workflow => workflow.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase) && Confirms(workflow, running));
-
-        return new CopilotWorkflowActivation
-        {
-            Activated = [.. activation.Activated.Where(displayName => ConfirmsNamed(displayName, running: true))],
-            Refused = activation.Refused,
-            Observed = activation.Observed.Where(observation => ConfirmsNamed(observation.Key, observation.Value)).ToDictionary(StringComparer.OrdinalIgnoreCase),
-            ObservedById = activation.ObservedById.Where(observation => requestedWorkflows.Any(workflow => workflow.WorkflowId.Equals(observation.Key, StringComparison.OrdinalIgnoreCase) && Confirms(workflow, observation.Value))).ToDictionary(StringComparer.OrdinalIgnoreCase),
-        };
     }
 }

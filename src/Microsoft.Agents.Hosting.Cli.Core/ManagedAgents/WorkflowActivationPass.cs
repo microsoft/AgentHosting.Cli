@@ -47,10 +47,11 @@ public sealed class WorkflowActivationPass
     /// <summary>Activates every eligible draft, and records what the service reported.</summary>
     /// <param name="environment">The environment the deploy targeted.</param>
     /// <param name="workspaceDirectory">The workspace that was pushed.</param>
+    /// <param name="workspaceStandsForEnvironment">Whether the workspace stands for the environment, so its own workflow states and the service's echo of them count.</param>
     /// <param name="recordsWorkflowStates">Whether the pass records workflow states in the workspace.</param>
     /// <param name="cancellationToken">Cancels the pass.</param>
     /// <returns>Warnings naming the workflows that are not running, and the workflows now running.</returns>
-    public async Task<WorkflowActivationOutcome> RunAsync(CopilotEnvironmentContext environment, string workspaceDirectory, bool recordsWorkflowStates, CancellationToken cancellationToken)
+    public async Task<WorkflowActivationOutcome> RunAsync(CopilotEnvironmentContext environment, string workspaceDirectory, bool workspaceStandsForEnvironment, bool recordsWorkflowStates, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(environment);
         environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
@@ -74,21 +75,15 @@ public sealed class WorkflowActivationPass
                 return new WorkflowActivationOutcome { Warnings = [.. Summarize(0, ambiguous.Unresolved)], UnboundConnectionCount = ambiguous.Unresolved.Count };
             }
 
-            var eligible = snapshot.Workflows.Where(workflow => workflow.CanEnable).ToArray();
-
-            var activation = eligible.Length == 0
-                ? new CopilotWorkflowActivation()
-                : await _connections.SetWorkflowStatesAsync(
-                    environment,
-                    workspaceDirectory,
-                    [.. eligible.Select(workflow => new CopilotWorkflowStateChange { WorkflowId = workflow.WorkflowId, Activate = true })],
-                    cancellationToken).ConfigureAwait(false);
+            var requested = snapshot.Workflows.Where(workflow => workflow.CanEnable).Select(workflow => new CopilotWorkflowStateChange { WorkflowId = workflow.WorkflowId, Activate = true }).ToArray();
+            var activation = requested.Length == 0 ? new CopilotWorkflowActivation() : WorkflowStateProjection.Confirmed(snapshot.Workflows, await _connections.SetWorkflowStatesAsync(environment, workspaceDirectory, requested, cancellationToken).ConfigureAwait(false), requested, workspaceStandsForEnvironment);
+            var workflowsForEnvironment = WorkflowStateProjection.ForEnvironment(snapshot.Workflows, workspaceStandsForEnvironment);
 
             confirmedActivated = [.. activation.Activated];
-            workflowStates?.Write(workspaceDirectory, environment.EnvironmentId, WorkflowStateProjection.ToCacheEntries(snapshot.Workflows, activation));
+            workflowStates?.Write(workspaceDirectory, environment.EnvironmentId, WorkflowStateProjection.ToCacheEntries(workflowsForEnvironment, activation));
             return new WorkflowActivationOutcome
             {
-                Warnings = [.. Summarize(NotRunning(snapshot.Workflows, activation), ambiguous.Unresolved).Concat(activation.Refused)],
+                Warnings = [.. Summarize(NotRunning(workflowsForEnvironment, activation), ambiguous.Unresolved).Concat(activation.Refused)],
                 Reported = [.. snapshot.Workflows.Select(workflow => workflow.DisplayName)],
                 UnboundConnectionCount = ambiguous.Unresolved.Count,
                 Activated = activation.Activated,

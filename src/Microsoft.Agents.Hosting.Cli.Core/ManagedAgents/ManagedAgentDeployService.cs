@@ -194,13 +194,13 @@ public sealed class ManagedAgentDeployService
         });
         var deployedOn = _clock.UtcNow;
 
-        var activation = await _workflowActivation.RunAsync(target, workspaceDirectory, overlay is null, cancellationToken).ConfigureAwait(false);
+        var activation = await _workflowActivation.RunAsync(target, workspaceDirectory, workspaceStandsForEnvironment: overlay is null, recordsWorkflowStates: overlay is null, cancellationToken).ConfigureAwait(false);
 
         componentWarnings.AddRange(pushed.Warnings);
         blockers.AddRange(ExceptSupersededWorkflows(componentWarnings, activation.Reported.Count > 0));
         blockers.AddRange(pushed.CollectionWarnings);
         blockers.AddRange(activation.Warnings);
-        RecordDeployedAgent(projectDirectory, agent with { LastDeployedBy = deployedBy, McsAgentId = targetAgentId, McsSchemaName = schemaName }, target.EnvironmentId, deployment.DeploymentName, deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy });
+        RecordDeployedAgent(projectDirectory, agent with { LastDeployedBy = deployedBy, McsAgentId = targetAgentId, McsSchemaName = schemaName }, target.EnvironmentId, deployment.DeploymentName, (deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy }).WithTarget(target, targetAgentId));
 
         var result = new ManagedAgentDeployResult
         {

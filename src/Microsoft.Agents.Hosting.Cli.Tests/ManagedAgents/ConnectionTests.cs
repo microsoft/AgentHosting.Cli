@@ -1249,6 +1249,27 @@ public sealed class WorkflowSettlementTests
     };
 }
 
+public sealed class WorkflowActivationPassTests
+{
+    [Fact]
+    public async Task RunAsync_WhenTheWorkspaceDoesNotStandForTheEnvironment_RecordsAndCountsOnlyWhatTheServiceConfirmed()
+    {
+        var states = ManagedAgentFixtures.WorkflowStates();
+        var connections = new FakeConnectionPort();
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Requested", CanEnable = true });
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-2", DisplayName = "Unrequested", ConnectionReferences = ["cr_teams"], IsActivatedLocally = true });
+        connections.ActivatedWorkflows.AddRange(["Requested", "Unrequested"]);
+
+        var outcome = await ManagedAgentFixtures.ActivationPass(connections, states).RunAsync(ManagedAgentFixtures.EnvironmentContext("env-test"), "/work/agent", workspaceStandsForEnvironment: false, recordsWorkflowStates: true, CancellationToken.None);
+
+        var recorded = Assert.Single(states.Read("/work/agent", "env-test"));
+        Assert.Equal(["Requested"], outcome.Activated);
+        Assert.Equal(["1 workflow is not running. Run `msagent deployment connection update` to see and fix them."], outcome.Warnings);
+        Assert.Equal("wf-1", recorded.Key);
+        Assert.Equal(WorkflowStateCache.Activated, recorded.Value);
+    }
+}
+
 public sealed class WorkflowStateCacheTests
 {
     private const string Workspace = "/work/agent";

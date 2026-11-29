@@ -107,8 +107,9 @@ From `agents[]` and `deployments[]`:
    and ask the user to choose within the supplied constraints.
 
 Confirm that the agent workspace exists and contains `settings.mcs.yml` or `agent.mcs.yml` plus
-`.mcs/conn.json`. If an authored workspace was supplied, require it to match the selected agent's
-workspace. Never silently choose the first agent or deployment.
+`.mcs/conn.json`, unless it is a verified promote-only workspace (step 6). If an authored workspace
+was supplied, require it to match the selected agent's workspace. Never silently choose the first
+agent or deployment.
 
 ### 4. Check authentication
 
@@ -140,8 +141,9 @@ not authorize replacing these target constraints.
 Before execution, state:
 
 - the project, local agent, deployment, stage, and target environment;
-- that pull can overwrite local knowledge files without a merge conflict, and that the verified
-  snapshot and reconciliation below are required before uploading any resulting content;
+- that pull, which step 6 skips only for a verified promote-only workspace, can overwrite local
+  knowledge files without a merge conflict, and that the verified snapshot and reconciliation below
+  are required before uploading any resulting content;
 - that deploy then uploads local content and may create, adopt, or reconnect the cloud agent, and
   that a deploy to an environment the workspace is not connected to, normally test or prod, leaves
   the workspace connected to dev unless the user asked for `--retarget`;
@@ -161,8 +163,19 @@ the word "publish".
 
 ### 6. Pull before deploying
 
-Before every pull, warn that knowledge-file downloads can replace local bytes without a merge
-conflict, even when JSON says `up-to-date`. Do not infer safety from Git status or silence about edits.
+Skip this pull only for a verified promote-only workspace, which earlier deploys reached only by
+promotes, so it is still not connected. Verify, without reading `.mcs/conn.json`, that the agent
+workspace has no `.mcs/conn.json`, that `agent show` reports the agent's `mcsAgentId`, and that no
+deployment of that agent whose effective target environment equals the agent's own `environmentId`
+(its home) has a `lastDeployedTime`, since a deploy there would have connected the workspace. Such a
+workspace has no environment to pull from, so `msagent agent pull` fails with
+`errorKind: "workspace-disconnected"`. Skip the pull and go to step 7 without `--retarget` or a deploy
+to the dev deployment; steps 4 and 5 still apply, including the publication confirmation. If any
+check fails, do not skip the pull.
+
+Otherwise, before every pull, warn that knowledge-file downloads can replace local bytes without a
+merge conflict, even when JSON says `up-to-date`. Do not infer safety from Git status or silence about
+edits.
 Using host file tools or an approved local backup command, capture a byte-for-byte snapshot
 outside the project in private user-owned storage. Include all authored project files, hidden
 and untracked files, binary knowledge payloads, and linked component-collection workspaces.

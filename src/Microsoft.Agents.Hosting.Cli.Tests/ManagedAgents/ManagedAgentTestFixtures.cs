@@ -534,6 +534,16 @@ internal static class ManagedAgentFixtures
         return (new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
     }
 
+    public static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) StaleSelectionResolver(string selectedOrganization, params PowerPlatformEnvironment[] inventory)
+    {
+        var selection = new InMemoryEnvironmentSelectionStore();
+        var profiles = InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant);
+        EnvironmentFixtures.Service(new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1", instanceUrl: selectedOrganization)), selection, profiles).SelectAsync("env-1", CancellationToken.None).GetAwaiter().GetResult();
+        var client = new FakeEnvironmentClient(inventory);
+
+        return (new CopilotEnvironmentResolver(EnvironmentFixtures.Service(client, selection, profiles), PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
+    }
+
     public static ManagedAgentCloneMaterialiser Materialiser(ICopilotWorkspacePort workspaces) =>
         new(workspaces, Identities());
 

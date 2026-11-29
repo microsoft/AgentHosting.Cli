@@ -87,7 +87,7 @@ public sealed class WorkflowDeployService
             _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Unknown });
         }
         var activation = activating
-            ? await _activation.RunAsync(environment, target.WorkspaceRoot, recordsWorkflowStates: true, cancellationToken).ConfigureAwait(false)
+            ? await _activation.RunAsync(environment, target.WorkspaceRoot, workspaceStandsForEnvironment: true, recordsWorkflowStates: true, cancellationToken).ConfigureAwait(false)
             : new WorkflowActivationOutcome();
 
         var running = activating && activation.Activated.Contains(upserted.Workflow.Name, StringComparer.OrdinalIgnoreCase);
@@ -108,7 +108,7 @@ public sealed class WorkflowDeployService
 
         try
         {
-            _deployments.Update(target.ProjectDirectory, deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy });
+            _deployments.Update(target.ProjectDirectory, (deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy }).WithTarget(environment, mcsWorkflowId: upserted.Workflow.WorkflowId.ToString()));
             _agents.Update(target.ProjectDirectory, target.Agent with { LastDeployedBy = deployedBy });
         }
         catch (Exception failure) when (failure is not OperationCanceledException)

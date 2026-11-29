@@ -108,8 +108,8 @@ From `agents[]` and `deployments[]`:
 
 Confirm that the agent workspace exists and contains `settings.mcs.yml` or `agent.mcs.yml`. A
 connected agent also has `.mcs/conn.json`; a never-connected agent (no `mcsAgentId`) has not yet
-created `.mcs/conn.json`, which is expected and routes to step 6's skip and step 7's deploy. Never
-silently choose the first agent or deployment.
+created `.mcs/conn.json`, which is expected and routes to step 6's skip and step 7's deploy, as does
+a verified promote-only workspace (step 6). Never silently choose the first agent or deployment.
 
 ### 4. Check authentication
 
@@ -168,6 +168,15 @@ never-deployed agent, and `msagent agent pull` fails with `errorKind: "workspace
 that case. When the agent has never been connected, skip the pull and go straight to step 7, whose
 deploy creates the cloud agent and, for the dev deployment or with `--retarget`, connects the
 workspace to it.
+
+Also skip it for a verified promote-only workspace, which earlier deploys reached only by promotes, so
+it is still not connected. Verify, without reading `.mcs/conn.json`, that the agent workspace has no
+`.mcs/conn.json`, that `agent show` reports the agent's `mcsAgentId`, and that no deployment of that
+agent whose effective target environment equals the agent's own `environmentId` (its home) has a
+`lastDeployedTime`, since a deploy there would have connected the workspace. Such a workspace has no
+environment to pull from, so `msagent agent pull` fails with `errorKind: "workspace-disconnected"`.
+Skip the pull and go to step 7 without `--retarget` or a deploy to the dev deployment; steps 4 and 5
+still apply. If any check fails, do not skip the pull.
 
 Otherwise, before every pull, warn that knowledge-file downloads can replace local bytes without
 a merge conflict, including when JSON says `up-to-date`. Never infer safety from a clean Git

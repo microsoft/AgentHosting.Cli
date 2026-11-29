@@ -557,6 +557,44 @@ public sealed class JsonAgentConfigStoreTests
 
         Assert.DoesNotContain("mcsAgentId", File.ReadAllText(project.ConfigPath), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ADeploymentsTargetFieldsRoundTrip()
+    {
+        using var project = new TemporaryProject();
+        var store = StoreFixtures.Create();
+        store.Add(project.Root, StoreFixtures.Agent());
+        store.Add(project.Root, StoreFixtures.Deployment() with { DataverseUrl = "https://contoso.crm.dynamics.com/", McsAgentId = "11111111-2222-3333-4444-555555555555", McsWorkflowId = "66666666-7777-8888-9999-000000000000" });
+
+        var text = File.ReadAllText(project.ConfigPath);
+        var deployment = Assert.Single(store.Read(project.Root).AgentDeployments);
+
+        Assert.Contains("\"dataverseUrl\": \"https://contoso.crm.dynamics.com/\"", text, StringComparison.Ordinal);
+        Assert.Contains("\"mcsAgentId\": \"11111111-2222-3333-4444-555555555555\"", text, StringComparison.Ordinal);
+        Assert.Contains("\"mcsWorkflowId\": \"66666666-7777-8888-9999-000000000000\"", text, StringComparison.Ordinal);
+        Assert.Equal("https://contoso.crm.dynamics.com/", deployment.DataverseUrl);
+        Assert.Equal("11111111-2222-3333-4444-555555555555", deployment.McsAgentId);
+        Assert.Equal("66666666-7777-8888-9999-000000000000", deployment.McsWorkflowId);
+    }
+
+    [Fact]
+    public void ADeploymentWithoutTargetFieldsOmitsThemAndStillReads()
+    {
+        using var project = new TemporaryProject();
+        var store = StoreFixtures.Create();
+        store.Add(project.Root, StoreFixtures.Agent());
+        store.Add(project.Root, StoreFixtures.Deployment());
+
+        var text = File.ReadAllText(project.ConfigPath);
+        var deployment = Assert.Single(store.Read(project.Root).AgentDeployments);
+
+        Assert.DoesNotContain("dataverseUrl", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mcsAgentId", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mcsWorkflowId", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(deployment.DataverseUrl);
+        Assert.Null(deployment.McsAgentId);
+        Assert.Null(deployment.McsWorkflowId);
+    }
 }
 
 public sealed class AgentConfigLocatorTests
