@@ -192,6 +192,8 @@ public static class ErrorCodes
         public const int DeploymentInvalidParameterValue = 14046;
         public const int DeploymentChannelConfigurationUnavailable = 14047;
         public const int DeployRecordedNowhereBeforePush = 14050;
+        public const int WorkflowValidationFailed = 14051;
+        public const int WorkflowValidationUnavailable = 14052;
     }
 
     /// <summary>Error identifiers for the Package area (prefix 15).</summary>

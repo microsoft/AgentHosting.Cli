@@ -12,6 +12,7 @@ public sealed class WorkflowDeployService
     private readonly IManagedAgentRegistry _agents;
     private readonly IAgentDeploymentRegistry _deployments;
     private readonly IWorkflowStorePort _workflows;
+    private readonly IWorkflowValidationPort _validation;
     private readonly WorkflowActivationPass _activation;
     private readonly WorkflowStateCache _workflowStates;
     private readonly ManagedAgentPrincipalResolver _principals;
@@ -22,16 +23,18 @@ public sealed class WorkflowDeployService
     /// <param name="agents">The managed-agent table.</param>
     /// <param name="deployments">The deployment table.</param>
     /// <param name="workflows">Uploads the workflow.</param>
+    /// <param name="validation">Requires a valid definition before any deployment writes.</param>
     /// <param name="activation">Binds connections and activates what is eligible.</param>
     /// <param name="workflowStates">Holds what the environment last reported about each workflow.</param>
     /// <param name="principals">Resolves the signed-in operator recorded as the deployer.</param>
     /// <param name="clock">Timestamps the deploy.</param>
-    public WorkflowDeployService(WorkflowProjectResolver resolver, IManagedAgentRegistry agents, IAgentDeploymentRegistry deployments, IWorkflowStorePort workflows, WorkflowActivationPass activation, WorkflowStateCache workflowStates, ManagedAgentPrincipalResolver principals, IClock clock)
+    public WorkflowDeployService(WorkflowProjectResolver resolver, IManagedAgentRegistry agents, IAgentDeploymentRegistry deployments, IWorkflowStorePort workflows, IWorkflowValidationPort validation, WorkflowActivationPass activation, WorkflowStateCache workflowStates, ManagedAgentPrincipalResolver principals, IClock clock)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _agents = agents ?? throw new ArgumentNullException(nameof(agents));
         _deployments = deployments ?? throw new ArgumentNullException(nameof(deployments));
         _workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
+        _validation = validation ?? throw new ArgumentNullException(nameof(validation));
         _activation = activation ?? throw new ArgumentNullException(nameof(activation));
         _workflowStates = workflowStates ?? throw new ArgumentNullException(nameof(workflowStates));
         _principals = principals ?? throw new ArgumentNullException(nameof(principals));
@@ -59,6 +62,9 @@ public sealed class WorkflowDeployService
         {
             await _workflows.RequireNoUnpulledChangesAsync(environment, target.WorkspaceRoot, cancellationToken).ConfigureAwait(false);
         }
+
+        var validation = await _validation.ValidateAsync(environment, target.WorkspaceRoot, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
 
         _workflowStates.Invalidate(target.WorkspaceRoot, environment.EnvironmentId);
 
@@ -103,7 +109,7 @@ public sealed class WorkflowDeployService
             UnboundConnectionCount = reportedByActivation ? activation.UnboundConnectionCount : upserted.UnboundConnectionReferences.Count,
             PushedComponentCount = 1,
             DeployedOn = deployedOn,
-            Warnings = [.. DeclaredConnectionReferenceWarnings(upserted.CreatedConnectionReferences), .. PushWarnings(upserted, running), .. activation.Warnings, .. (reportedByActivation ? [] : UnboundConnectionReferenceWarnings(upserted))],
+            Warnings = [.. validation.Warnings, .. DeclaredConnectionReferenceWarnings(upserted.CreatedConnectionReferences), .. PushWarnings(upserted, running), .. activation.Warnings, .. (reportedByActivation ? [] : UnboundConnectionReferenceWarnings(upserted))],
         };
     }
 

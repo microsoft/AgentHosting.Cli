@@ -12,6 +12,7 @@ public sealed class WorkflowDeployServiceTests : IDisposable
 {
     private readonly TemporaryWorkspace _workspace = new(withProjectFile: false);
     private readonly FakeWorkflowStorePort _store = new();
+    private readonly FakeWorkflowValidationPort _validation = new();
     private readonly FakeConnectionPort _connections = new();
     private readonly FakeCopilotFileSystem _fileSystem = new();
     private readonly JsonAgentConfigStore _config = ManagedAgentFixtures.Store();
@@ -25,6 +26,7 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         _config,
         _config,
         _store,
+        _validation,
         ManagedAgentFixtures.ActivationPass(_connections, States()),
         States(),
         ManagedAgentFixtures.Principals(),
@@ -65,6 +67,101 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Equal(workflowId.ToString(), result.McsWorkflowId);
         Assert.Equal(AgentTypes.McsWorkflow, result.AgentType);
         Assert.Contains($"upsert:{workflowId}", _store.Calls);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RejectedValidationStopsBeforeUploadActivationCacheInvalidationAndHistory(bool publish, bool overwrite)
+    {
+        var workflowId = Register();
+        States().Write(_workspace.Root, "env-1", new Dictionary<string, int> { [workflowId.ToString()] = 1 });
+        var configPath = new AgentConfigLocator().ConfigFilePath(_workspace.Root);
+        var before = File.ReadAllText(configPath);
+        var failure = WorkflowValidationException.Rejected("The designer graph exceeds the supported nesting limit.");
+        _validation.OnValidate = (_, _, _) => Task.FromException(failure);
+
+        var actual = await Assert.ThrowsAsync<WorkflowValidationException>(() =>
+            Service().DeployAsync(Request(publish: publish, overwrite: overwrite), CancellationToken.None));
+
+        Assert.Same(failure, actual);
+        Assert.Single(_validation.Calls);
+        Assert.DoesNotContain(_store.Calls, call => call.StartsWith("upsert:", StringComparison.Ordinal));
+        Assert.Empty(_store.Cloud);
+        Assert.Equal(0, _connections.ReadCalls);
+        Assert.Equal(1, States().Read(_workspace.Root, "env-1")[workflowId.ToString()]);
+        Assert.Equal(before, File.ReadAllText(configPath));
+    }
+
+    [Fact]
+    public async Task UnavailableValidationCannotBeTreatedAsSuccess()
+    {
+        Register();
+        _validation.OnValidate = (_, _, _) => Task.FromException(
+            WorkflowValidationException.Unavailable("The service returned no validity verdict."));
+
+        await Assert.ThrowsAsync<WorkflowValidationException>(() =>
+            Service().DeployAsync(Request(overwrite: true), CancellationToken.None));
+
+        Assert.Empty(_store.Cloud);
+        Assert.Equal(0, _connections.ReadCalls);
+        Assert.Null(Assert.Single(((IAgentDeploymentRegistry)_config).List(_workspace.Root)).LastDeployedTime);
+    }
+
+    [Fact]
+    public async Task SuccessfulValidationPrecedesUploadAndUsesTheSelectedDeployment()
+    {
+        Register();
+        ((IAgentDeploymentRegistry)_config).Add(_workspace.Root,
+            WorkflowFixtures.Deployment(deploymentName: "testwf", deploymentId: "dep-2", environmentId: "env-2"));
+        _validation.OnValidate = (environment, workspaceRoot, _) =>
+        {
+            Assert.Equal("env-2", environment.EnvironmentId);
+            Assert.Equal(_workspace.Root, workspaceRoot);
+            Assert.NotNull(environment.Context);
+            Assert.NotNull(environment.ResourcePrincipal);
+            Assert.Empty(_store.Cloud);
+            Assert.Equal(0, _connections.ReadCalls);
+            return Task.CompletedTask;
+        };
+
+        var result = await Service().DeployAsync(Request() with { DeploymentName = "testwf" }, CancellationToken.None);
+
+        Assert.Single(_validation.Calls);
+        Assert.Equal("env-2", result.TargetEnvironmentId);
+        Assert.Single(_store.Cloud);
+    }
+
+    [Fact]
+    public async Task ValidationWarningsAndGraphLimitationsReachDeploymentOutput()
+    {
+        Register();
+        _validation.Outcome = new() { Warnings = ["Backend warning.", "Studio designer-graph recompilation was not verified."] };
+
+        var result = await Service().DeployAsync(Request(), CancellationToken.None);
+
+        Assert.All(_validation.Outcome.Warnings, warning => Assert.Contains(warning, result.Warnings));
+        Assert.Contains(result.ToTextLines(), line => line.Contains("Studio designer-graph recompilation was not verified.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CancellationAfterValidationStillPreventsUpload()
+    {
+        Register();
+        using var cancellation = new CancellationTokenSource();
+        _validation.OnValidate = (_, _, _) =>
+        {
+            cancellation.Cancel();
+            return Task.CompletedTask;
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Service().DeployAsync(Request(), cancellation.Token));
+
+        Assert.Empty(_store.Cloud);
+        Assert.Equal(0, _connections.ReadCalls);
     }
 
     [Fact]

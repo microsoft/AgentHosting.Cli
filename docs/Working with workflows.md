@@ -100,6 +100,60 @@ deployment checks do not authorize connector execution or agent publication.
 
 A standalone workflow is a cloud flow registered on its own, not as a component of an agent.
 
+### Mandatory pre-deployment validation
+
+Every standalone workflow deploy first calls the target environment's FlowRP
+`checkFlowAlerts?agentValidations=true&api-version=2024-10-01` endpoint.
+Validation happens before connection-reference provisioning, workflow upload,
+activation, state-cache invalidation, and deployment-history updates, including
+draft deploys and deploys using `--overwrite`. There is no bypass flag. Regular
+agent deployments and their attached workflows are unchanged.
+
+The request contains the complete `properties.definition`, including trigger
+designer graphs and `nodeActionMapping`, rather than the enclosing client-data
+document. Source-environment connection IDs are removed using the same Sync
+normalization as upload. The checker reads the intended local definition, not the
+last saved remote definition. A first deployment uses the `flows/new` validation
+route without creating a placeholder workflow. Existing flows use their workflow ID.
+The CLI never applies returned repairs, provisions connections during validation,
+or strips designer metadata to pass a check.
+
+The adapter supports public-cloud Production, PreProd, and Test routing using the
+deployment's captured user profile, tenant, ring, and environment. It uses the
+CLI application's PowerApps service credentials (`https://api.bap.microsoft.com`
+in the public cloud), not the temporary Azure CLI application used for API
+experiments. Token acquisition is silent; deploy does not open a sign-in window.
+Resolve application consent or sign-in requirements separately.
+
+An HTTP success status is not a validity verdict. Nonempty `errors` stop deployment
+with error `14051`; backend warnings appear in the deployment result. Unavailable
+validation, non-success HTTP responses, timeouts, or missing/malformed `errors`
+and `warnings` arrays stop deployment with error `14052`. Authentication failures
+retain their normal authentication errors. This check does not execute the
+workflow or its connectors, and it does not establish runtime correctness.
+
+Local workflow files are rechecked after validation; edits made while it is
+pending require a retry. Validation and upload are separate operations, not an
+atomic transaction. Avoid editing project files or target bindings during deploy.
+
+**Studio graph compilation is a separate boundary.** A shallow executable definition
+can accompany a designer graph whose terminating guards and later loops compile
+to deeper nesting. The checker response does not attest that Studio recompiled
+that graph. For graph-bearing definitions, deployment output therefore explicitly
+warns that Studio designer-graph recompilation was not verified, even if FlowRP
+accepted the executable definition and activation succeeded. The CLI does not
+silently flatten the graph or remove validation guards.
+
+A validation-only service experiment caught a nesting violation with
+`checkFlowAlerts` using `api-version=2024-10-01`: HTTP 200 contained a
+`DefinitionValidation` error naming an action at level 9, above the limit of 8.
+That experiment used temporary Azure CLI credentials and an existing flow; it
+does not prove shipped-client authorization, first-deploy behavior, or rejection
+of a shallow-definition/deep-graph mismatch. Those live contracts must be verified
+separately before claiming full Studio graph compatibility for issue #103.
+
+### Creating and deploying
+
 ```text
 msagent agent create --agent-type MCSWorkflow --agent-name <name> --project <project>
 msagent deployment create --project <project> --deployment-name develop --deployment-type dev

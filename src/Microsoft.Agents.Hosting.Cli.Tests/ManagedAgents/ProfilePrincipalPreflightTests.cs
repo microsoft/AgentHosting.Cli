@@ -132,7 +132,7 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
         var states = ManagedAgentFixtures.WorkflowStates(new FakeCopilotFileSystem());
         var service = new WorkflowDeployService(new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(config),
             new AgentConfigLocator(), environments, new FakeWorkflowWorkspacePort()), config, config, store,
-            ManagedAgentFixtures.ActivationPass(), states, principals, new FixedClock(ManagedAgentFixtures.Now));
+            new FakeWorkflowValidationPort(), ManagedAgentFixtures.ActivationPass(), states, principals, new FixedClock(ManagedAgentFixtures.Now));
 
         await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.DeployAsync(
             new ManagedAgentDeployRequest { Project = _root, AgentId = "wf-1", DeploymentName = "devwf" }, default));

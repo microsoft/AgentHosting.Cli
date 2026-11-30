@@ -223,6 +223,8 @@ mean a change partially completed or its result is uncertain.
 | [14046](ErrorCodes/14046.md) | A Boolean provider or channel setting is not expressed as true or false. |
 | [14047](ErrorCodes/14047.md) | The channel response does not contain a usable configuration. |
 | [14050](ErrorCodes/14050.md) | The agent was created or connected, but its record could not be updated before the push. |
+| [14051](ErrorCodes/14051.md) | Mandatory standalone workflow validation rejected the local definition or FlowRP reported blocking errors. |
+| [14052](ErrorCodes/14052.md) | Mandatory standalone workflow validation could not obtain a complete, authoritative read-only verdict. |
 
 ## Package
 

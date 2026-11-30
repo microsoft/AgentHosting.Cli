@@ -164,6 +164,21 @@ msagent agent list
 msagent agent show
 ```
 
+### Standalone workflow deployment validation
+
+`msagent agent deploy` requires read-only FlowRP `checkFlowAlerts` definition
+validation for every standalone `MCSWorkflow`, including draft deploys and
+`--overwrite`. Backend errors or unavailable validation stop the command before
+upload or activation. Backend warnings appear in deployment output.
+There is no bypass flag; regular agent deployments are unchanged.
+
+Use the deployment's selected user profile with PowerApps service access and
+consent. Public-cloud Production, PreProd, and Test routing are supported.
+Validation does not execute workflows or connectors. For designer-authored
+workflows, output explicitly warns that Studio graph recompilation is unverified:
+an accepted executable definition is not proof that its saved graph will compile
+within Studio's nesting limit.
+
 ### Evaluate an agent
 
 Runs the same Copilot Studio evaluation the maker portal runs, and the results appear there beside

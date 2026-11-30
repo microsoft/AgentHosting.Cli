@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.E2E.Infrastructure;
@@ -36,7 +37,44 @@ public static class SwDeployMatrix
         SwScenario.Make("SW-B18", "a test slot deploys into the second environment only", SwScenario.CrossEnvironment, SafetyTier.Creating, CrossEnvironmentAsync),
         SwScenario.Make("SW-B19", "an inflated definition either deploys whole or is refused with nothing created", SwScenario.Cloud, SafetyTier.Creating, InflatedAsync),
         SwScenario.Make("SW-B21", "a deployed no-op flow actually runs", SwScenario.FlowRun, SafetyTier.Creating, RealRunAsync),
+        SwScenario.Make("SW-B22", "excessive executable nesting is refused before upload or publication", SwScenario.Cloud, SafetyTier.Creating, NestingPreflightAsync),
     ];
+
+    private static async Task NestingPreflightAsync(SwRun run)
+    {
+        var workspace = SwFixtures.Materialize(run, SwShape.NoConnection, activated: true);
+        var document = JsonNode.Parse(await File.ReadAllTextAsync(workspace.DefinitionPath, run.Token).ConfigureAwait(false))!;
+        var nested = new JsonObject
+        {
+            ["ahe2e_Nesting_leaf"] = new JsonObject { ["type"] = "Compose", ["inputs"] = "preflight-only", ["runAfter"] = new JsonObject() },
+        };
+        for (var depth = 10; depth >= 1; depth--)
+        {
+            nested = new JsonObject
+            {
+                [$"ahe2e_Guard_{depth}"] = new JsonObject
+                {
+                    ["type"] = "If",
+                    ["expression"] = new JsonObject { ["equals"] = new JsonArray(true, true) },
+                    ["runAfter"] = new JsonObject(),
+                    ["actions"] = nested,
+                    ["else"] = new JsonObject { ["actions"] = new JsonObject() },
+                },
+            };
+        }
+        document["properties"]!["definition"]!["actions"]!["ahe2e_Guard_1"] = nested["ahe2e_Guard_1"]!.DeepClone();
+        await File.WriteAllTextAsync(workspace.DefinitionPath, document.ToJsonString(), run.Token).ConfigureAwait(false);
+        await SwSteps.InitAsync(run, workspace).ConfigureAwait(false);
+        await SwSteps.SlotAsync(run, workspace).ConfigureAwait(false);
+        var before = SwChecks.Snapshot(workspace.ProjectDirectory);
+
+        var result = await SwSteps.RawDeployAsync(run, workspace, SwSteps.Slot, null, ["--publish"]).ConfigureAwait(false);
+
+        run.ExpectFailure(result, ExitCodes.Usage, "workflow-validation-failed", "the checker blocks excessive nesting before publication", reference: "#103");
+        run.Expect(result.Output.Contains("nest", StringComparison.OrdinalIgnoreCase), "the diagnostic identifies nesting", "a nesting finding", SwRun.Tail(result), reference: "#103");
+        SwChecks.ExpectUnchanged(run, before, workspace.ProjectDirectory, "rejected validation preserves the workspace and deployment history", reference: "#103");
+        await SwChecks.ExpectCloudAbsentAsync(run, workspace.WorkflowId, "rejected validation creates no remote workflow", reference: "#103").ConfigureAwait(false);
+    }
 
     private static Scenario Matrix(string id, string title, Cell cell, bool smoke = false) =>
         SwScenario.Make(id, title, SwScenario.Cloud, SafetyTier.Creating, run => MatrixAsync(run, cell), smoke);

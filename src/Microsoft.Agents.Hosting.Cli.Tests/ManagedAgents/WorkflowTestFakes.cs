@@ -23,7 +23,8 @@ internal static class WorkflowFixtures
         return id;
     }
 
-    public static ManagedAgentRecord Record(string agentId = "wf-1", string displayName = "WF Hook 2", string environmentId = "env-1", string? workflowId = "11111111-2222-3333-4444-555555555555", string agentLocation = AgentConfigLocator.CurrentDirectoryLocation) => new()    {
+    public static ManagedAgentRecord Record(string agentId = "wf-1", string displayName = "WF Hook 2", string environmentId = "env-1", string? workflowId = "11111111-2222-3333-4444-555555555555", string agentLocation = AgentConfigLocator.CurrentDirectoryLocation) => new()
+    {
         AgentId = agentId,
         DisplayName = displayName,
         AgentType = AgentTypes.McsWorkflow,
@@ -107,6 +108,25 @@ internal sealed class FakeWorkflowWorkspacePort : IWorkflowWorkspacePort
     public bool IsProjectFolder(string folderName) => new CopilotStudio.WorkflowWorkspaceAdapter().IsProjectFolder(folderName);
 
     public string ProjectFolderName(string displayName) => new CopilotStudio.WorkflowWorkspaceAdapter().ProjectFolderName(displayName);
+}
+
+internal sealed class FakeWorkflowValidationPort : IWorkflowValidationPort
+{
+    public List<(CopilotEnvironmentContext Environment, string WorkspaceRoot, CancellationToken CancellationToken)> Calls { get; } = [];
+
+    public Func<CopilotEnvironmentContext, string, CancellationToken, Task>? OnValidate { get; set; }
+
+    public WorkflowValidationOutcome Outcome { get; set; } = new();
+
+    public async Task<WorkflowValidationOutcome> ValidateAsync(CopilotEnvironmentContext environment, string workspaceRoot, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Calls.Add((environment, workspaceRoot, cancellationToken));
+
+        if (OnValidate is { } validate)
+            await validate(environment, workspaceRoot, cancellationToken);
+        return Outcome;
+    }
 }
 
 internal sealed class FakeWorkflowStorePort : IWorkflowStorePort
