@@ -252,6 +252,7 @@ public sealed class NumericErrorCodeTests
     [InlineData(typeof(ErrorCodes.Provisioning), 16)]
     [InlineData(typeof(ErrorCodes.CopilotStudio), 17)]
     [InlineData(typeof(ErrorCodes.Evaluation), 18)]
+    [InlineData(typeof(ErrorCodes.Playground), 19)]
     [InlineData(typeof(ErrorCodes.General), 99)]
     public void Catalog_AssignsUniqueCodesWithinTheDocumentedArea(Type area, int prefix)
     {
@@ -285,17 +286,6 @@ public sealed class NumericErrorCodeTests
             Assert.Equal(values.Length, values.Distinct().Count());
             Assert.DoesNotContain(99001, values);
         }
-    }
-
-    [Fact]
-    public void DeploymentUpdate_ReadAndMutationFailuresHaveDifferentCodes()
-    {
-        var read = AgentDeployException.DeploymentUpdateTimedOut("read", "request", false, new TimeoutException());
-        var update = AgentDeployException.DeploymentUpdateTimedOut("update", "request", true, new TimeoutException());
-
-        Assert.NotEqual(RenderCode(read), RenderCode(update));
-        Assert.Equal(14, RenderCode(read) / 1000);
-        Assert.Equal(14, RenderCode(update) / 1000);
     }
 
     [Fact]

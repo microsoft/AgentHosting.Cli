@@ -72,7 +72,6 @@ public static class ErrorCodes
         public const int CloneNotRegistered = 11037;
         public const int CloneNotMaterialised = 11038;
         public const int RecordsSurvivedCloudDelete = 11039;
-        public const int CreationEndpointNotUsable = 11040;
         public const int CreationRedirectRejected = 11041;
         public const int CreationTimedOut = 11042;
         public const int CreationCanceled = 11043;
@@ -158,24 +157,16 @@ public static class ErrorCodes
         public const int DeployIncomplete = 14012;
         public const int DeploymentRecordsEmpty = 14013;
         public const int DeploymentSelectorRequired = 14014;
-        public const int AgentDeployTargetNotConfigured = 14015;
         public const int AgentDeployEndpointNotUsable = 14016;
         public const int AgentDeployPackageReadFailed = 14017;
         public const int AgentDeployPackageEmpty = 14018;
         public const int AgentDeployPackageTooLarge = 14019;
         public const int AgentDeployAgentNotCompatible = 14020;
         public const int AgentDeployResponseMismatch = 14021;
-        public const int AgentDeployDeploymentUpdateResponseMismatch = 14022;
         public const int AgentDeployInvalidResponse = 14023;
-        public const int AgentDeployDeploymentUpdateInvalidResponse = 14024;
         public const int AgentDeployRedirectRejected = 14025;
-        public const int AgentDeployDeploymentUpdateRedirectRejected = 14026;
         public const int AgentDeployTimedOut = 14027;
         public const int AgentDeployTransportFailed = 14028;
-        public const int UpdateTimedOut = 14029;
-        public const int UpdateReadTimedOut = 14030;
-        public const int UpdateTransportFailed = 14031;
-        public const int UpdateReadFailed = 14032;
         public const int AgentDeployServiceRejected = 14033;
         public const int DeploymentNotFound = 14034;
         public const int DeploymentReadFailed = 14035;
@@ -292,6 +283,38 @@ public static class ErrorCodes
         public const int ReplacementConflicted = 18013;
         public const int RunNotIdentified = 18014;
         public const int ReplacementInterrupted = 18015;
+    }
+
+    /// <summary>Error identifiers for the Playground area (prefix 19).</summary>
+    public static class Playground
+    {
+        public const int UnsupportedInvocation = 19001;
+        public const int ToolCheckFailed = 19002;
+        public const int ToolCheckTimedOut = 19003;
+        public const int NodeNotFound = 19004;
+        public const int NodeInvalidVersion = 19005;
+        public const int NodeBelowMinimum = 19006;
+        public const int NodeProbeFailed = 19007;
+        public const int NodeProbeTimedOut = 19008;
+        public const int NpmNotFound = 19009;
+        public const int NpmInvalidVersion = 19010;
+        public const int NpmProbeFailed = 19011;
+        public const int NpmProbeTimedOut = 19012;
+        public const int PrerequisiteUnavailable = 19013;
+        public const int InstallNotAuthorized = 19014;
+        public const int InstallPermissionDenied = 19015;
+        public const int InstallNetworkFailed = 19016;
+        public const int InstallTimedOut = 19017;
+        public const int InstallFailed = 19018;
+        public const int PostVerificationFailed = 19019;
+        public const int InvalidLaunchConfiguration = 19020;
+        public const int StartFailed = 19021;
+        public const int ChildExited = 19022;
+        public const int CleanupFailed = 19023;
+        public const int EndpointDiscoveryFailed = 19024;
+        public const int TargetResolutionFailed = 19025;
+        public const int InvocationFailed = 19026;
+        public const int InstallPromptFailed = 19027;
     }
 
     /// <summary>Error identifiers for the General area (prefix 99).</summary>
