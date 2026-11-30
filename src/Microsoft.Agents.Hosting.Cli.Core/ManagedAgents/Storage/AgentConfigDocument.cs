@@ -239,6 +239,18 @@ public sealed record AgentDeploymentRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EnvironmentId { get; init; }
 
+    /// <summary>The Dataverse organization URL of the environment the slot deploys to, once a command has resolved it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DataverseUrl { get; init; }
+
+    /// <summary>The Copilot Studio agent the slot's environment holds, for an MCS agent that has been deployed there.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? McsAgentId { get; init; }
+
+    /// <summary>The Dataverse workflow the slot's environment holds, for a standalone workflow that has been deployed there.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? McsWorkflowId { get; init; }
+
     /// <summary>The deployment's human-readable name.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DisplayName { get; init; }

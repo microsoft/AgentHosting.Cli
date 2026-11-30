@@ -717,6 +717,46 @@ public sealed class ManagedAgentDeployServiceTests
         Assert.Equal(ManagedAgentFixtures.Now, store.Read(workspace.Root).AgentDeployments[0].LastDeployedTime);
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("https://renamed.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
+    [InlineData(CopilotTestFixtures.DataverseOrganization, "11111111-1111-1111-1111-111111111111")]
+    public async Task Deploy_RecordsTheTargetOrganizationAndTheAttachedAgentOnTheSlot(string? recordedUrl, string? recordedAgentId)
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Update(workspace.Root, store.Read(workspace.Root).AgentDeployments.Single() with { DataverseUrl = recordedUrl, McsAgentId = recordedAgentId });
+        var attach = Connecting(Fresh(out var workspaces));
+
+        await Create(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        var deployment = store.Read(workspace.Root).AgentDeployments.Single();
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
+        Assert.Equal(attach.AgentId, deployment.McsAgentId);
+        Assert.Null(deployment.McsWorkflowId);
+    }
+
+    [Fact]
+    public async Task Deploy_ThatPushesToTheConnectedAgent_RecordsItOnTheSlot()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { AgentIdReturns = "33333333-3333-3333-3333-333333333333" };
+
+        var result = await Create(store, workspaces, Connecting(workspaces)).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        var deployment = store.Read(workspace.Root).AgentDeployments.Single();
+        Assert.Equal("push", result.Action);
+        Assert.Equal("33333333-3333-3333-3333-333333333333", deployment.McsAgentId);
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
+    }
+
     [Fact]
     public async Task Deploy_WhenTheBoundAgentWasDeleted_RebindsInsteadOfPushingAtNothing()
     {
@@ -778,7 +818,7 @@ public sealed class ManagedAgentDeployServiceTests
     }
 
     [Fact]
-    public async Task Deploy_WhenThePushFails_DoesNotRecordTheDeployTime()
+    public async Task Deploy_WhenThePushFails_RecordsNothingOnTheSlot()
     {
         var (workspace, store) = Registered();
         using var _ = workspace;
@@ -790,7 +830,10 @@ public sealed class ManagedAgentDeployServiceTests
             new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" },
             CancellationToken.None));
 
-        Assert.Null(store.Read(workspace.Root).AgentDeployments[0].LastDeployedTime);
+        var deployment = store.Read(workspace.Root).AgentDeployments[0];
+        Assert.Null(deployment.LastDeployedTime);
+        Assert.Null(deployment.DataverseUrl);
+        Assert.Null(deployment.McsAgentId);
     }
 
     [Fact]

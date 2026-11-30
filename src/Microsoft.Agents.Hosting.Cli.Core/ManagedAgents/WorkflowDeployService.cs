@@ -103,7 +103,7 @@ public sealed class WorkflowDeployService
 
         try
         {
-            _deployments.Update(target.ProjectDirectory, deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy });
+            _deployments.Update(target.ProjectDirectory, (deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy }).WithTarget(environment, mcsWorkflowId: upserted.Workflow.WorkflowId.ToString()));
             _agents.Update(target.ProjectDirectory, target.Agent with { LastDeployedBy = deployedBy });
         }
         catch (Exception failure) when (failure is not OperationCanceledException)

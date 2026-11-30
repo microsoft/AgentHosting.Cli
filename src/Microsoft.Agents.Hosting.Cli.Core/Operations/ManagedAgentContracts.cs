@@ -303,6 +303,9 @@ public sealed record ManagedAgentShowResult : ITextGridRenderable
             yield return $"        deploymentType    {deployment.DeploymentType}";
             yield return $"        homeEnvironmentId {deployment.HomeEnvironmentId}";
             yield return $"        environmentId     {TextGrid.DescribeOrDash(deployment.EnvironmentId)}";
+            yield return $"        dataverseUrl      {TextGrid.DescribeOrDash(deployment.DataverseUrl)}";
+            yield return $"        mcsAgentId        {TextGrid.DescribeOrDash(deployment.McsAgentId)}";
+            yield return $"        mcsWorkflowId     {TextGrid.DescribeOrDash(deployment.McsWorkflowId)}";
             yield return $"        createdBy         {TextGrid.DescribePrincipal(deployment.CreatedBy)}";
             yield return $"        lastDeployedBy    {TextGrid.DescribePrincipal(deployment.LastDeployedBy)}";
             yield return $"        lastDeployedTime  {TextGrid.DescribeTimestamp(deployment.LastDeployedTime)}";
@@ -1221,6 +1224,15 @@ public sealed record AgentDeploymentShowResult : ITextGridRenderable
     /// <summary>The agent's home environment.</summary>
     public string? HomeEnvironmentId { get; init; }
 
+    /// <summary>The target environment's Dataverse organization URL, once a command has resolved it.</summary>
+    public string? DataverseUrl { get; init; }
+
+    /// <summary>The Copilot Studio agent the target environment holds, for an MCS agent deployed there.</summary>
+    public string? McsAgentId { get; init; }
+
+    /// <summary>The workflow the target environment holds, for a standalone workflow deployed there.</summary>
+    public string? McsWorkflowId { get; init; }
+
     /// <summary>When the deployment last deployed successfully.</summary>
     public DateTimeOffset? LastDeployedOn { get; init; }
 
@@ -1247,6 +1259,9 @@ public sealed record AgentDeploymentShowResult : ITextGridRenderable
                 ["Stage", DeploymentType],
                 ["Environment", TextGrid.DescribeOrDash(EnvironmentId)],
                 ["Home environment", TextGrid.DescribeOrDash(HomeEnvironmentId)],
+                ["Dataverse URL", TextGrid.DescribeOrDash(DataverseUrl)],
+                ["MCS agent id", TextGrid.DescribeOrDash(McsAgentId)],
+                ["MCS workflow id", TextGrid.DescribeOrDash(McsWorkflowId)],
                 ["Last deployed", TextGrid.DescribeTimestamp(LastDeployedOn)],
                 ["Enabled", IsEnabled ? "yes" : "no"],
                 ["Quarantined", IsQuarantined ? QuarantinedReason ?? "yes" : "no"],

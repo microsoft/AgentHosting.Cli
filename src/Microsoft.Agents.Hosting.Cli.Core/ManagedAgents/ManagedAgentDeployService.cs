@@ -188,7 +188,7 @@ public sealed class ManagedAgentDeployService
         blockers.AddRange(ExceptSupersededWorkflows(componentWarnings, activation.Reported.Count > 0));
         blockers.AddRange(pushed.CollectionWarnings);
         blockers.AddRange(activation.Warnings);
-        RecordDeployedAgent(projectDirectory, agent with { LastDeployedBy = deployedBy, McsAgentId = targetAgentId, McsSchemaName = schemaName }, target.EnvironmentId, deployment.DeploymentName, deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy });
+        RecordDeployedAgent(projectDirectory, agent with { LastDeployedBy = deployedBy, McsAgentId = targetAgentId, McsSchemaName = schemaName }, target.EnvironmentId, deployment.DeploymentName, (deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy }).WithTarget(target, targetAgentId));
 
         var result = new ManagedAgentDeployResult
         {

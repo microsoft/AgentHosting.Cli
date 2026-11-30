@@ -164,11 +164,14 @@ Cloning requires a clone selector, `--mcs-clone-agent-id` or `--mcs-clone-agent-
 `--mcs-clone-environment-id` selects `MCSAgent`. Supply exactly one agent clone selector;
 `--mcs-clone-environment-id` alone is not enough. The clone inherits the source agent's name unless
 `--agent-name` is supplied. The source environment is `--mcs-clone-environment-id`, then
-`--environment-id`, then the active environment. The target/home environment is `--environment-id`
+`--environment-id`, then the active environment, which the clone reads again from the Power Platform
+environment list so its Dataverse URL is current. The target/home environment is `--environment-id`
 when supplied, otherwise the source environment.
 
 Cloning downloads content immediately and registers a `develop` deployment; it does not duplicate the
-cloud agent until deployment. A same-environment clone remains associated with the source agent.
+cloud agent until deployment. A same-environment clone remains associated with the source agent, and its
+`develop` deployment records the source agent as its `mcsAgentId`; every clone's `develop` deployment
+records the target environment's `dataverseUrl`.
 `--schema-name` is rejected in clone mode. `--mcs-agent-type`, `--init-template`, and
 `--initial-prompt` are ignored with warnings because the source supplies the content.
 
@@ -188,7 +191,8 @@ Use explicit `--agent-type MCSWorkflow`. A new workflow requires only a display 
 environment (explicit or active); description is optional. It scaffolds files and a managed record,
 not a cloud flow. A clone requires a non-empty workflow GUID and inherits the source name unless
 overridden. Source/target environment selection follows the agent clone rules above, and a clone
-also registers a `develop` deployment.
+also registers a `develop` deployment, which records the target's `dataverseUrl` and, for a
+same-environment clone, the workflow as its `mcsWorkflowId`.
 
 ```text
 msagent agent create --agent-type MCSWorkflow --name "Approval flow" --project <directory>
@@ -330,8 +334,11 @@ it does not promise a complete tenant inventory when the limit is reached.
 
 Shows the managed-agent records a project holds. The command reads the local configuration and
 contacts nothing. It includes each selected record's deployments and supports both agents and
-standalone workflows. With `AmsFeatures` on, an agent the project holds no record of is read from AMS
-instead (see [AMS code agents](#ams-code-agents-gated)).
+standalone workflows. Each deployment shows its target's `dataverseUrl` and the `mcsAgentId` or
+`mcsWorkflowId` the target holds, with a dash until a command records them (see
+[MCS deployment record fields](Command_Deployment.md#mcs-deployment-record-fields)). With `AmsFeatures`
+on, an agent the project holds no record of is read from AMS instead (see
+[AMS code agents](#ams-code-agents-gated)).
 
 ```text
 msagent agent show [--project <directory>] [--agent-id <id> | --agent-name <name>]
@@ -539,6 +546,10 @@ A deploy that creates the Copilot Studio agent, or connects the project to anoth
 names the agent, and `msagent deployment delete --delete-deployed-mcs-agent` deletes it. A deploy that
 may create the agent first checks the display name in `settings.mcs.yml`: at most 42 characters,
 without `<` or `>`.
+
+After a successful push, or a standalone workflow's upload, the deploy also records on the deployment
+the target environment's `dataverseUrl` and the `mcsAgentId` or `mcsWorkflowId` the target holds,
+replacing a missing or different value. A failed deploy leaves them unchanged.
 
 In the JSON result, `pushedComponentCount` counts only the component changes the push sent and the
 service stored. It leaves out changes to the agent's settings and icon, its component collection

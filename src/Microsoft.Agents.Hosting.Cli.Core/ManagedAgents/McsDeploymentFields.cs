@@ -1,8 +1,9 @@
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 
-/// <summary>Reads the fields an MCS deployment always carries, which are nullable only because a CodeAgent deployment shares the record.</summary>
+/// <summary>Reads and records the fields an MCS deployment carries, which are nullable only because a CodeAgent deployment shares the record.</summary>
 public static class McsDeploymentFields
 {
     /// <summary>The environment an MCS deployment targets, which the store guarantees is present.</summary>
@@ -22,4 +23,20 @@ public static class McsDeploymentFields
 
         return deployment.HomeEnvironmentId ?? throw new InvalidOperationException($"MCS deployment '{deployment.DeploymentId}' has no home environment.");
     }
+
+    /// <summary>Records what the deployment's target confirmed: its Dataverse organization and, when known, the agent or workflow it holds.</summary>
+    /// <param name="deployment">The stored deployment.</param>
+    /// <param name="target">The environment the deployment resolved to.</param>
+    /// <param name="mcsAgentId">The Copilot Studio agent the target holds, or <see langword="null"/> to keep the recorded one.</param>
+    /// <param name="mcsWorkflowId">The workflow the target holds, or <see langword="null"/> to keep the recorded one.</param>
+    /// <returns>The deployment carrying the target's fields.</returns>
+    public static AgentDeploymentRecord WithTarget(this AgentDeploymentRecord deployment, CopilotEnvironmentContext target, string? mcsAgentId = null, string? mcsWorkflowId = null)
+    {
+        ArgumentNullException.ThrowIfNull(deployment);
+        ArgumentNullException.ThrowIfNull(target);
+
+        return deployment with { DataverseUrl = target.DataverseOrganization.GetLeftPart(UriPartial.Authority).ToLowerInvariant() + "/", McsAgentId = CanonicalId(mcsAgentId) ?? deployment.McsAgentId, McsWorkflowId = CanonicalId(mcsWorkflowId) ?? deployment.McsWorkflowId };
+    }
+
+    private static string? CanonicalId(string? id) => string.IsNullOrWhiteSpace(id) ? null : Guid.TryParse(id, out var parsed) ? parsed.ToString("D") : id.Trim();
 }
