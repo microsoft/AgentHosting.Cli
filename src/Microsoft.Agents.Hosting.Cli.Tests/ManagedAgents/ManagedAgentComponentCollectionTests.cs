@@ -136,18 +136,24 @@ public sealed class ManagedAgentComponentCollectionTests
     }
 
     [Theory]
-    [InlineData("./", AgentFolderName, false, "env-1")]
-    [InlineData("../", ".", false, "env-test")]
-    [InlineData("../Linked Agent/", AgentFolderName, true, "env-test")]
-    public async Task Deploy_APromote_SkipsACollectionThatHoldsTheAgentsWorkspace(string declaredDirectory, string collectionFolder, bool linksToTheAgent, string collectionEnvironmentId)
+    [InlineData("./", AgentFolderName, false, false, "env-1")]
+    [InlineData("../", ".", false, false, "env-test")]
+    [InlineData("../Linked Agent/", AgentFolderName, true, false, "env-test")]
+    [InlineData("../Linked Agent/", AgentFolderName, true, true, "env-test")]
+    public async Task Deploy_APromote_SkipsACollectionThatHoldsTheAgentsWorkspace(string declaredDirectory, string collectionFolder, bool linksToTheAgent, bool agentFolderOnDiskInAnotherCase, string collectionEnvironmentId)
     {
         var (workspace, store) = NestedProject(declaredDirectory, collectionFolder);
         using var _ = workspace;
         using var scope = new CurrentDirectoryScope(workspace.Root);
         var agentWorkspace = Path.Combine(workspace.Root, AgentFolderName);
         var collection = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(agentWorkspace, declaredDirectory)));
-        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DiskIgnoresCase = OperatingSystem.IsWindows() };
         workspaces.EnvironmentIdByDirectory[Path.GetFileName(collection)] = collectionEnvironmentId;
+
+        if (agentFolderOnDiskInAnotherCase && OperatingSystem.IsWindows())
+        {
+            Directory.Move(agentWorkspace, Path.Combine(workspace.Root, AgentFolderName.ToUpperInvariant()));
+        }
 
         if (linksToTheAgent)
         {
