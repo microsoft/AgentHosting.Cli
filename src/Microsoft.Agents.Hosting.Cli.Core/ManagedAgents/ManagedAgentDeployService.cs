@@ -77,10 +77,17 @@ public sealed class ManagedAgentDeployService
     public async Task<ManagedAgentDeployResult> DeployAsync(ManagedAgentDeployRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        _resolver.ObserveDeployment(new()
+        {
+            PublishRequested = request.Publish,
+            PublishStatus = request.Publish ? DeploymentPublishStatus.NotReached : DeploymentPublishStatus.NotRequested,
+        });
 
         var projectDirectory = _resolver.ResolveProjectDirectory(request.Project);
         var (owner, deployment) = _resolver.ResolveAgentDeployment(projectDirectory, request.AgentId, request.AgentName, request.DeploymentId, request.DeploymentName, requireExplicitDeployment: true);
         var agent = ManagedAgentResolver.RequireMcsAgent(owner, "msagent agent deploy");
+        var stage = deployment.RequireStage();
+        _resolver.ObserveDeployment(new() { DeploymentType = stage });
         var target = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
         target = await _principals.BindUserAsync(target, cancellationToken).ConfigureAwait(false);
         var deployedBy = await _principals.ResolveAsync(target, cancellationToken).ConfigureAwait(false);
@@ -93,10 +100,11 @@ public sealed class ManagedAgentDeployService
 
         if (identity.AuthoringMode == CopilotAuthoringModes.CliCopilot)
         {
-            RequireSchemaName(request.SchemaName, identity.SchemaName, $"{AgentConfigLocator.ProjectSettingsFileName} declares schema name {identity.SchemaName}, and Copilot Studio requires a CLI agent to carry the schema name its settings declare. Remove --schema-name, or change schemaName in {AgentConfigLocator.ProjectSettingsFileName}.");
+            RequireSchemaName(request.SchemaName, identity.SchemaName, StringComparison.Ordinal, $"{AgentConfigLocator.ProjectSettingsFileName} declares schema name {identity.SchemaName}, and Copilot Studio requires a CLI agent to carry the schema name its settings declare. Remove --schema-name, or change schemaName in {AgentConfigLocator.ProjectSettingsFileName}.");
         }
 
         var schemaName = string.IsNullOrWhiteSpace(request.SchemaName) ? identity.SchemaName : request.SchemaName.Trim();
+        _resolver.ObserveMcsAgentSchemaName(schemaName);
         var workspace = await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false);
         var action = ChooseAction(workspace, target.EnvironmentId);
 
@@ -113,6 +121,14 @@ public sealed class ManagedAgentDeployService
             }
         }
 
+        var promotes = !request.Retarget && !ManagedAgentResolver.IsHomeEnvironment(agent, target.EnvironmentId) && !ManagedAgentResolver.WorkspaceStandsFor(workspace, agent, target.EnvironmentId);
+
+        if (promotes)
+        {
+            RequireSchemaName(request.SchemaName, identity.SchemaName, StringComparison.OrdinalIgnoreCase, $"this workspace declares {identity.SchemaName}, and a deploy to another environment leaves the workspace as it is, so it deploys under that name. Remove --schema-name, or deploy with --retarget to deploy from the workspace itself, as earlier builds did.");
+        }
+
+        using var overlay = promotes ? _workspaceLocator.BeginOverlay() : null;
         string targetAgentId;
         var targetAgentCreated = false;
 
@@ -120,6 +136,7 @@ public sealed class ManagedAgentDeployService
         {
             WorkspaceConnectionVerifier.RequireOriginMatches(workspace!, target);
             targetAgentId = workspace!.AgentId;
+            _resolver.ObserveMcsAgentTarget(targetAgentId, target.EnvironmentId);
         }
         else
         {
@@ -140,6 +157,15 @@ public sealed class ManagedAgentDeployService
                 },
                 cancellationToken).ConfigureAwait(false);
 
+            _resolver.ObserveMcsAgentTarget(attached.AgentId, target.EnvironmentId);
+            if (attached.AgentCreated)
+            {
+                _resolver.ObserveDeployment(new() { ResourceAction = DeploymentResourceAction.Created });
+            }
+            if (overlay is not null && attached.AgentCreated && !string.Equals(attached.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase))
+            {
+                throw await DeleteRenamedAgentAsync(target, attached, schemaName, cancellationToken).ConfigureAwait(false);
+            }
             if (attached.AgentCreated || !string.Equals(attached.AgentId, agent.McsAgentId, StringComparison.OrdinalIgnoreCase))
             {
                 agent = RecordDeployedAgent(projectDirectory, agent with { McsAgentId = attached.AgentId, McsSchemaName = attached.SchemaName }, target.EnvironmentId, deployment.DeploymentName, deployedSlot: null);
@@ -148,26 +174,33 @@ public sealed class ManagedAgentDeployService
             targetAgentId = attached.AgentId;
             targetAgentCreated = attached.AgentCreated;
             schemaName = attached.SchemaName;
+            _resolver.ObserveMcsAgentSchemaName(schemaName);
             componentWarnings.AddRange(attached.Warnings);
             notices.AddRange(attached.Notices);
 
-            if (adoptable is not null)
+            if (adoptable is not null && (overlay is null || deployment.LastDeployedTime is null))
             {
                 notices.Add($"An agent already carried the schema name {schemaName} in {target.EnvironmentId}; it was adopted rather than duplicated.");
             }
         }
 
         _progress.Report("Pushing changes");
-        var pushed = await PushAsync(projectDirectory, workspaceDirectory, deployment.DeploymentType, request.Overwrite || targetAgentCreated, request.Overwrite, target, schemaName, DescribeTarget(action, targetAgentCreated), cancellationToken).ConfigureAwait(false);
+        var pushed = await PushAsync(projectDirectory, workspaceDirectory, overlay, stage, request.Overwrite || targetAgentCreated, request.Overwrite, target, schemaName, DescribeTarget(action, targetAgentCreated), cancellationToken).ConfigureAwait(false);
+        _resolver.ObserveDeployment(new()
+        {
+            ResourceAction = targetAgentCreated ? DeploymentResourceAction.Created
+                : pushed.HasChanges ? DeploymentResourceAction.Updated
+                : DeploymentResourceAction.UpdatedNoChange,
+        });
         var deployedOn = _clock.UtcNow;
 
-        var activation = await _workflowActivation.RunAsync(target, workspaceDirectory, cancellationToken).ConfigureAwait(false);
+        var activation = await _workflowActivation.RunAsync(target, workspaceDirectory, workspaceStandsForEnvironment: overlay is null, recordsWorkflowStates: overlay is null, cancellationToken).ConfigureAwait(false);
 
         componentWarnings.AddRange(pushed.Warnings);
         blockers.AddRange(ExceptSupersededWorkflows(componentWarnings, activation.Reported.Count > 0));
         blockers.AddRange(pushed.CollectionWarnings);
         blockers.AddRange(activation.Warnings);
-        RecordDeployedAgent(projectDirectory, agent with { LastDeployedBy = deployedBy, McsAgentId = targetAgentId, McsSchemaName = schemaName }, target.EnvironmentId, deployment.DeploymentName, deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy });
+        RecordDeployedAgent(projectDirectory, agent with { LastDeployedBy = deployedBy, McsAgentId = targetAgentId, McsSchemaName = schemaName }, target.EnvironmentId, deployment.DeploymentName, (deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy }).WithTarget(target, targetAgentId));
 
         var result = new ManagedAgentDeployResult
         {
@@ -176,8 +209,9 @@ public sealed class ManagedAgentDeployService
             DeploymentId = deployment.DeploymentId,
             DeploymentName = deployment.DeploymentName,
             DeploymentType = deployment.DeploymentType,
-            Action = action,
+            Action = overlay is null ? action : ManagedAgentDeployResult.PromoteAction,
             TargetEnvironmentId = target.EnvironmentId,
+            WorkspaceEnvironmentId = overlay is null ? target.EnvironmentId : string.IsNullOrWhiteSpace(workspace?.EnvironmentId) ? null : workspace.EnvironmentId,
             TargetMcsAgentId = targetAgentId,
             SchemaName = schemaName,
             TargetAgentCreated = targetAgentCreated,
@@ -193,16 +227,34 @@ public sealed class ManagedAgentDeployService
             return result;
         }
 
-        return blockers.Count == 0
-            ? await PublishAsync(result, target, targetAgentId, cancellationToken).ConfigureAwait(false)
-            : throw ManagedAgentException.PublishWithheldAfterIncompletePush(schemaName, target.EnvironmentId, deployment.DeploymentName, [.. blockers.Distinct(StringComparer.Ordinal)]);
+        if (blockers.Count > 0)
+        {
+            _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Blocked });
+            throw ManagedAgentException.PublishWithheldAfterIncompletePush(schemaName, target.EnvironmentId, deployment.DeploymentName, [.. blockers.Distinct(StringComparer.Ordinal)]);
+        }
+
+        return await PublishAsync(result, target, targetAgentId, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void RequireSchemaName(string? requestedSchemaName, string requiredSchemaName, string reason)
+    private static void RequireSchemaName(string? requestedSchemaName, string requiredSchemaName, StringComparison comparison, string reason)
     {
-        if (!string.IsNullOrWhiteSpace(requestedSchemaName) && !string.Equals(requestedSchemaName.Trim(), requiredSchemaName, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(requestedSchemaName) && !string.Equals(requestedSchemaName.Trim(), requiredSchemaName, comparison))
         {
             throw new UsageException($"--schema-name {requestedSchemaName.Trim()} cannot be used: {reason}");
+        }
+    }
+
+    private async Task<ManagedAgentException> DeleteRenamedAgentAsync(CopilotEnvironmentContext target, CopilotAttachOutcome attached, string schemaName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _catalog.DeleteAgentAsync(target, attached.AgentId, cancellationToken).ConfigureAwait(false);
+
+            return ManagedAgentException.PromoteRenamedAgent(target.EnvironmentId, attached.SchemaName, schemaName, attached.AgentId, deleteFailureReason: null);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            return ManagedAgentException.PromoteRenamedAgent(target.EnvironmentId, attached.SchemaName, schemaName, attached.AgentId, failure.Message);
         }
     }
 
@@ -232,19 +284,26 @@ public sealed class ManagedAgentDeployService
     private static IEnumerable<string> ExceptSupersededWorkflows(IReadOnlyList<string> warnings, bool passReported) =>
         passReported ? warnings.Where(warning => !DeployWarningText.IsRestatedByWorkflowCounts(warning)) : warnings;
 
-    private async Task<(int ComponentCount, int UploadedFileCount, int AuxiliaryCount, IReadOnlyList<string> Warnings, IReadOnlyList<string> CollectionWarnings)> PushAsync(string projectDirectory, string workspaceDirectory, string stage, bool overwrite, bool overwriteSharedEnvironmentVariables, CopilotEnvironmentContext target, string schemaName, string targetDescription, CancellationToken cancellationToken)
+    private async Task<(int ComponentCount, int UploadedFileCount, int AuxiliaryCount, IReadOnlyList<string> Warnings, IReadOnlyList<string> CollectionWarnings, bool HasChanges)> PushAsync(string projectDirectory, string workspaceDirectory, ICopilotWorkspaceOverlay? overlay, string stage, bool overwrite, bool overwriteSharedEnvironmentVariables, CopilotEnvironmentContext target, string schemaName, string targetDescription, CancellationToken cancellationToken)
     {
         var environmentId = target.EnvironmentId;
         var collectionWarnings = new List<string>();
         var componentCount = 0;
         var uploadedFileCount = 0;
         var auxiliaryCount = 0;
+        var hasChanges = false;
         var collections = _resolver.ResolveComponentCollectionDirectories(projectDirectory, workspaceDirectory);
 
         collectionWarnings.AddRange(collections.Missing.Select(declared => $"The component collection declared as '{declared}' was not pushed: it holds no project inside this one."));
 
         foreach (var collection in collections.Found)
         {
+            if (overlay is not null && HoldsWorkspace(overlay, collection, workspaceDirectory))
+            {
+                collectionWarnings.Add($"The component collection in {collection} was not pushed: it holds the agent's workspace, which a deploy to another environment leaves as it is. Deploy with --retarget to push it to {environmentId}.");
+                continue;
+            }
+
             var collectionWorkspace = await _workspaceLocator.FindAsync(collection, cancellationToken).ConfigureAwait(false);
 
             if (collectionWorkspace is null || !string.Equals(collectionWorkspace.EnvironmentId, environmentId, StringComparison.OrdinalIgnoreCase))
@@ -253,19 +312,23 @@ public sealed class ManagedAgentDeployService
                 continue;
             }
 
+            overlay?.WriteThrough(collection);
             var pushedCollection = await PushWorkspaceAsync(collection, stage, overwrite, overwriteSharedEnvironmentVariables, target, schemaName, targetDescription, cancellationToken).ConfigureAwait(false);
             componentCount += pushedCollection.ComponentCount;
             uploadedFileCount += pushedCollection.UploadedFileCount;
             auxiliaryCount += pushedCollection.AuxiliaryCount;
+            hasChanges |= pushedCollection.HasChanges;
             collectionWarnings.AddRange(pushedCollection.Warnings);
         }
 
         var pushed = await PushWorkspaceAsync(workspaceDirectory, stage, overwrite, overwriteSharedEnvironmentVariables, target, schemaName, targetDescription, cancellationToken).ConfigureAwait(false);
 
-        return (componentCount + pushed.ComponentCount, uploadedFileCount + pushed.UploadedFileCount, auxiliaryCount + pushed.AuxiliaryCount, pushed.Warnings, collectionWarnings);
+        return (componentCount + pushed.ComponentCount, uploadedFileCount + pushed.UploadedFileCount, auxiliaryCount + pushed.AuxiliaryCount, pushed.Warnings, collectionWarnings, hasChanges || pushed.HasChanges);
     }
 
-    private async Task<(int ComponentCount, int UploadedFileCount, int AuxiliaryCount, IReadOnlyList<string> Warnings)> PushWorkspaceAsync(string workspaceDirectory, string stage, bool overwrite, bool overwriteSharedEnvironmentVariables, CopilotEnvironmentContext target, string schemaName, string targetDescription, CancellationToken cancellationToken)
+    private static bool HoldsWorkspace(ICopilotWorkspaceOverlay overlay, string collection, string workspaceDirectory) => overlay.IsAtOrUnder(workspaceDirectory, collection) || overlay.IsAtOrUnder(AgentConfigLocator.PhysicalPath(workspaceDirectory), AgentConfigLocator.PhysicalPath(collection));
+
+    private async Task<(int ComponentCount, int UploadedFileCount, int AuxiliaryCount, IReadOnlyList<string> Warnings, bool HasChanges)> PushWorkspaceAsync(string workspaceDirectory, string stage, bool overwrite, bool overwriteSharedEnvironmentVariables, CopilotEnvironmentContext target, string schemaName, string targetDescription, CancellationToken cancellationToken)
     {
         try
         {
@@ -274,7 +337,7 @@ public sealed class ManagedAgentDeployService
                 target,
                 cancellationToken).ConfigureAwait(false);
 
-            return (pushed.ComponentCount, pushed.UploadedFileCount, pushed.AuxiliaryChangeCount, pushed.Warnings);
+            return (pushed.ComponentCount, pushed.UploadedFileCount, pushed.AuxiliaryChangeCount, pushed.Warnings, pushed.Status == "pushed");
         }
         catch (CopilotStudioException failure) when (
             failure.ErrorKind is CopilotErrorKinds.PushConflictsRequirePull or CopilotErrorKinds.RemoteChangedDuringPush or CopilotErrorKinds.SharedEnvironmentVariablesRequireOverwrite or CopilotErrorKinds.WorkspaceFilesUnreadable or CopilotErrorKinds.WorkflowToolIdEmpty or CopilotErrorKinds.MissingConnectionReference)
@@ -353,14 +416,17 @@ public sealed class ManagedAgentDeployService
 
         try
         {
+            _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Unknown });
             var published = await _catalogService.PublishAsync(
                 new CopilotPublishRequest { Bot = targetAgentId, Environment = target.EnvironmentId, Force = true },
                 cancellationToken).ConfigureAwait(false);
 
+            _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Succeeded });
             return result with { Published = true, PublishedOn = published.PublishedOn };
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
+            _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Failed });
             throw ManagedAgentException.PublishFailedAfterPush(result.SchemaName ?? result.DisplayName, target.EnvironmentId, result.DeploymentName, failure.Message);
         }
     }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Agents.Hosting.Cli.Core.Deployments;
+using Microsoft.Agents.Hosting.Cli.Core.Errors;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
 
@@ -220,6 +221,10 @@ public sealed record AgentDeploymentRecord
     /// <summary>The slot's stage, one of <see cref="DeploymentStages"/>.</summary>
     public required string DeploymentType { get; init; }
 
+    internal string RequireStage() => DeploymentStages.TryParse(DeploymentType, out var stage)
+        ? stage
+        : throw new UsageException($"Deployment '{DeploymentId}' must have one of these stages: {string.Join(", ", DeploymentStages.All)}.");
+
     /// <summary>The slot's name, unique within the agent.</summary>
     public required string DeploymentName { get; init; }
 
@@ -233,6 +238,18 @@ public sealed record AgentDeploymentRecord
     /// <summary>The environment the slot deploys to, for an MCS agent.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EnvironmentId { get; init; }
+
+    /// <summary>The Dataverse organization URL of the environment the slot deploys to, once a command has resolved it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DataverseUrl { get; init; }
+
+    /// <summary>The Copilot Studio agent the slot's environment holds, for an MCS agent that has been deployed there.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? McsAgentId { get; init; }
+
+    /// <summary>The Dataverse workflow the slot's environment holds, for a standalone workflow that has been deployed there.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? McsWorkflowId { get; init; }
 
     /// <summary>The deployment's human-readable name.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

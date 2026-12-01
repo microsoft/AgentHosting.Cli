@@ -15,12 +15,12 @@ here runs unless you run it.
 
 ## What it covers
 
-**309 scenarios** across nine features. Every one drives the packaged binary through a real command
+**312 scenarios** across nine features. Every one drives the packaged binary through a real command
 line and asserts on exit code, stdout, and — where it matters — the cloud state afterwards.
 
 | Feature | Ids | Count | Pack | What it pins |
 |---|---|---|---|---|
-| `mcs-agent` | `MA-01`–`MA-86` | 79 | `core` | Environment selection, `agent init/create/show/list/pull/deploy/delete`, deployment slots, connection reporting and binding, workflow activation, dev→test promotion, agent sharing, and the delete-confirmation paths |
+| `mcs-agent` | `MA-01`–`MA-89` | 82 | `core` | Environment selection, `agent init/create/show/list/pull/deploy/delete`, deployment slots, connection reporting and binding, workflow activation, dev→test promotion, agent sharing, and the delete-confirmation paths |
 | `mcs-workflow` | `MW-01`–`MW-61` | 14 | `core` | Standalone cloud flows with no agent: scaffold, `agent init`, deploy and publish, clone from cloud, the pull/deploy round trip and its overwrite semantics, cloud-only listing with `--filter`, and the delete-confirmation paths |
 | `code-agent` | `CA-01`–`CA-20` | 20 | `azure` | Unified `deployment` routing between agent types, Azure Bot Service provisioning, update/delete, and option-shape rejection |
 | `ams-code-agent` | `AC-01`–`AC-61` | 30 | `core`; `ams-hosted` for AC-22–AC-24 | Code agents on the Agent Management Service: agent and deployment records, deploys to a dev endpoint and of uploaded packages, commits, channels, OAuth connections, and the deletes |
@@ -51,7 +51,7 @@ authoritative index, and it never executes anything.
 |---|---|---|
 | .NET 10 SDK | everything | the harness packs `msagent` from source on each run |
 | A signed-in `msagent` session | everything | run `msagent auth create` for the intended tenant/cloud before each run |
-| A disposable Copilot Studio environment | the 79 `mcs-agent` scenarios | agents are created **and deleted** here |
+| A disposable Copilot Studio environment | the 82 `mcs-agent` scenarios | agents are created **and deleted** here |
 | An Entra object id to share with | the 7 grant/revoke scenarios | `mcs.shareUserObjectId`; an object id only, never a sign-in address |
 | Copilot Credits in that environment | the `eval` pack | `agent eval run` and `agent eval generate` are billed against them |
 | A corpus of real agent workspaces | the `mcs-copy` corpus rows | `mcs.copy.corpusRoot`; read-only, only copies of it are copied, and a run fails with `DATA LOSS` if a file under it changes |

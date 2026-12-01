@@ -1,5 +1,6 @@
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 using Microsoft.CopilotStudio.Sync.Dataverse;
 
@@ -24,7 +25,8 @@ public sealed class ConnectionProvisioningTests
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 
     [Fact]
     public async Task Push_ProvisionsConnectionReferencesWithoutTrustingTheCache()
@@ -167,7 +169,8 @@ public sealed class ConnectionProvisioningTests
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 }
 
 internal sealed class ClassicWorkspace : IDisposable

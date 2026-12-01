@@ -12,23 +12,31 @@ namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 /// <param name="Environment">The environment the deployment targets.</param>
 /// <param name="WorkspaceDirectory">The agent workspace on disk.</param>
 /// <param name="TargetAgentId">The deployed agent in the target environment.</param>
+/// <param name="WorkspaceStandsForEnvironment">Whether the workspace stands for the target's environment, so the command may write that environment's state into it.</param>
+/// <param name="EnvironmentWorkspaceStandsFor">The environment the workspace stands for, which is the target's for a standalone workflow.</param>
 public sealed record AgentDeploymentConnectionTarget(
     ManagedAgentRecord Agent,
     AgentDeploymentRecord Deployment,
     CopilotEnvironmentContext Environment,
     string WorkspaceDirectory,
-    string TargetAgentId);
+    string TargetAgentId,
+    bool WorkspaceStandsForEnvironment,
+    string EnvironmentWorkspaceStandsFor);
 
 /// <summary>The deployment, environment and workspace a verb acts on, without a deployed agent.</summary>
 /// <param name="Agent">The registered agent the deployment belongs to.</param>
 /// <param name="Deployment">The deployment slot the verb addresses.</param>
 /// <param name="Environment">The environment the deployment targets.</param>
 /// <param name="WorkspaceDirectory">The workspace holding the agent's content.</param>
+/// <param name="WorkspaceStandsForEnvironment">Whether the workspace stands for the target's environment, so the command may write that environment's state into it.</param>
+/// <param name="EnvironmentWorkspaceStandsFor">The environment the workspace stands for, which is the target's for a standalone workflow.</param>
 public sealed record AgentDeploymentWorkspaceTarget(
     ManagedAgentRecord Agent,
     AgentDeploymentRecord Deployment,
     CopilotEnvironmentContext Environment,
-    string WorkspaceDirectory);
+    string WorkspaceDirectory,
+    bool WorkspaceStandsForEnvironment,
+    string EnvironmentWorkspaceStandsFor);
 
 /// <summary>
 /// Resolves the selectors every <c>connection</c> verb shares, so the read and write paths cannot
@@ -41,6 +49,7 @@ public sealed class AgentDeploymentConnectionResolver
     private readonly CopilotProjectIdentityReader _projectIdentities;
     private readonly ICopilotCatalogPort _catalog;
     private readonly IWorkflowWorkspacePort _workflowWorkspace;
+    private readonly CopilotWorkspaceLocator _workspaceLocator;
 
     /// <summary>Creates the resolver.</summary>
     /// <param name="resolver">Resolves records and deployments from selectors.</param>
@@ -48,38 +57,42 @@ public sealed class AgentDeploymentConnectionResolver
     /// <param name="projectIdentities">Reads the project's declared schema name.</param>
     /// <param name="catalog">Resolves the deployed agent in the target environment.</param>
     /// <param name="workflowWorkspace">Finds the workflows a workspace holds.</param>
-    public AgentDeploymentConnectionResolver(ManagedAgentResolver resolver, CopilotEnvironmentResolver environmentResolver, CopilotProjectIdentityReader projectIdentities, ICopilotCatalogPort catalog, IWorkflowWorkspacePort workflowWorkspace)
+    /// <param name="workspaceLocator">Reads the environment the workspace is connected to, and holds Sync's writes for another one.</param>
+    public AgentDeploymentConnectionResolver(ManagedAgentResolver resolver, CopilotEnvironmentResolver environmentResolver, CopilotProjectIdentityReader projectIdentities, ICopilotCatalogPort catalog, IWorkflowWorkspacePort workflowWorkspace, CopilotWorkspaceLocator workspaceLocator)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _environmentResolver = environmentResolver ?? throw new ArgumentNullException(nameof(environmentResolver));
         _projectIdentities = projectIdentities ?? throw new ArgumentNullException(nameof(projectIdentities));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _workflowWorkspace = workflowWorkspace ?? throw new ArgumentNullException(nameof(workflowWorkspace));
+        _workspaceLocator = workspaceLocator ?? throw new ArgumentNullException(nameof(workspaceLocator));
     }
 
     /// <summary>Resolves one request's selectors.</summary>
     /// <param name="request">The command input.</param>
     /// <param name="verb">The verb named in usage and remediation messages.</param>
     /// <param name="cancellationToken">Cancels the resolution.</param>
+    /// <param name="changesDeclaredReferences">Whether the verb changes the connection references the agent declares, which only the environment the workspace stands for may do.</param>
     /// <returns>The deployment, environment, workspace and deployed agent the verb acts on.</returns>
-    public async Task<AgentDeploymentConnectionTarget> ResolveAsync(IAgentDeploymentConnectionSelector request, string verb, CancellationToken cancellationToken)
+    public async Task<AgentDeploymentConnectionTarget> ResolveAsync(IAgentDeploymentConnectionSelector request, string verb, CancellationToken cancellationToken, bool changesDeclaredReferences = false)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var workspace = await ResolveWorkspaceAsync(request, verb, cancellationToken).ConfigureAwait(false);
+        var workspace = await ResolveWorkspaceAsync(request, verb, cancellationToken, changesDeclaredReferences).ConfigureAwait(false);
 
         if (workspace.Agent.AgentType == AgentTypes.McsWorkflow)
         {
-            return new AgentDeploymentConnectionTarget(workspace.Agent, workspace.Deployment, workspace.Environment, workspace.WorkspaceDirectory, WorkflowProjectResolver.RequireMatchingWorkflow(_workflowWorkspace, workspace.WorkspaceDirectory, workspace.Agent).WorkflowId.ToString());
+            return new AgentDeploymentConnectionTarget(workspace.Agent, workspace.Deployment, workspace.Environment, workspace.WorkspaceDirectory, WorkflowProjectResolver.RequireMatchingWorkflow(_workflowWorkspace, workspace.WorkspaceDirectory, workspace.Agent).WorkflowId.ToString(), workspace.WorkspaceStandsForEnvironment, workspace.EnvironmentWorkspaceStandsFor);
         }
 
         var schemaName = string.IsNullOrWhiteSpace(request.SchemaName)
             ? _projectIdentities.Require(workspace.WorkspaceDirectory, workspace.Agent.AgentId).SchemaName
             : request.SchemaName.Trim();
+        _resolver.ObserveMcsAgentSchemaName(schemaName);
         var targetAgentId = await _catalog.ResolveAgentIdAsync(workspace.Environment, schemaName, cancellationToken).ConfigureAwait(false)
             ?? throw NoTargetAgent(workspace.Agent, workspace.Deployment, schemaName, workspace.Environment.EnvironmentId);
 
-        return new AgentDeploymentConnectionTarget(workspace.Agent, workspace.Deployment, workspace.Environment, workspace.WorkspaceDirectory, targetAgentId);
+        return new AgentDeploymentConnectionTarget(workspace.Agent, workspace.Deployment, workspace.Environment, workspace.WorkspaceDirectory, targetAgentId, workspace.WorkspaceStandsForEnvironment, workspace.EnvironmentWorkspaceStandsFor);
     }
 
     /// <summary>
@@ -88,9 +101,10 @@ public sealed class AgentDeploymentConnectionResolver
     /// <param name="request">The command input.</param>
     /// <param name="verb">The verb named in usage and remediation messages.</param>
     /// <param name="cancellationToken">Cancels the resolution.</param>
+    /// <param name="changesDeclaredReferences">Whether the verb changes the connection references the agent declares, which only the environment the workspace stands for may do.</param>
     /// <returns>The deployment, environment and workspace the verb acts on.</returns>
-    /// <exception cref="UsageException">No deployment selector was supplied.</exception>
-    public async Task<AgentDeploymentWorkspaceTarget> ResolveWorkspaceAsync(IAgentDeploymentConnectionSelector request, string verb, CancellationToken cancellationToken)
+    /// <exception cref="UsageException">No deployment selector was supplied, or the verb changes declared references in an environment the workspace does not stand for.</exception>
+    public async Task<AgentDeploymentWorkspaceTarget> ResolveWorkspaceAsync(IAgentDeploymentConnectionSelector request, string verb, CancellationToken cancellationToken, bool changesDeclaredReferences = false)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -103,11 +117,20 @@ public sealed class AgentDeploymentConnectionResolver
         var (owner, deployment) = _resolver.ResolveAgentDeployment(projectDirectory, request.AgentId, request.AgentName, request.DeploymentId, request.DeploymentName);
         var agent = ManagedAgentResolver.RequireMcsAgentOrWorkflow(owner, verb);
 
-        var environment = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
+        var targetEnvironmentId = ManagedAgentResolver.TargetEnvironmentId(agent, deployment);
         var workspaceDirectory = _resolver.ResolveWorkspaceDirectory(projectDirectory, agent);
+        var environmentWorkspaceStandsFor = agent.AgentType == AgentTypes.McsWorkflow ? targetEnvironmentId : ManagedAgentResolver.EnvironmentWorkspaceStandsFor(await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false), agent);
+        var workspaceStandsForEnvironment = string.Equals(environmentWorkspaceStandsFor, targetEnvironmentId, StringComparison.OrdinalIgnoreCase);
 
-        return new AgentDeploymentWorkspaceTarget(agent, deployment, environment, workspaceDirectory);
+        if (changesDeclaredReferences && !workspaceStandsForEnvironment)
+        {
+            throw new UsageException($"`{verb}` changes the connection references the agent declares, so it runs only for a deployment in {environmentWorkspaceStandsFor}. Run it for that deployment and deploy again, or deploy to {deployment.DeploymentName}{(ManagedAgentResolver.IsHomeEnvironment(agent, targetEnvironmentId) ? string.Empty : " with --retarget")} to connect the workspace there first.");
+        }
+
+        return new AgentDeploymentWorkspaceTarget(agent, deployment, await _environmentResolver.ResolveAsync(targetEnvironmentId, cancellationToken).ConfigureAwait(false), workspaceDirectory, workspaceStandsForEnvironment, environmentWorkspaceStandsFor);
     }
+
+    internal ICopilotWorkspaceOverlay? OverlayForEnvironment(bool workspaceStandsForEnvironment) => workspaceStandsForEnvironment ? null : _workspaceLocator.BeginOverlay();
 
     /// <summary>Finds the record identifier a request's agent selector stands for, looking a name up in the project without resolving anything else.</summary>
     /// <param name="request">The command input.</param>

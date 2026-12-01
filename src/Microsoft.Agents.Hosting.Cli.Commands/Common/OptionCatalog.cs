@@ -116,6 +116,7 @@ public static class OptionCatalog
         ["--remove-site"] = "-rms",
         ["--resource"] = "-r",
         ["--resource-group"] = "-rg",
+        ["--retarget"] = "-rt",
         ["--role"] = "-rl",
         ["--run-id"] = "-rid",
         ["--schema-name"] = "-sn",

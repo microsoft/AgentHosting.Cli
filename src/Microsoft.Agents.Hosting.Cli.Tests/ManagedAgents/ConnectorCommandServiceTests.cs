@@ -23,26 +23,14 @@ public sealed class ConnectorCommandServiceTests
         return (workspace, store);
     }
 
-    private static AgentDeploymentConnectionResolver Deployments(JsonAgentConfigStore store) =>
-        new(
-            ManagedAgentFixtures.AgentResolver(store),
-            ManagedAgentFixtures.Resolver(),
-            ManagedAgentFixtures.Identities(),
-            new FakeCopilotCatalogPort { ResolveReturns = "bot-1" },
-            ManagedAgentFixtures.WorkflowWorkspace());
+    private static AgentDeploymentConnectionResolver Deployments(JsonAgentConfigStore store, FakeCopilotWorkspacePort? workspaces = null) =>
+        ManagedAgentFixtures.ConnectionResolver(store, new FakeCopilotCatalogPort { ResolveReturns = "bot-1" }, workspaces, ManagedAgentFixtures.ResolverFor("env-1", "env-test"));
 
-    private static ConnectionTargetResolver Targets(JsonAgentConfigStore store) =>
-        new(Deployments(store), ManagedAgentFixtures.Resolver());
+    private static ConnectionTargetResolver Targets(JsonAgentConfigStore store, FakeCopilotWorkspacePort? workspaces = null) =>
+        new(Deployments(store, workspaces), ManagedAgentFixtures.Resolver());
 
     private static ConnectionTargetResolver TargetsWithNoCloudAgent(JsonAgentConfigStore store) =>
-        new(
-            new AgentDeploymentConnectionResolver(
-                ManagedAgentFixtures.AgentResolver(store),
-                ManagedAgentFixtures.Resolver(),
-                ManagedAgentFixtures.Identities(),
-                new FakeCopilotCatalogPort(),
-                ManagedAgentFixtures.WorkflowWorkspace()),
-            ManagedAgentFixtures.Resolver());
+        new(ManagedAgentFixtures.ConnectionResolver(store, new FakeCopilotCatalogPort()), ManagedAgentFixtures.Resolver());
 
     [Fact]
     public async Task List_ListsConnectorsBeforeTheAgentIsDeployed()
@@ -381,9 +369,9 @@ public sealed class ConnectorCommandServiceTests
             new ConnectionCreationFlow(ManagedAgentFixtures.ConnectorReadiness(connectors), consentFlow),
             ManagedAgentFixtures.Principals());
 
-    private static AgentDeploymentConnectionReferenceCreateService ReferenceService(JsonAgentConfigStore store, FakeConnectorCatalogPort connectors, FakeConnectionPort connections, IConnectionConsentFlow? consentFlow = null, IConnectionSelectionPrompt? prompt = null) =>
+    private static AgentDeploymentConnectionReferenceCreateService ReferenceService(JsonAgentConfigStore store, FakeConnectorCatalogPort connectors, FakeConnectionPort connections, IConnectionConsentFlow? consentFlow = null, IConnectionSelectionPrompt? prompt = null, FakeCopilotWorkspacePort? workspaces = null) =>
         new(
-            Deployments(store),
+            Deployments(store, workspaces),
             Resolver(connectors),
             connections,
             new ConnectionBindingCoordinator(
@@ -1198,8 +1186,108 @@ public sealed class ConnectorCommandServiceTests
         Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Contains("connection add", StringComparison.Ordinal));
     }
 
-    private static AgentDeploymentConnectionRemoveService RemoveService(JsonAgentConfigStore store, FakeConnectorCatalogPort connectors, FakeConnectionPort connections, FakeConnectionLifecyclePort? lifecycle = null, IConfirmationPrompt? confirmation = null) =>
-        new(Targets(store), Resolver(connectors), connections, lifecycle ?? new FakeConnectionLifecyclePort(), confirmation ?? new ScriptedConfirmationPrompt { Outcome = ConfirmationOutcome.Confirmed });
+    private static AgentDeploymentConnectionRemoveService RemoveService(JsonAgentConfigStore store, FakeConnectorCatalogPort connectors, FakeConnectionPort connections, FakeConnectionLifecyclePort? lifecycle = null, IConfirmationPrompt? confirmation = null, FakeCopilotWorkspacePort? workspaces = null) =>
+        new(Targets(store, workspaces), Resolver(connectors), connections, lifecycle ?? new FakeConnectionLifecyclePort(), confirmation ?? new ScriptedConfirmationPrompt { Outcome = ConfirmationOutcome.Confirmed });
+
+    [Fact]
+    public async Task Add_ForAnEnvironmentTheWorkspaceDoesNotStandFor_IsRefusedBeforeAnythingIsWritten()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort();
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => ReferenceService(store, Catalog("shared_teams"), connections, workspaces: workspaces).CreateAsync(
+            new AgentDeploymentConnectionReferenceCreateRequest { AgentId = "agent-1", DeploymentName = "test", Connector = "shared_teams" },
+            CancellationToken.None));
+
+        Assert.Equal("`msagent deployment connection add` changes the connection references the agent declares, so it runs only for a deployment in env-1. Run it for that deployment and deploy again, or deploy to test with --retarget to connect the workspace there first.", failure.Message);
+        Assert.Empty(connections.CreatedReferenceConnectors);
+        Assert.Equal(0, connections.ReadCalls);
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Empty(workspaces.Overlays);
+    }
+
+    [Fact]
+    public async Task Add_ForTheHomeDeploymentFromAWorkspaceConnectedElsewhere_NamesADeployHome()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => ReferenceService(store, Catalog("shared_teams"), connections, workspaces: new FakeCopilotWorkspacePort { EnvironmentIdReturns = "env-test" }).CreateAsync(
+            new AgentDeploymentConnectionReferenceCreateRequest { AgentId = "agent-1", DeploymentName = "dev", Connector = "shared_teams" },
+            CancellationToken.None));
+
+        Assert.Equal("`msagent deployment connection add` changes the connection references the agent declares, so it runs only for a deployment in env-test. Run it for that deployment and deploy again, or deploy to dev to connect the workspace there first.", failure.Message);
+        Assert.Empty(connections.CreatedReferenceConnectors);
+    }
+
+    [Fact]
+    public async Task Remove_AReferenceForAnEnvironmentTheWorkspaceDoesNotStandFor_IsRefused()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort();
+        var lifecycle = new FakeConnectionLifecyclePort();
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => RemoveService(store, Catalog("shared_teams"), connections, lifecycle, workspaces: workspaces).RemoveAsync(
+            new AgentDeploymentConnectionRemoveRequest { AgentId = "agent-1", DeploymentName = "test", ConnectionReference = "cr_teams", ConnectionId = "conn-a", Connector = "shared_teams" },
+            CancellationToken.None));
+
+        Assert.Equal("`msagent deployment connection remove` changes the connection references the agent declares, so it runs only for a deployment in env-1. Run it for that deployment and deploy again, or deploy to test with --retarget to connect the workspace there first.", failure.Message);
+        Assert.Empty(connections.RemovedReferenceNames);
+        Assert.Equal(0, connections.ReadCalls);
+        Assert.Empty(lifecycle.Deleted);
+        Assert.Empty(workspaces.Overlays);
+    }
+
+    [Fact]
+    public async Task ResolveWorkspace_ChangingDeclaredReferencesForAnEnvironmentTheWorkspaceDoesNotStandFor_IsRefusedBeforeTheEnvironmentIsLookedUp()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var (environments, client) = ManagedAgentFixtures.TrackedResolver(EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization));
+        var listCallsBefore = client.ListCalls;
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => ManagedAgentFixtures.ConnectionResolver(store, new FakeCopilotCatalogPort(), new FakeCopilotWorkspacePort(), environments).ResolveWorkspaceAsync(
+            new AgentDeploymentConnectionRemoveRequest { AgentId = "agent-1", DeploymentName = "test", ConnectionReference = "cr_teams" },
+            "msagent deployment connection remove",
+            CancellationToken.None,
+            changesDeclaredReferences: true));
+
+        Assert.Equal("`msagent deployment connection remove` changes the connection references the agent declares, so it runs only for a deployment in env-1. Run it for that deployment and deploy again, or deploy to test with --retarget to connect the workspace there first.", failure.Message);
+        Assert.Equal(listCallsBefore, client.ListCalls);
+    }
+
+    [Fact]
+    public async Task Remove_AConnectionOnlyForAnEnvironmentTheWorkspaceDoesNotStandFor_ReadsUnderAnOverlayAndDeletes()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.TestDeployment());
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connections = new FakeConnectionPort { OverlayActive = () => workspaces.OverlayActive };
+        var lifecycle = new FakeConnectionLifecyclePort();
+
+        await RemoveService(store, Catalog("shared_teams"), connections, lifecycle, workspaces: workspaces).RemoveAsync(
+            new AgentDeploymentConnectionRemoveRequest { AgentId = "agent-1", DeploymentName = "test", ConnectionId = "conn-a", Connector = "shared_teams" },
+            CancellationToken.None);
+
+        Assert.Equal(1, connections.ReadCalls);
+        Assert.All(connections.OverlayStates, Assert.True);
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
+        Assert.Equal(("shared_teams", "conn-a"), Assert.Single(lifecycle.Deleted));
+    }
 
     [Fact]
     public async Task Remove_ReportsThatTheConnectionReferenceRecordWasDeleted()

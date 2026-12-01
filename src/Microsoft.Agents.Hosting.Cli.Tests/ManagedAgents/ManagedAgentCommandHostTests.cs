@@ -485,6 +485,37 @@ public sealed class ManagedAgentCommandHostTests
     }
 
     [Fact]
+    public void Deploy_Json_CarriesThePromoteAndTheWorkspaceEnvironment()
+    {
+        var operations = new FakeOperations
+        {
+            OnResolveDeploymentAgentType = _ => new DeploymentAgentTypeResult { AgentType = AgentTypes.McsAgent, Source = DeploymentAgentTypeSource.DeploymentRecord },
+            OnManagedAgentDeploy = _ => new ManagedAgentDeployResult
+            {
+                AgentId = "agent-1",
+                DisplayName = "Contoso Agent",
+                DeploymentId = "slot-test",
+                DeploymentName = "test",
+                DeploymentType = "test",
+                Action = ManagedAgentDeployResult.PromoteAction,
+                TargetEnvironmentId = "env-test",
+                WorkspaceEnvironmentId = "env-1",
+                TargetMcsAgentId = "cloud-1",
+                SchemaName = "con_agent",
+                DeployedOn = DateTimeOffset.UnixEpoch,
+            },
+        };
+
+        var (exitCode, stdout, _) = Run(operations, "agent", "deploy", "-aid", "agent-1", "-dn", "test", "--json");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        using var document = JsonDocument.Parse(stdout);
+        Assert.Equal("promote", document.RootElement.GetProperty("action").GetString());
+        Assert.Equal("env-1", document.RootElement.GetProperty("workspaceEnvironmentId").GetString());
+        Assert.Equal("env-test", document.RootElement.GetProperty("targetEnvironmentId").GetString());
+    }
+
+    [Fact]
     public void Show_RendersTheAgentIdAsItsOwnField()
     {
         var operations = new FakeOperations();
@@ -819,6 +850,33 @@ public sealed class ManagedAgentCommandHostTests
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal("agent-1", operations.LastAgentDeploymentShowRequest?.AgentId);
         Assert.Equal("Contoso Agent", operations.LastAgentDeploymentShowRequest?.AgentName);
+    }
+
+    [Fact]
+    public void DeploymentShow_JsonEnvelope_CarriesTheTargetFields()
+    {
+        var operations = new FakeOperations
+        {
+            OnResolveDeploymentAgentType = _ => new DeploymentAgentTypeResult { AgentType = AgentTypes.McsAgent, Source = DeploymentAgentTypeSource.DeploymentRecord },
+            OnShowAgentDeployment = _ => new AgentDeploymentShowResult
+            {
+                AgentId = "agent-1",
+                AgentDisplayName = "Contoso Helpdesk",
+                DeploymentId = "slot-1",
+                DeploymentName = "dev",
+                DeploymentType = "dev",
+                DataverseUrl = "https://contoso.crm.dynamics.com/",
+                McsAgentId = "11111111-2222-3333-4444-555555555555",
+            },
+        };
+
+        var (exitCode, stdout, _) = Run(operations, "deployment", "show", "-aid", "agent-1", "-dn", "dev", "--json");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        using var document = JsonDocument.Parse(stdout);
+        Assert.Equal("https://contoso.crm.dynamics.com/", document.RootElement.GetProperty("dataverseUrl").GetString());
+        Assert.Equal("11111111-2222-3333-4444-555555555555", document.RootElement.GetProperty("mcsAgentId").GetString());
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("mcsWorkflowId").ValueKind);
     }
 
     [Fact]

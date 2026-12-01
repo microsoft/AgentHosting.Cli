@@ -27,7 +27,14 @@ Initial request: $ARGUMENTS
   collection warnings withhold publish and leave the pushed content as a draft.
 - A dev deployment refuses remote drift unless `--overwrite` is supplied. Test and prod deployments
   overwrite target drift by design even when the switch is omitted.
-- Deploy can reconnect, adopt, create, or retarget the selected deployment's cloud agent.
+- Deploy can reconnect, adopt, or create the selected deployment's cloud agent. A deploy to the
+  agent's dev deployment always runs in the workspace, moving it back to dev when it is connected
+  elsewhere.
+- A deploy to any other environment the workspace is not connected to, such as a test or prod
+  deployment's, leaves the workspace and its `.mcs` as they are (`action: "promote"`), so the
+  workspace stays connected to dev. `--retarget` moves the workspace to that deployment's environment
+  instead. Pass it only when the user asks to move the workspace to test or prod, never to bring it
+  back to dev, which a dev deploy already does.
 - Publish is synchronous. A publish failure does not undo the preceding push.
 
 ## Passing values safely
@@ -51,9 +58,9 @@ msagent agent deploy --help
 ```
 
 Pull help must include `--project` and `--agent-id`. Deploy help must include `--project`,
-`--agent-id`, `--deployment-id`, `--publish`, and `--overwrite`. If `msagent` is not found or these
-options are unavailable, tell the user that a current Microsoft Agent Hosting CLI is required and
-stop.
+`--agent-id`, `--deployment-id`, `--publish`, and `--overwrite`, plus `--retarget` when the user asked
+to move the workspace. If `msagent` is not found or these options are unavailable, tell the user that
+a current Microsoft Agent Hosting CLI is required and stop.
 
 When a cloud `mcsAgentId` is supplied, also verify `msagent agent list --help` supports
 `--environment-id`, `--limit`, and `--json`. Stop if this cloud-target lookup is unavailable.
@@ -100,8 +107,9 @@ From `agents[]` and `deployments[]`:
    and ask the user to choose within the supplied constraints.
 
 Confirm that the agent workspace exists and contains `settings.mcs.yml` or `agent.mcs.yml` plus
-`.mcs/conn.json`. If an authored workspace was supplied, require it to match the selected agent's
-workspace. Never silently choose the first agent or deployment.
+`.mcs/conn.json`, unless it is a verified promote-only workspace (step 6). If an authored workspace
+was supplied, require it to match the selected agent's workspace. Never silently choose the first
+agent or deployment.
 
 ### 4. Check authentication
 
@@ -133,10 +141,15 @@ not authorize replacing these target constraints.
 Before execution, state:
 
 - the project, local agent, deployment, stage, and target environment;
-- that pull can overwrite local knowledge files without a merge conflict, and that the verified
-  snapshot and reconciliation below are required before uploading any resulting content;
-- that deploy then uploads local content and may create, adopt, reconnect, or retarget the cloud
-  agent;
+- that pull, which step 6 skips only for a verified promote-only workspace, can overwrite local
+  knowledge files without a merge conflict, and that the verified snapshot and reconciliation below
+  are required before uploading any resulting content;
+- that deploy then uploads local content and may create, adopt, or reconnect the cloud agent, and
+  that a deploy to an environment the workspace is not connected to, normally test or prod, leaves
+  the workspace connected to dev unless the user asked for `--retarget`;
+- that `deployment connection update` for that deployment then works from the dev workspace, while
+  declaring or removing connection references (`deployment connection add`,
+  `deployment connection remove --connection-reference`) belongs to the dev deployment;
 - that eligible workflows and local deployment records can be updated;
 - that the resulting cloud draft will be made live.
 
@@ -150,8 +163,19 @@ the word "publish".
 
 ### 6. Pull before deploying
 
-Before every pull, warn that knowledge-file downloads can replace local bytes without a merge
-conflict, even when JSON says `up-to-date`. Do not infer safety from Git status or silence about edits.
+Skip this pull only for a verified promote-only workspace, which earlier deploys reached only by
+promotes, so it is still not connected. Verify, without reading `.mcs/conn.json`, that the agent
+workspace has no `.mcs/conn.json`, that `agent show` reports the agent's `mcsAgentId`, and that no
+deployment of that agent whose effective target environment equals the agent's own `environmentId`
+(its home) has a `lastDeployedTime`, since a deploy there would have connected the workspace. Such a
+workspace has no environment to pull from, so `msagent agent pull` fails with
+`errorKind: "workspace-disconnected"`. Skip the pull and go to step 7 without `--retarget` or a deploy
+to the dev deployment; steps 4 and 5 still apply, including the publication confirmation. If any
+check fails, do not skip the pull.
+
+Otherwise, before every pull, warn that knowledge-file downloads can replace local bytes without a
+merge conflict, even when JSON says `up-to-date`. Do not infer safety from Git status or silence about
+edits.
 Using host file tools or an approved local backup command, capture a byte-for-byte snapshot
 outside the project in private user-owned storage. Include all authored project files, hidden
 and untracked files, binary knowledge payloads, and linked component-collection workspaces.
@@ -193,8 +217,9 @@ environment, cloud ID, and schema; stop if any identity changed.
 msagent agent deploy --project '<project-root>' --agent-id '<local-agent-id>' --deployment-id '<deployment-id>' --publish --json --non-interactive
 ```
 
-Do not pass `--schema-name` or `--overwrite` on the first attempt. Wait for command completion; do
-not add sleeps or a second publish command.
+Do not pass `--schema-name` or `--overwrite` on the first attempt. Append `--retarget` only when the
+user asked to move the workspace to the selected deployment's environment. Wait for command
+completion; do not add sleeps or a second publish command.
 
 ### 8. Verify and report
 
@@ -206,7 +231,8 @@ Require JSON output with `success: true` and:
 - `published: true` and a nonempty `publishedOn`;
 - pushed component, uploaded file, and auxiliary change counts.
 
-Report warnings, the push action, whether a target agent was created, and the published timestamp.
+Report warnings, the push action (`promote` when the workspace was left as it was),
+`workspaceEnvironmentId`, whether a target agent was created, and the published timestamp.
 Claim the agent is live only when `published` is true.
 
 Require `targetEnvironmentId` to equal the selected effective environment. For a supplied cloud

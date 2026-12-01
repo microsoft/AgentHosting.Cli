@@ -315,6 +315,28 @@ public sealed class AgentDeploymentCreateServiceTests
     }
 
     [Fact]
+    public async Task Create_RecordsTheTargetOrganizationButNoCloudIdentity()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent() with { McsAgentId = "11111111-2222-3333-4444-555555555555" });
+        var resolver = ManagedAgentFixtures.Resolver(
+            EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization),
+            EnvironmentFixtures.Environment("env-2", instanceUrl: "https://Fabrikam.crm.dynamics.com/"));
+
+        await Create(store, resolver).CreateAsync(
+            new AgentDeploymentCreateRequest { AgentId = "agent-1", DeploymentType = DeploymentStages.Test, DeploymentName = "test", EnvironmentId = "env-2" },
+            CancellationToken.None);
+
+        var deployment = store.Read(workspace.Root).AgentDeployments.Single();
+
+        Assert.Equal("https://fabrikam.crm.dynamics.com/", deployment.DataverseUrl);
+        Assert.Null(deployment.McsAgentId);
+        Assert.Null(deployment.McsWorkflowId);
+    }
+
+    [Fact]
     public async Task Create_ForTheFirstSlotIntoAnEnvironmentAlreadyHoldingTheAgent_IsAccepted()
     {
         using var workspace = new TemporaryWorkspace();
@@ -606,6 +628,44 @@ public sealed class AgentDeploymentShowServiceTests
         var result = Create(store).Show(new AgentDeploymentShowRequest { AgentId = "agent-1", AgentName = "Second", DeploymentName = "dev" });
 
         Assert.Equal("slot-1", result.DeploymentId);
+    }
+
+    [Fact]
+    public void Show_CarriesAndRendersTheRecordedTargetFields()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent());
+        store.Add(workspace.Root, ManagedAgentFixtures.Deployment("slot-dev", name: "dev") with { DataverseUrl = "https://contoso.crm.dynamics.com/", McsAgentId = "11111111-2222-3333-4444-555555555555", McsWorkflowId = "66666666-7777-8888-9999-000000000000" });
+
+        var result = Create(store).Show(new AgentDeploymentShowRequest { AgentId = "agent-1", DeploymentName = "dev" });
+        var lines = result.ToTextLines();
+
+        Assert.Equal("https://contoso.crm.dynamics.com/", result.DataverseUrl);
+        Assert.Equal("11111111-2222-3333-4444-555555555555", result.McsAgentId);
+        Assert.Equal("66666666-7777-8888-9999-000000000000", result.McsWorkflowId);
+        Assert.Contains(lines, line => line.TrimStart().StartsWith("Dataverse URL", StringComparison.Ordinal) && line.EndsWith("https://contoso.crm.dynamics.com/", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.TrimStart().StartsWith("MCS agent id", StringComparison.Ordinal) && line.EndsWith("11111111-2222-3333-4444-555555555555", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.TrimStart().StartsWith("MCS workflow id", StringComparison.Ordinal) && line.EndsWith("66666666-7777-8888-9999-000000000000", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Show_RendersADashForTargetFieldsNotRecordedYet()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent());
+        store.Add(workspace.Root, ManagedAgentFixtures.Deployment("slot-dev", name: "dev"));
+
+        var result = Create(store).Show(new AgentDeploymentShowRequest { AgentId = "agent-1", DeploymentName = "dev" });
+        var lines = result.ToTextLines();
+
+        Assert.Null(result.DataverseUrl);
+        Assert.Null(result.McsAgentId);
+        Assert.Null(result.McsWorkflowId);
+        Assert.All(["Dataverse URL", "MCS agent id", "MCS workflow id"], label => Assert.Contains(lines, line => line.TrimStart().StartsWith(label, StringComparison.Ordinal) && line.EndsWith(TextGrid.Dash, StringComparison.Ordinal)));
     }
 }
 
