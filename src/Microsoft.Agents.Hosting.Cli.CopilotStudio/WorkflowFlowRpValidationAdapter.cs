@@ -16,7 +16,7 @@ namespace Microsoft.Agents.Hosting.Cli.CopilotStudio;
 public sealed class WorkflowFlowRpValidationAdapter(
     IWorkflowStorePort workflows,
     IWorkflowWorkspacePort workspaces,
-    IProfileCredentialProvider? profileCredentials = null,
+    IWorkflowValidationTokenProvider? validationCredentials = null,
     Func<HttpMessageHandler>? createHandler = null) : IWorkflowValidationPort
 {
     internal const string GraphCompilationWarning =
@@ -36,20 +36,18 @@ public sealed class WorkflowFlowRpValidationAdapter(
             throw new UserPrincipalRequiredException();
         PowerAppsServiceTarget.RequireContext(context);
         _ = Endpoint(environment.EnvironmentId, context.Target, "new");
-        if (profileCredentials is null)
-            throw WorkflowValidationException.Unavailable("The host has no profile-bound service credential provider.");
+        if (validationCredentials is null)
+            throw WorkflowValidationException.Unavailable("The host has no profile-bound workflow validation credential provider.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         try
         {
-            var audience = PowerAppsServiceTarget.AudienceFor(context);
-            var token = await profileCredentials.AcquireAsync(context.Profile,
-                [PacResourceScopeNormalizer.ForProfile(context.Profile).ToDefaultScope(audience)],
-                environment.TenantId, deadline.Token).ConfigureAwait(false);
+            var token = await validationCredentials.AcquireAsync(context.Profile,
+                environment.TenantId, allowInteraction: false, deadline.Token).ConfigureAwait(false);
             var accessToken = AcquiredTokenTenant.Require(token, environment.TenantId);
-            var claims = new PpapiTokenClaimsValidator().ValidateForProfile(
-                accessToken, audience, environment.TenantId, context.Profile, []);
+            var claims = new PpapiTokenClaimsValidator(WorkflowValidationAuthentication.ClientId).ValidateForProfile(
+                accessToken, WorkflowValidationAuthentication.Audience, environment.TenantId, context.Profile, []);
             if (environment.ResourcePrincipal is { } principal
                 && (principal.Context != context
                     || !string.Equals(principal.TenantId, environment.TenantId, StringComparison.OrdinalIgnoreCase)

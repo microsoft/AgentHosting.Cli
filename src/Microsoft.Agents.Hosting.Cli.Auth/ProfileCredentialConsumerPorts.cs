@@ -14,5 +14,6 @@ public interface IProfileSelectedAccountTokenAcquisition
 public interface IProfileConsentTokenAcquisition
 {
     Task<TokenAcquisitionResult> AcquireConsentAsync(AuthProfile profile, Guid clientId, string redirectUri,
-        IReadOnlyList<string> scopes, string? targetTenantId, CancellationToken ct, bool trySilentFirst = true);
+        IReadOnlyList<string> scopes, string? targetTenantId, CancellationToken ct,
+        bool trySilentFirst = true, bool allowInteraction = true);
 }

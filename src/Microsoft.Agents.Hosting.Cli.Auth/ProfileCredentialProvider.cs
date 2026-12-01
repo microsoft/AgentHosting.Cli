@@ -186,14 +186,16 @@ public sealed class ProfileCredentialProvider : IProfileCredentialProvider, IOwn
     }
 
     public async Task<TokenAcquisitionResult> AcquireConsentAsync(AuthProfile profile, Guid clientId, string redirectUri,
-        IReadOnlyList<string> scopes, string? targetTenantId, CancellationToken ct, bool trySilentFirst = true)
+        IReadOnlyList<string> scopes, string? targetTenantId, CancellationToken ct,
+        bool trySilentFirst = true, bool allowInteraction = true)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(profile);
         if (!ProfileCredentialValidation.IsPublicUser(profile.CredentialMethod))
             return await AcquireAsync(profile, scopes, targetTenantId, ct).ConfigureAwait(false);
         ProfileCredentialValidation.Target(profile);
-        if (!trySilentFirst && !_options.InteractionAllowed)
+        bool interactionAllowed = allowInteraction && _options.InteractionAllowed;
+        if (!trySilentFirst && !interactionAllowed)
             throw new InteractionRequiredException("Explicit profile consent is forbidden in this invocation.");
         var requestedScopes = ProfileCredentialValidation.Scopes(scopes);
         var references = OwnedProfileReferences.Parse(profile.CredentialReference);
@@ -210,7 +212,7 @@ public sealed class ProfileCredentialProvider : IProfileCredentialProvider, IOwn
         {
             Method = method, ClientId = clientId, Authority = authority, Scopes = requestedScopes, CacheReference = references.Value,
             HomeAccountId = profile.HomeAccountId ?? profile.AccountKey, LoginHint = profile.Username,
-            InteractionAllowed = _options.InteractionAllowed, ForceInteractive = interactive, RedirectUri = broker ? null : redirectUri,
+            InteractionAllowed = interactionAllowed, ForceInteractive = interactive, RedirectUri = broker ? null : redirectUri,
             Ring = profile.Ring, ConnectionUrl = profile.ConnectionUrl,
         };
         _acquisition.Validate(Request(!trySilentFirst));
@@ -218,7 +220,7 @@ public sealed class ProfileCredentialProvider : IProfileCredentialProvider, IOwn
         var observation = AuthenticationResultTenantObserver.BeginObservation(_observer);
         ProfileTokenResult result;
         try { result = await _acquisition.AcquireAsync(Request(!trySilentFirst), ct).ConfigureAwait(false); }
-        catch (InteractionRequiredException) when (trySilentFirst && _options.InteractionAllowed)
+        catch (InteractionRequiredException) when (trySilentFirst && interactionAllowed)
         { result = await _acquisition.AcquireAsync(Request(true), ct).ConfigureAwait(false); }
         ct.ThrowIfCancellationRequested();
         EnsurePublicIdentity(result, profile.HomeAccountId ?? profile.AccountKey, authority.TenantId);

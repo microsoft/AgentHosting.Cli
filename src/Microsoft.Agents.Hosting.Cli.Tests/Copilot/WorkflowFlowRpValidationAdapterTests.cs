@@ -113,7 +113,7 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
         var auth = Assert.Single(_credentials.Requests);
         Assert.Same(environment.Context!.Profile, auth.Profile);
         Assert.Equal(TenantId, auth.Tenant);
-        Assert.Equal(["https://api.bap.microsoft.com//.default"], auth.Scopes);
+        Assert.False(auth.AllowInteraction);
         Assert.Equal("Bearer " + _credentials.Token, call.Authorization);
         Assert.Equal(before, File.ReadAllText(path));
         Assert.Equal([$"read-local:{folder.WorkflowId}", $"get:{folder.WorkflowId}"], _store.Calls);
@@ -273,7 +273,7 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
 
     [Theory]
     [InlineData("aud", "https://api.powerplatform.com")]
-    [InlineData("appid", "04b07795-8ddb-461a-bbee-02f9e1bf7b46")]
+    [InlineData("appid", "21fadfba-178a-47f0-8ce6-07c05eb346ca")]
     [InlineData("tid", "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")]
     [InlineData("scp", "")]
     [InlineData("idtyp", "app")]
@@ -319,20 +319,20 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
         Assert.Empty(_handler.Calls);
     }
 
-    private sealed class Credentials : IProfileCredentialProvider
+    private sealed class Credentials : IWorkflowValidationTokenProvider
     {
-        internal List<(AuthProfile Profile, IReadOnlyList<string> Scopes, string? Tenant)> Requests { get; } = [];
+        internal List<(AuthProfile Profile, string? Tenant, bool AllowInteraction)> Requests { get; } = [];
         internal Dictionary<string, object> Overrides { get; } = [];
         internal string? Token { get; private set; }
 
-        public Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, IReadOnlyList<string> scopes,
-            string? tenantId, CancellationToken cancellationToken)
+        public Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, string tenantId,
+            bool allowInteraction, CancellationToken cancellationToken)
         {
-            Requests.Add((profile, scopes, tenantId));
+            Requests.Add((profile, tenantId, allowInteraction));
             var claims = new Dictionary<string, object>
             {
-                ["aud"] = "https://api.bap.microsoft.com",
-                ["appid"] = PowerPlatformApiPermissions.AgentHostCliApplicationId,
+                ["aud"] = WorkflowValidationAuthentication.Audience,
+                ["appid"] = WorkflowValidationAuthentication.ClientId,
                 ["tid"] = TenantId,
                 ["oid"] = ObjectId,
                 ["scp"] = "user_impersonation",
@@ -349,9 +349,6 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
             });
         }
 
-        public Task<AuthProfile> AuthenticateAsync(AuthCreateRequest request, CancellationToken ct) => throw new NotSupportedException();
-        public Task CompleteCreationAsync(AuthProfile profile, CancellationToken ct) => throw new NotSupportedException();
-        public Task RemoveOwnedCredentialAsync(AuthProfile profile, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed record Call(Uri? Uri, HttpMethod Method, string? Authorization, string? ContentType, JsonObject Body);

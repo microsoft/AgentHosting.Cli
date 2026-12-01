@@ -26,11 +26,11 @@ public sealed class AuthProfileOperationsTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     private AuthProfileOperations Service(bool allowed = true, IAuthProfileManagementStore? store = null,
-        IAuthProfilePicker? picker = null) =>
+        IAuthProfilePicker? picker = null, IWorkflowValidationTokenProvider? workflowValidation = null) =>
         new(store ?? _profiles, Assert.IsAssignableFrom<IAuthProfileCreationStore>(store ?? _profiles), _credentials,
             new EnvironmentSelectionService(_inventory, _selections, store ?? _profiles, new FixedClock(DateTimeOffset.UnixEpoch)),
             _selections, new StaticInteractionPolicy(allowed), new FixedClock(DateTimeOffset.UnixEpoch),
-            _credentials, picker);
+            _credentials, picker, workflowValidation: workflowValidation);
 
     private static AuthProfile Profile(string key = "home-a", string? name = null) => new()
     {
@@ -46,6 +46,87 @@ public sealed class AuthProfileOperationsTests : IDisposable
         ApiEndpoint = new Uri("https://env.api.powerplatform.com"), ApiAudience = PowerPlatformApiTargetConfig.Public.Audience,
         InstanceUrl = "https://org.crm.dynamics.com",
     };
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task WorkflowValidationSetupIsExplicitAndRunsBeforeProfileCommit(bool fail, bool bindEnvironment)
+    {
+        var validation = new ValidationCredentials { Fail = fail };
+        var request = new AuthCreateRequest
+        {
+            WorkflowValidation = true,
+            Environment = bindEnvironment ? "env-a" : null,
+        };
+        if (fail)
+        {
+            await Assert.ThrowsAsync<InteractionRequiredException>(() =>
+                Service(workflowValidation: validation).CreateAsync(request, default));
+            Assert.Empty(await _profiles.GetProfilesAsync(default));
+            Assert.Single(_credentials.Removed);
+            Assert.Equal(0, _credentials.Completions);
+        }
+        else
+        {
+            var result = await Service(workflowValidation: validation)
+                .CreateAsync(request, default);
+            Assert.Single(await _profiles.GetProfilesAsync(default));
+            Assert.Equal(_credentials.Staged.ClientId, result.Profile.ClientId);
+        }
+        Assert.Equal(_credentials.Staged.ProfileId, validation.Profile?.ProfileId);
+        Assert.Equal(bindEnvironment ? "env-a" : null, validation.Profile?.DefaultEnvironment?.EnvironmentId);
+        Assert.True(validation.AllowInteraction);
+    }
+
+    [Theory]
+    [InlineData("workload")]
+    [InlineData("password")]
+    [InlineData("sovereign")]
+    public async Task UnsupportedWorkflowValidationSetupFailsBeforeStaging(string kind)
+    {
+        var request = kind switch
+        {
+            "workload" => new AuthCreateRequest { ManagedIdentity = true },
+            "password" => new() { Username = "FAKE_USER", Password = "FAKE_PASSWORD" },
+            _ => new() { Target = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.China) },
+        };
+        await Assert.ThrowsAsync<UsageException>(() =>
+            Service().CreateAsync(request with { WorkflowValidation = true }, default));
+
+        Assert.Equal(0, _credentials.Authentications);
+        Assert.Empty(await _profiles.GetProfilesAsync(default));
+    }
+
+    [Fact]
+    public async Task FailedWorkflowValidationSetupPreservesTheExistingActiveProfile()
+    {
+        var original = await _profiles.CreateAsync(Profile(name: "Existing"), default);
+        await Assert.ThrowsAsync<InteractionRequiredException>(() =>
+            Service(workflowValidation: new ValidationCredentials { Fail = true })
+                .CreateAsync(new() { WorkflowValidation = true, Name = "Existing" }, default));
+
+        Assert.Equal(original, Assert.Single(await _profiles.GetProfilesAsync(default)));
+        Assert.Equal(original.ProfileId, (await _profiles.GetActiveProfileAsync(default))?.ProfileId);
+        Assert.Equal(_credentials.Staged.CredentialReference, Assert.Single(_credentials.Removed).CredentialReference);
+    }
+
+    private sealed class ValidationCredentials : IWorkflowValidationTokenProvider
+    {
+        internal AuthProfile? Profile;
+        internal bool AllowInteraction;
+        internal bool Fail;
+        public Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, string tenantId,
+            bool allowInteraction, CancellationToken cancellationToken)
+        {
+            Profile = profile;
+            AllowInteraction = allowInteraction;
+            return Fail
+                ? Task.FromException<TokenAcquisitionResult>(new InteractionRequiredException("consent declined"))
+                : Task.FromResult(new TokenAcquisitionResult { AccessToken = "unused", TenantId = tenantId });
+        }
+    }
 
     [Theory]
     [InlineData(true, true)]

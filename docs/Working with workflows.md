@@ -119,11 +119,24 @@ The CLI never applies returned repairs, provisions connections during validation
 or strips designer metadata to pass a check.
 
 The adapter supports public-cloud Production, PreProd, and Test routing using the
-deployment's captured user profile, tenant, ring, and environment. It uses the
-CLI application's PowerApps service credentials (`https://api.bap.microsoft.com`
-in the public cloud), not the temporary Azure CLI application used for API
-experiments. Token acquisition is silent; deploy does not open a sign-in window.
-Resolve application consent or sign-in requirements separately.
+deployment's captured user profile, tenant, ring, and environment. Validation uses
+the tested Azure CLI public application (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`),
+resource `https://service.powerapps.com`, and exact scope
+`https://service.powerapps.com/.default`. The CLI's main application and other
+resource scopes are unchanged.
+
+Explicitly prepare an owned user profile before deploying:
+
+```powershell
+msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation
+```
+
+Sign in as the same intended user for both application prompts. Validation
+credentials stay in that profile's private cache; the CLI does not use Azure CLI's
+account or cache. Legacy profiles must be recreated with this setup.
+Password and workload profiles are not supported for workflow validation.
+Token acquisition during deploy is always silent, even in an interactive terminal;
+missing consent requires repeating explicit setup, not an automatic sign-in.
 
 An HTTP success status is not a validity verdict. Nonempty `errors` stop deployment
 with error `14051`; backend warnings appear in the deployment result. Unavailable
@@ -147,10 +160,12 @@ silently flatten the graph or remove validation guards.
 A validation-only service experiment caught a nesting violation with
 `checkFlowAlerts` using `api-version=2024-10-01`: HTTP 200 contained a
 `DefinitionValidation` error naming an action at level 9, above the limit of 8.
-That experiment used temporary Azure CLI credentials and an existing flow; it
-does not prove shipped-client authorization, first-deploy behavior, or rejection
-of a shallow-definition/deep-graph mismatch. Those live contracts must be verified
-separately before claiming full Studio graph compatibility for issue #103.
+Controlled validation-only experiments used this authentication contract with both
+an existing flow and `flows/new`, including a newly authored nested definition.
+They establish the service contract, not live verification of the revised CLI
+integration or rejection of a shallow-definition/deep-graph mismatch.
+The CLI has no local workflow compiler or nesting-limit heuristic; FlowRP alone
+decides executable-definition validity.
 
 ### Creating and deploying
 

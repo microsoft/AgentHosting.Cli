@@ -190,7 +190,7 @@ public sealed class ProfileCredentialIntegrationTests
             if (!SelectedTokenAllowed) throw new InvalidOperationException("No source should be constructed.");
             return await AcquireAsync(profile, scopes, tenant, ct);
         }
-        public Task<TokenAcquisitionResult> AcquireConsentAsync(AuthProfile profile, Guid client, string redirect, IReadOnlyList<string> scopes, string? tenant, CancellationToken ct, bool trySilentFirst = true) => AcquireAsync(profile, scopes, tenant, ct);
+        public Task<TokenAcquisitionResult> AcquireConsentAsync(AuthProfile profile, Guid client, string redirect, IReadOnlyList<string> scopes, string? tenant, CancellationToken ct, bool trySilentFirst = true, bool allowInteraction = true) => AcquireAsync(profile, scopes, tenant, ct);
         public Task CompleteCreationAsync(AuthProfile profile, CancellationToken ct) => Task.CompletedTask;
         public Task RemoveOwnedCredentialAsync(AuthProfile profile, CancellationToken ct) => Task.CompletedTask;
         public Task ClearOwnedCredentialsAsync(CancellationToken ct) => CleanupFails ? Task.FromException(new CacheProtectionUnavailableException("Owned cleanup failed.")) : Task.CompletedTask;

@@ -173,8 +173,15 @@ validation for every standalone `MCSWorkflow`, including draft deploys and
 upload or activation. Backend warnings appear in deployment output.
 There is no bypass flag; regular agent deployments are unchanged.
 
-Use the deployment's selected user profile with PowerApps service access and
-consent. Public-cloud Production, PreProd, and Test routing are supported.
+Prepare the intended user profile explicitly with
+`msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation`.
+Sign in as the same user for both application prompts. Validation uses the tested
+Azure CLI public application and `https://service.powerapps.com/.default` in the
+profile's private cache; the CLI's main application and Azure CLI's own cache are
+unchanged. Deployment never opens interactive sign-in. Legacy profiles require
+this explicit setup; password and workload profiles are unsupported for validation.
+Public-cloud Production, PreProd, and Test routing are supported.
+The CLI has no local workflow compiler or nesting-limit heuristic.
 Validation does not execute workflows or connectors. For designer-authored
 workflows, output explicitly warns that Studio graph recompilation is unverified:
 an accepted executable definition is not proof that its saved graph will compile

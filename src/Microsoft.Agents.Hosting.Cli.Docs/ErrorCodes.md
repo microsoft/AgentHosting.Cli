@@ -137,13 +137,13 @@ mean a change partially completed or its result is uncertain.
 | [12004](ErrorCodes/12004.md) | Saved authentication profiles could not be safely read or written, including invalid stored profile names. |
 | [12005](ErrorCodes/12005.md) | Interactive consent returned an identity other than the active CLI account. |
 | [12006](ErrorCodes/12006.md) | Required native protection for owned credentials or token storage is unavailable or its replies fail ownership/protocol validation; Linux diagnostics include a redacted category and operation. |
-| [12007](ErrorCodes/12007.md) | The required token cannot be obtained without interactive sign-in or consent. |
+| [12007](ErrorCodes/12007.md) | The required token cannot be obtained without interactive sign-in or consent, including explicit standalone workflow validation setup. |
 | [12008](ErrorCodes/12008.md) | Microsoft Entra ID is limiting token requests; wait before retrying. |
 | [12009](ErrorCodes/12009.md) | The Microsoft corporate account must authenticate through the operating-system broker. |
 | [12010](ErrorCodes/12010.md) | The broker could not complete authentication for the requested account. |
 | [12011](ErrorCodes/12011.md) | Broker sign-in was canceled instead of falling back to another flow. |
 | [12012](ErrorCodes/12012.md) | The Power Platform API token's claims could not be read. |
-| [12013](ErrorCodes/12013.md) | The token audience does not match the selected environment's API audience. |
+| [12013](ErrorCodes/12013.md) | The token audience does not match the operation's required resource, including the separate workflow validation resource. |
 | [12014](ErrorCodes/12014.md) | The token's client application does not match the application the CLI expects. |
 | [12015](ErrorCodes/12015.md) | The acquired token does not match the operation's required tenant. |
 | [12016](ErrorCodes/12016.md) | The token does not carry the delegated permission needed for the operation. |
@@ -216,7 +216,7 @@ mean a change partially completed or its result is uncertain.
 | [14047](ErrorCodes/14047.md) | The channel response does not contain a usable configuration. |
 | [14050](ErrorCodes/14050.md) | The agent was created or connected, but its record could not be updated before the push. |
 | [14051](ErrorCodes/14051.md) | Mandatory standalone workflow validation rejected the local definition or FlowRP reported blocking errors. |
-| [14052](ErrorCodes/14052.md) | Mandatory standalone workflow validation could not obtain a complete, authoritative read-only verdict. |
+| [14052](ErrorCodes/14052.md) | Mandatory standalone workflow validation could not obtain a complete, authoritative read-only FlowRP verdict; validation-specific sign-in or service recovery may be required. |
 
 ## Package
 

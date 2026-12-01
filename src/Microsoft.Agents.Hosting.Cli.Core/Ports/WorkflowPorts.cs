@@ -118,6 +118,14 @@ public sealed record WorkflowValidationOutcome
     public IReadOnlyList<string> Warnings { get; init; } = [];
 }
 
+/// <summary>Acquires validation-specific credentials for an explicit captured user profile.</summary>
+public interface IWorkflowValidationTokenProvider
+{
+    /// <summary>Only explicit authentication setup may allow interaction; deployment must pass false.</summary>
+    Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, string tenantId,
+        bool allowInteraction, CancellationToken cancellationToken);
+}
+
 /// <summary>Checks a standalone workflow against its deployment environment without saving or executing it.</summary>
 public interface IWorkflowValidationPort
 {

@@ -301,8 +301,20 @@ a typical environment), and `SWButtonNoop` (no connector; the only flow the suit
 `MCSWorkflow`. Every copy is re-identified — a new workflow id, an `ahe2e-SW-<id>-<run>` name, and
 connection reference names unique to the run.
 
-Standalone deploys now require FlowRP definition validation using the CLI user's
-PowerApps service access. Checker errors block instead of uploading a draft;
+Standalone deploys require explicit validation sign-in before running the suite:
+
+```powershell
+msagent auth create --name WorkflowE2E --tenant <approved-tenant-guid> --environment <approved-environment-id> --deviceCode --workflowValidation
+```
+
+Use the approved user for both application prompts. FlowRP validation uses public
+application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` and exact scope
+`https://service.powerapps.com/.default` in the selected profile's owned cache.
+The normal CLI application is unchanged, and deployment cannot prompt or fall back
+to Azure CLI's account/cache. Password, workload and legacy profiles cannot supply
+this validation setup. There is no local compiler or nesting-limit heuristic.
+
+Checker errors block instead of uploading a draft;
 an unavailable checker is not a successful deploy. `SW-B22` verifies a nesting
 error blocks upload, publication and deployment-history updates. It does not
 execute a workflow. Like the rest of this suite, it requires explicit live-test
