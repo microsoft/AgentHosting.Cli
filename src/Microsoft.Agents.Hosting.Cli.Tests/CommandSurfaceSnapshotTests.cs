@@ -320,6 +320,7 @@ public sealed class CommandSurfaceSnapshotTests
         ["--remove-site"] = "-rms",
         ["--resource"] = "-r",
         ["--resource-group"] = "-rg",
+        ["--retarget"] = "-rt",
         ["--role"] = "-rl",
         ["--schema-name"] = "-sn",
         ["--set-page"] = "-stp",

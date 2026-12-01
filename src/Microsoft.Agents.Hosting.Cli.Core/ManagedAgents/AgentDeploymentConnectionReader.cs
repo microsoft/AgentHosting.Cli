@@ -49,9 +49,10 @@ public sealed class AgentDeploymentConnectionReader
         var target = await _targets.ResolveAsync(request, "msagent deployment connection list", cancellationToken).ConfigureAwait(false);
         var environment = target.Environment;
 
+        using var overlay = _targets.OverlayForEnvironment(target.WorkspaceStandsForEnvironment);
         var snapshot = await _connections.ReadConnectionsAsync(environment, target.WorkspaceDirectory, cancellationToken).ConfigureAwait(false);
-        var plan = snapshot.References.Select(ConnectionReadinessPlanner.Observe).ToList();
-        var workflows = WorkflowStateProjection.FromCache(snapshot.Workflows, _workflowStates.Read(target.WorkspaceDirectory, environment.EnvironmentId));
+        var plan = snapshot.References.Select(view => ConnectionReadinessPlanner.Observe(view, target.WorkspaceStandsForEnvironment)).ToList();
+        var workflows = WorkflowStateProjection.FromCache(WorkflowStateProjection.ForEnvironment(snapshot.Workflows, target.WorkspaceStandsForEnvironment), _workflowStates.Read(target.WorkspaceDirectory, environment.EnvironmentId));
         var connectionsReady = ConnectionReadinessPlanner.IsReady(plan);
         var workflowsReady = WorkflowStateProjection.AllActivated(workflows);
 

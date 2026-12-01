@@ -819,8 +819,49 @@ public sealed class ManagedAgentCreateServiceTests
             new ManagedAgentCreateRequest { Name = "Copy", CloneAgentId = sourceAgentId, CloneEnvironmentId = "env-1" },
             CancellationToken.None);
 
-        Assert.Equal("env-1", Assert.Single(store.Read(workspace.Root).AgentDeployments).EnvironmentId);
+        var deployment = Assert.Single(store.Read(workspace.Root).AgentDeployments);
+        Assert.Equal("env-1", deployment.EnvironmentId);
+        Assert.Equal(sourceAgentId, deployment.McsAgentId);
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
+        Assert.Null(deployment.McsWorkflowId);
         Assert.Equal(sourceAgentId, store.List(workspace.Root).Single().McsAgentId);
+    }
+
+    [Fact]
+    public async Task Clone_AcrossEnvironments_RecordsOnlyTheTargetOrganizationOnItsHomeDeployment()
+    {
+        using var workspace = new TemporaryWorkspace(withProjectFile: false);
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = Guid.NewGuid().ToString() };
+        var resolver = ManagedAgentFixtures.Resolver(
+            EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization),
+            EnvironmentFixtures.Environment("env-2", instanceUrl: "https://fabrikam.crm.dynamics.com/"));
+
+        await Create(store, catalog, resolver: resolver).CreateAsync(
+            new ManagedAgentCreateRequest { Name = "Copy", CloneAgentId = Guid.NewGuid().ToString(), CloneEnvironmentId = "env-1", EnvironmentId = "env-2" },
+            CancellationToken.None);
+
+        var deployment = Assert.Single(store.Read(workspace.Root).AgentDeployments);
+        Assert.Equal("https://fabrikam.crm.dynamics.com/", deployment.DataverseUrl);
+        Assert.Null(deployment.McsAgentId);
+        Assert.Null(deployment.McsWorkflowId);
+    }
+
+    [Fact]
+    public async Task Clone_WithoutAnEnvironment_RecordsTheOrganizationTheInventoryHoldsNowOnItsHomeDeployment()
+    {
+        using var workspace = new TemporaryWorkspace(withProjectFile: false);
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = Guid.NewGuid().ToString() };
+        var (resolver, _) = ManagedAgentFixtures.StaleSelectionResolver("https://renamed.crm.dynamics.com/", EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization));
+
+        await Create(store, catalog, resolver: resolver).CreateAsync(
+            new ManagedAgentCreateRequest { Name = "Copy", CloneAgentId = Guid.NewGuid().ToString() },
+            CancellationToken.None);
+
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, Assert.Single(store.Read(workspace.Root).AgentDeployments).DataverseUrl);
     }
 
     [Fact]
@@ -958,12 +999,50 @@ public sealed class HomeDeploymentRegistrarTests : IDisposable
     {
         var agent = _store.Add(_workspace.Root, WorkflowFixtures.Record());
 
-        var deployment = new HomeDeploymentRegistrar(_store, _store).Register(_workspace.Root, agent, "env-2");
+        var deployment = new HomeDeploymentRegistrar(_store, _store).Register(_workspace.Root, agent, ManagedAgentFixtures.EnvironmentContext(), ManagedAgentFixtures.EnvironmentContext("env-2"));
 
         Assert.Equal("develop", deployment.DeploymentName);
         Assert.Equal(deployment.DeploymentName, DeploymentNameRule.Validate("--deployment-name", deployment.DeploymentName));
         Assert.Equal(DeploymentStages.Dev, deployment.DeploymentType);
         Assert.Equal("env-2", deployment.EnvironmentId);
         Assert.Equal(AgentTypes.McsWorkflow, Assert.Single(((IAgentDeploymentRegistry)_store).List(_workspace.Root)).AgentType);
+    }
+
+    [Fact]
+    public void AWorkflowRegisteredInItsSourceEnvironmentRecordsTheWorkflowTheTargetHolds()
+    {
+        var agent = _store.Add(_workspace.Root, WorkflowFixtures.Record());
+
+        new HomeDeploymentRegistrar(_store, _store).Register(_workspace.Root, agent, ManagedAgentFixtures.EnvironmentContext(), ManagedAgentFixtures.EnvironmentContext("ENV-1"));
+
+        var stored = Assert.Single(((IAgentDeploymentRegistry)_store).List(_workspace.Root));
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, stored.DataverseUrl);
+        Assert.Equal(agent.McsWorkflowId, stored.McsWorkflowId);
+        Assert.Null(stored.McsAgentId);
+    }
+
+    [Fact]
+    public void AnAgentRegisteredInItsSourceEnvironmentRecordsTheAgentTheTargetHolds()
+    {
+        var agent = _store.Add(_workspace.Root, ManagedAgentFixtures.Agent() with { McsAgentId = "11111111-2222-3333-4444-555555555555" });
+
+        var deployment = new HomeDeploymentRegistrar(_store, _store).Register(_workspace.Root, agent, ManagedAgentFixtures.EnvironmentContext(), ManagedAgentFixtures.EnvironmentContext());
+
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
+        Assert.Equal("11111111-2222-3333-4444-555555555555", deployment.McsAgentId);
+        Assert.Null(deployment.McsWorkflowId);
+    }
+
+    [Fact]
+    public void ACloneIntoAnotherEnvironmentRecordsOnlyTheTargetOrganization()
+    {
+        var agent = _store.Add(_workspace.Root, WorkflowFixtures.Record() with { McsAgentId = "11111111-2222-3333-4444-555555555555" });
+        var target = ManagedAgentFixtures.EnvironmentContext("env-2") with { DataverseOrganization = new Uri("https://fabrikam.crm.dynamics.com/") };
+
+        var deployment = new HomeDeploymentRegistrar(_store, _store).Register(_workspace.Root, agent, ManagedAgentFixtures.EnvironmentContext(), target);
+
+        Assert.Equal("https://fabrikam.crm.dynamics.com/", deployment.DataverseUrl);
+        Assert.Null(deployment.McsWorkflowId);
+        Assert.Null(deployment.McsAgentId);
     }
 }

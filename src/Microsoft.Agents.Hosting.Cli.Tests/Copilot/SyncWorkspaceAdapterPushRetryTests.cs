@@ -2,6 +2,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
 using Microsoft.Agents.Platform.Content.Exceptions;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 using Microsoft.CopilotStudio.Sync.Dataverse;
 
@@ -33,6 +34,7 @@ public sealed class SyncWorkspaceAdapterPushRetryTests
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
             new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory(),
             (interval, _) =>
             {
                 delays?.Add(interval);

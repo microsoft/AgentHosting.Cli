@@ -43,5 +43,9 @@ public sealed class CopilotWorkspaceLocator
             : null;
     }
 
+    /// <summary>Starts holding every workspace write Sync makes in memory, until the overlay is disposed.</summary>
+    /// <returns>The overlay, which ends when it is disposed.</returns>
+    public ICopilotWorkspaceOverlay BeginOverlay() => _workspaces.BeginOverlay();
+
     private string Resolve(string? projectDirectory) => _fileSystem.ResolveFullPath(projectDirectory ?? _fileSystem.CurrentDirectory);
 }

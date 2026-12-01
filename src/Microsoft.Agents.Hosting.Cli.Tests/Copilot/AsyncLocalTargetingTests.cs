@@ -66,6 +66,8 @@ internal sealed class AsyncLocalWorkspacePort : ICopilotWorkspacePort
         return new CopilotPushOutcome { Changes = [] };
     }
 
+    public ICopilotWorkspaceOverlay BeginOverlay() => new RecordingWorkspaceOverlay();
+
 
     private async Task ConnectAsync(CopilotWorkspaceInfo workspace)
     {

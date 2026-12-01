@@ -146,6 +146,11 @@ When you are deploying, the CLI detects drift via sync state. If cloud content c
  msagent agent deploy - specifically its  -ow, --overwrite  flag is what controls the conflict/drift behavior.
 ```
 
+`--overwrite` controls drift, not which environment the workspace is connected to; that is
+`--retarget` (`-rt`). A deploy to a test or production deployment leaves the workspace connected to
+dev unless you add `--retarget`, which moves it to the deployment's environment until the next
+deploy to the dev deployment moves it back.
+
 The agent-delete command removes the selected cloud agent and its local
 registration/deployment records, but leaves source files on disk. A deployment
 selector chooses which cloud copy is deleted; without one, the workspace

@@ -395,6 +395,25 @@ public sealed class ManagedAgentResolver
         return string.IsNullOrWhiteSpace(environmentId) ? throw ManagedAgentException.AgentEnvironmentMissing(agent.DisplayName, agent.AgentId) : environmentId;
     }
 
+    /// <summary>Whether an environment is the agent's home, the one every dev deployment targets.</summary>
+    /// <param name="agent">The record whose home is compared.</param>
+    /// <param name="environmentId">The environment to compare.</param>
+    /// <returns>Whether the environment is the agent's home.</returns>
+    public static bool IsHomeEnvironment(ManagedAgentRecord agent, string environmentId) => string.Equals(agent.EnvironmentId, environmentId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The environment a workspace stands for: the one its connection names, or the agent's home when it names none.</summary>
+    /// <param name="workspace">The workspace's connection, or <see langword="null"/> when it has none.</param>
+    /// <param name="agent">The record the workspace belongs to.</param>
+    /// <returns>The environment identifier.</returns>
+    public static string EnvironmentWorkspaceStandsFor(CopilotWorkspaceInfo? workspace, ManagedAgentRecord agent) => string.IsNullOrWhiteSpace(workspace?.EnvironmentId) ? agent.EnvironmentId : workspace.EnvironmentId;
+
+    /// <summary>Whether a workspace stands for an environment: its connection names it, or names none and it is the agent's home.</summary>
+    /// <param name="workspace">The workspace's connection, or <see langword="null"/> when it has none.</param>
+    /// <param name="agent">The record the workspace belongs to.</param>
+    /// <param name="environmentId">The environment to compare.</param>
+    /// <returns>Whether the workspace stands for the environment.</returns>
+    public static bool WorkspaceStandsFor(CopilotWorkspaceInfo? workspace, ManagedAgentRecord agent, string environmentId) => string.Equals(EnvironmentWorkspaceStandsFor(workspace, agent), environmentId, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Whether the records show the agent carrying the schema name in the deployment's environment is one the project deployed there.</summary>
     /// <param name="agent">The record owning the deployment.</param>
     /// <param name="deployment">The deployment whose environment holds the agent.</param>

@@ -164,11 +164,14 @@ Cloning requires a clone selector, `--mcs-clone-agent-id` or `--mcs-clone-agent-
 `--mcs-clone-environment-id` selects `MCSAgent`. Supply exactly one agent clone selector;
 `--mcs-clone-environment-id` alone is not enough. The clone inherits the source agent's name unless
 `--agent-name` is supplied. The source environment is `--mcs-clone-environment-id`, then
-`--environment-id`, then the active environment. The target/home environment is `--environment-id`
+`--environment-id`, then the active environment, which the clone reads again from the Power Platform
+environment list so its Dataverse URL is current. The target/home environment is `--environment-id`
 when supplied, otherwise the source environment.
 
 Cloning downloads content immediately and registers a `develop` deployment; it does not duplicate the
-cloud agent until deployment. A same-environment clone remains associated with the source agent.
+cloud agent until deployment. A same-environment clone remains associated with the source agent, and its
+`develop` deployment records the source agent as its `mcsAgentId`; every clone's `develop` deployment
+records the target environment's `dataverseUrl`.
 `--schema-name` is rejected in clone mode. `--mcs-agent-type`, `--init-template`, and
 `--initial-prompt` are ignored with warnings because the source supplies the content.
 
@@ -188,7 +191,8 @@ Use explicit `--agent-type MCSWorkflow`. A new workflow requires only a display 
 environment (explicit or active); description is optional. It scaffolds files and a managed record,
 not a cloud flow. A clone requires a non-empty workflow GUID and inherits the source name unless
 overridden. Source/target environment selection follows the agent clone rules above, and a clone
-also registers a `develop` deployment.
+also registers a `develop` deployment, which records the target's `dataverseUrl` and, for a
+same-environment clone, the workflow as its `mcsWorkflowId`.
 
 ```text
 msagent agent create --agent-type MCSWorkflow --name "Approval flow" --project <directory>
@@ -330,8 +334,11 @@ it does not promise a complete tenant inventory when the limit is reached.
 
 Shows the managed-agent records a project holds. The command reads the local configuration and
 contacts nothing. It includes each selected record's deployments and supports both agents and
-standalone workflows. With `AmsFeatures` on, an agent the project holds no record of is read from AMS
-instead (see [AMS code agents](#ams-code-agents-gated)).
+standalone workflows. Each deployment shows its target's `dataverseUrl` and the `mcsAgentId` or
+`mcsWorkflowId` the target holds, with a dash until a command records them (see
+[`msagent deployment show`](Command_Deployment.md#msagent-deployment-show)). With `AmsFeatures`
+on, an agent the project holds no record of is read from AMS instead (see
+[AMS code agents](#ams-code-agents-gated)).
 
 ```text
 msagent agent show [--project <directory>] [--agent-id <id> | --agent-name <name>]
@@ -490,7 +497,7 @@ With `AmsFeatures` on, the AMS route (**Gated**) puts an existing deployment of 
 ```text
 # MCS agent
 msagent agent deploy (--deployment-id <id> | --deployment-name <name>) \
-  [--project <directory>] [--agent-id <id> | --agent-name <name>] [--publish] [--overwrite]
+  [--project <directory>] [--agent-id <id> | --agent-name <name>] [--publish] [--overwrite] [--retarget]
 
 # AMS code agent (Gated)
 msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <id> | --deployment-name <name>) \
@@ -507,6 +514,7 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
 | `--schema-name` | `-sn` | String | **MCS-specific** | Overrides the project's schema name for this deploy. Valid only for a classic-layout agent: a CLI agent always deploys under the schema name in its `settings.mcs.yml`. A workflow is addressed by its workflow id, so a workflow deploy rejects this option before anything is uploaded. |
 | `--publish` | `-pub` | Flag | **MCS-specific** | Publish an agent after a push that fully landed, or request activation of a standalone workflow. Off by default. |
 | `--overwrite` | `-ow` | Flag | **MCS-specific** | Overwrite cloud content that changed since the last sync, and accept replacing an existing agent this project cannot show is its own. Only a dev deployment refuses drift without it. A workflow deploy always replaces the cloud copy, so the flag is accepted there and changes nothing. |
+| `--retarget` | `-rt` | Flag | **MCS-specific** | Move this workspace's connection and `.mcs` to the deployment's environment, as earlier builds did. Without it, a deploy to another environment leaves the workspace as it is. It changes nothing when the workspace is already connected to that environment or when the deployment is in the agent's home environment. A standalone workflow deploy rejects it: a workflow folder connects to no environment. |
 | `--commit-id` | `-cid` | 40 hexadecimal characters | AMS route (**Gated**) | The commit of one of the code agent's uploads to deploy to a Dev or Test deployment; a Dev dev endpoint deployment switches to that package. When omitted, the deployment's requested or deployed dev endpoint, else the newest upload. On the MCS route this build has no Git Repository Service, so deploy always uploads the current working tree and supplying it is a usage error. |
 | `--async` | `-as` | Flag | Not supported | The deploy is synchronous and returns when the push completes. Supplying it is a usage error. |
 | `--environment-id` | `-eid` | String | **Gated** | The AMS agent's home environment. Selects the AMS route. Defaults to the active environment. |
@@ -517,11 +525,20 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
 ### MCS deployment behavior
 
 - The current working tree is uploaded synchronously. An MCSAgent deploy creates or adopts the
-  target's cloud agent, reconnecting/retargeting the workspace when needed. Existing read-only
-  managed agents are rejected. Adoption must be verifiable as this project's agent, or explicitly
-  acknowledged with `--overwrite`.
-- Declared component collections are pushed first when connected to the target environment.
-  Missing or differently connected collections produce warnings.
+  target's cloud agent. Existing read-only managed agents are rejected. Adoption must be verifiable
+  as this project's agent, or explicitly acknowledged with `--overwrite`.
+- Where an MCSAgent deploy runs depends on the environment the workspace is connected to, the one its
+  `.mcs/conn.json` names. A deploy to an environment that is neither that one nor the agent's home,
+  such as a `test` or `prod` deployment's, is a promote (`promote`): the workspace and its `.mcs`
+  stay as they are unless `--retarget` is given.
+- A promote deploys under the workspace's schema name, so a `--schema-name` that differs from it,
+  ignoring case, is refused before anything changes; to deploy under another name, add `--retarget`.
+  If Copilot Studio creates the agent under another schema name, the deploy deletes that agent and
+  stops with [14051](ErrorCodes/14051.md) before anything is recorded or pushed.
+- Declared component collections are pushed first, in place, when connected to the target
+  environment, during a promote too. A promote skips a collection that is, or holds, the agent's
+  workspace, since pushing it in place would write the target into the workspace. Missing,
+  differently connected or skipped collections produce warnings.
 - `--overwrite` doesn't replace cloud changes that would delete or replace knowledge files changed
   locally; the deploy stops with [17025](ErrorCodes/17025.md) so you can pull first.
 - For an MCSAgent, deployment records are updated even when content or workflow-activation warnings remain.
@@ -532,7 +549,9 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
   when requested by the local workflow or `--publish`; unbound connections can leave it in draft
   with warnings. Bind them with `msagent deployment connection update` before retrying.
 - Output identifies the record, deployment, target environment, action, pushed counts, publication
-  or workflow state, and warnings.
+  or workflow state, and warnings. A promote adds a `workspace` line after `published`, from the
+  result's `workspaceEnvironmentId`: `workspace  unchanged; still connected to <environment-id>`, or
+  `workspace  unchanged; not connected to an environment`.
 
 A deploy that creates the Copilot Studio agent, or connects the project to another one, records it in
 `agent.config.json` before it sends any content. So when the deploy fails after that, `agent show`
@@ -540,12 +559,21 @@ names the agent, and `msagent deployment delete --delete-deployed-mcs-agent` del
 may create the agent first checks the display name in `settings.mcs.yml`: at most 42 characters,
 without `<` or `>`.
 
+After a successful push, or a standalone workflow's upload, the deploy also records on the deployment
+the target environment's `dataverseUrl` and the `mcsAgentId` or `mcsWorkflowId` the target holds,
+replacing a missing or different value. A failed deploy leaves them unchanged.
+
 In the JSON result, `pushedComponentCount` counts only the component changes the push sent and the
 service stored. It leaves out changes to the agent's settings and icon, its component collection
 links, connection references, and environment variables. Earlier builds also counted the settings and
 icon changes, so the same push can now report a lower number. `auxiliaryChangeCount` counts the
 workflows sent that the reported changes do not already include, and `uploadedFileCount` the knowledge
 and attachment files.
+
+For an MCSAgent, `action` is `push`, `reattach`, `retarget`, or `promote`. `workspaceEnvironmentId`
+names the environment the workspace is connected to after the deploy: the deployment's environment,
+or, after a promote, the environment the workspace was already connected to, `null` when it is
+connected to none. A standalone workflow deploy leaves `workspaceEnvironmentId` null.
 
 ### Deploying a copied agent or workflow - MCS-specific
 

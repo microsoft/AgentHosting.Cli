@@ -6,7 +6,7 @@ Once you are ready with your agent definition from your local machine, you are r
 | Operation | Local or cloud effect |
 |---|---|
 | `deployment create` | Saves a named target in local project configuration; it does not create the cloud agent. |
-| `agent deploy` | Uploads the working tree to the target and updates the conversational-agent draft. |
+| `agent deploy` | Uploads the working tree to the deployment's environment and updates the conversational-agent draft. A deploy to test or production leaves the local workspace connected to dev. |
 | `agent eval run` | Runs a Copilot Studio evaluation against the cloud agent. |
 | `agent deploy --publish` | Uploads and publishes the agent after blocking content/workflow issues are resolved. |
 | `test ask` / `test playground` | Invokes the published agent through live service APIs. |
@@ -32,7 +32,7 @@ changing `env select` does not retarget an existing record.
 msagent agent deploy --deployment-name develop
 ```
 
-This sends the agent definition you have created or modified locally into the connected environment. Once completed, the agent can be seen on copilotstudio.microsoft.com.
+This sends the agent definition you have created or modified locally into the deployment's environment. Once completed, the agent can be seen on copilotstudio.microsoft.com.
 
 Omitting `--publish` updates the conversational-agent draft. Draft evaluation is
 available before publishing; live terminal and Playground testing require the
@@ -62,10 +62,31 @@ msagent deployment create --deployment-name production --deployment-type prod --
 msagent agent deploy --deployment-name production
 ```
 
-Each environment needs its own authorized connections and bindings. Review
+These deploys update the test and production environments only. Your local
+workspace stays connected to dev: its source files and `.mcs` folder are left as
+they were, the deploy reports `promote` as its action, and its output includes
+`workspace  unchanged; still connected to <dev-environment-id>`. So `agent pull`
+and the dev drift check keep working on dev. A deploy to test or production uses
+the workspace's schema name; if Copilot Studio creates the agent there under
+another one, the deploy deletes it and stops with
+[14051](../src/Microsoft.Agents.Hosting.Cli.Docs/ErrorCodes/14051.md).
+
+Each environment needs its own authorized connections and bindings. Bind them
+from the same workspace, for example with
+`msagent deployment connection update --deployment-name integration`; declare
+or remove connection references for the dev deployment, then deploy again. Review
 diagnostics and verify the target before adding `--publish`. Deploy uploads the
 current local files, not a Git commit selected through `--commit-id`. Only one
 deployment record per agent/environment is allowed.
+
+To move the workspace to the deployment's environment instead, as earlier builds
+did, add `--retarget` (`-rt`). The next deploy to the dev deployment moves the
+workspace back to dev:
+
+```text
+msagent agent deploy --deployment-name integration --retarget
+msagent agent deploy --deployment-name develop
+```
 
 ## Overwriting changes made in the cloud
 

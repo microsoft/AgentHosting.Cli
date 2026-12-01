@@ -237,6 +237,24 @@ public interface ICopilotWorkspacePort
     /// <param name="cancellationToken">Cancels the push.</param>
     /// <returns>The changes that were uploaded, and anything the service declined.</returns>
     Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken);
+
+    /// <summary>Starts holding every workspace write Sync makes in memory, until the overlay is disposed.</summary>
+    /// <returns>The overlay, which ends when it is disposed.</returns>
+    ICopilotWorkspaceOverlay BeginOverlay();
+}
+
+/// <summary>Holds Sync's workspace writes in memory until it is disposed.</summary>
+public interface ICopilotWorkspaceOverlay : IDisposable
+{
+    /// <summary>Lets Sync's writes at or under a directory reach the disk.</summary>
+    /// <param name="directory">The directory whose writes reach the disk.</param>
+    void WriteThrough(string directory);
+
+    /// <summary>Reports whether a directory is, or lies beneath, another, comparing names as the disk does.</summary>
+    /// <param name="directory">The directory to place.</param>
+    /// <param name="root">The directory it may be at or under.</param>
+    /// <returns><see langword="true"/> when the directory is the root or lies beneath it.</returns>
+    bool IsAtOrUnder(string directory, string root);
 }
 
 /// <summary>Agent inventory and lifecycle operations against an environment.</summary>

@@ -56,6 +56,11 @@ public sealed class WorkflowDeployService
             throw new UsageException("--schema-name does not apply to a workflow, which is addressed by its workflow id. Remove --schema-name.");
         }
 
+        if (request.Retarget)
+        {
+            throw new UsageException("--retarget applies to an MCS agent, whose workspace connects to one environment. A workflow folder is deployed to each deployment's environment without connecting to it. Remove --retarget.");
+        }
+
         var (target, deployment, environment) = await _resolver.ResolveDeploymentAsync(request.Project, request.AgentId, request.AgentName, request.DeploymentId, request.DeploymentName, "msagent agent deploy", cancellationToken, requireExplicitDeployment: true).ConfigureAwait(false);
         var stage = deployment.RequireStage();
         _resolver.ObserveDeployment(new() { DeploymentType = stage });
@@ -82,7 +87,7 @@ public sealed class WorkflowDeployService
             _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Unknown });
         }
         var activation = activating
-            ? await _activation.RunAsync(environment, target.WorkspaceRoot, cancellationToken).ConfigureAwait(false)
+            ? await _activation.RunAsync(environment, target.WorkspaceRoot, workspaceStandsForEnvironment: true, recordsWorkflowStates: true, cancellationToken).ConfigureAwait(false)
             : new WorkflowActivationOutcome();
 
         var running = activating && activation.Activated.Contains(upserted.Workflow.Name, StringComparer.OrdinalIgnoreCase);
@@ -103,7 +108,7 @@ public sealed class WorkflowDeployService
 
         try
         {
-            _deployments.Update(target.ProjectDirectory, deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy });
+            _deployments.Update(target.ProjectDirectory, (deployment with { LastDeployedTime = deployedOn, LastDeployedBy = deployedBy }).WithTarget(environment, mcsWorkflowId: upserted.Workflow.WorkflowId.ToString()));
             _agents.Update(target.ProjectDirectory, target.Agent with { LastDeployedBy = deployedBy });
         }
         catch (Exception failure) when (failure is not OperationCanceledException)

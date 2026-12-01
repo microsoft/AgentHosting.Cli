@@ -158,12 +158,7 @@ public sealed class WorkflowDeploymentRoutingTests : IDisposable
 
         var catalog = new FakeCopilotCatalogPort { ResolveReturns = null };
 
-        var target = await new AgentDeploymentConnectionResolver(
-            ManagedAgentFixtures.AgentResolver(_store),
-            ManagedAgentFixtures.Resolver(),
-            ManagedAgentFixtures.Identities(),
-            catalog,
-            ManagedAgentFixtures.WorkflowWorkspace()).ResolveAsync(
+        var target = await ManagedAgentFixtures.ConnectionResolver(_store, catalog).ResolveAsync(
                 new AgentDeploymentConnectionShowRequest { Project = _root, DeploymentName = "devwf" },
                 "msagent deployment connection list",
                 CancellationToken.None);
@@ -175,18 +170,29 @@ public sealed class WorkflowDeploymentRoutingTests : IDisposable
     }
 
     [Fact]
+    public async Task Resolve_AStandaloneWorkflow_StandsForEveryEnvironment()
+    {
+        AddWorkflow();
+        WorkflowFixtures.Write(Path.Combine(_root, "wf1"), "WF Hook 2", workflowId: Guid.Parse("11111111-2222-3333-4444-555555555555"));
+        _store.Add(_root, WorkflowFixtures.Deployment(deploymentName: "testwf", environmentId: "env-test", deploymentId: "dep-test", deploymentType: DeploymentStages.Test));
+
+        var target = await ManagedAgentFixtures.ConnectionResolver(_store, new FakeCopilotCatalogPort(), new FakeCopilotWorkspacePort(), ManagedAgentFixtures.ResolverFor("env-1", "env-test")).ResolveAsync(
+                new AgentDeploymentConnectionShowRequest { Project = _root, DeploymentName = "testwf" },
+                "msagent deployment connection list",
+                CancellationToken.None);
+
+        Assert.True(target.WorkspaceStandsForEnvironment);
+        Assert.Equal("env-test", target.EnvironmentWorkspaceStandsFor);
+    }
+
+    [Fact]
     public async Task AWorkflowConnectionTargetRefusesAFolderHoldingAnotherWorkflow()
     {
         AddWorkflow();
         WorkflowFixtures.Write(Path.Combine(_root, "wf1"), "Swapped", workflowId: Guid.Parse("99999999-2222-3333-4444-555555555555"));
         _store.Add(_root, WorkflowFixtures.Deployment());
 
-        await Assert.ThrowsAsync<ManagedAgentException>(() => new AgentDeploymentConnectionResolver(
-            ManagedAgentFixtures.AgentResolver(_store),
-            ManagedAgentFixtures.Resolver(),
-            ManagedAgentFixtures.Identities(),
-            new FakeCopilotCatalogPort { ResolveReturns = null },
-            ManagedAgentFixtures.WorkflowWorkspace()).ResolveAsync(
+        await Assert.ThrowsAsync<ManagedAgentException>(() => ManagedAgentFixtures.ConnectionResolver(_store, new FakeCopilotCatalogPort { ResolveReturns = null }).ResolveAsync(
                 new AgentDeploymentConnectionShowRequest { Project = _root, DeploymentName = "devwf" },
                 "msagent deployment connection list",
                 CancellationToken.None));
