@@ -33,6 +33,9 @@ schema (or `--schema-name`); a deployment slot alone does not create that cloud 
 workflows resolve their matching local workflow instead and do not need a Copilot project schema or
 cloud agent lookup.
 
+Below, *another environment* is one the workspace is not connected to or, when the workspace is
+connected to none, one other than the agent's home.
+
 The global `--non-interactive` option suppresses automatic browser launch, not all connection menus.
 When consent is needed, the command prints a link and waits. It can be opened on this machine or
 another device, but a connector that returns a consent code needs the browser on this machine for
@@ -47,7 +50,10 @@ The follow-up commands these commands print select the agent by `--agent-id`, wh
 Reports the agent's connection references and the connection behind each. Changes nothing.
 The result also reports connection/workflow readiness, usages, candidate owners, and workflow states
 last observed for this environment. Unknown or stale workflow observations are not a fresh cloud
-activation check. `--by-reference` changes the human report layout, not the set of references read.
+activation check. In another environment (see above), a workflow with no state observed there reports
+`unknown` rather than the workspace's own state, and a reference the agent uses without declaring it
+reports `undeclared`, because only a deployment in the workspace's environment can declare it.
+`--by-reference` changes the human report layout, not the set of references read.
 
 | Option | Shortcut | Value | Description |
 | --- | --- | --- | --- |
@@ -77,6 +83,12 @@ an existing binding or automatically chooses an eligible connected connection ow
 operator; interactive selection can choose or create a connection even when others exist.
 In non-interactive mode it creates a connection only when the catalogue proves there are no
 connections to choose from; ambiguous/unreadable catalogues may leave the new reference unbound.
+
+Without `--connection-only`, `add` is refused before anything is written for a deployment in another
+environment (see above): the references the agent declares belong to the workspace's environment.
+Run it for the deployment in that environment and deploy again, or first deploy to this deployment
+with `--retarget` to connect the workspace to its environment. When this deployment is in the agent's
+home environment, a deploy to it connects the workspace without `--retarget`.
 
 Check `ready`, `status` (`connection-reference-bound` or `connection-reference-declared`), diagnostics,
 and the returned bind command. A successful declaration is not a guarantee of a usable binding.
@@ -116,6 +128,15 @@ workflows are enabled immediately. Exiting a menu or a later failure does not un
 `--by-reference` controls selection granularity; the result still reports every reference, including
 ones outside the selected scope.
 
+For a deployment in another environment (see above), `update` binds and activates under an in-memory
+overlay: the declarations, cloud cache, connections cache, and workflow states Sync writes back never
+reach the workspace, and the command records only the workflow states the service confirmed, under
+that environment's key in `.mcs/workflow-state.json`. A workflow it did not observe reports `unknown`,
+not the workspace's own state. A reference the agent uses without declaring it is left unbound there,
+with a diagnostic: bind it for a deployment in the workspace's environment, which declares it, then
+deploy to this deployment again. When `--connection-id` selects only such references, `update` fails
+with that diagnostic instead.
+
 The `connections-updated` result contains `connectionsReady`, `workflowsReady`, `ready`, connection and
 workflow details, activated/refused workflows, and diagnostics. Success does not imply `ready=true`:
 unresolved references or refused workflow activation can remain.
@@ -147,6 +168,10 @@ At least one of `--connection-reference` and `--connection-id` is required; supp
 the declaration first, then deletes the connection. `--connection-reference` requires a deployment
 workspace, so it cannot be used with `--environment-id`. Environment-only connection deletion needs
 `--connector`, since no workspace can infer it.
+
+For a deployment in another environment (see above), `--connection-reference` is refused before
+anything is removed, with the same remedy as `add`. `--connection-id` alone still deletes the
+connection there.
 
 Without `--force`, a reference still used by components requires confirmation; the global
 `--non-interactive` option follows the confirmation policy and proceeds without prompting. Connection

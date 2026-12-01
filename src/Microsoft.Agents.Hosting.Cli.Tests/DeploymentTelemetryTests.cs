@@ -157,6 +157,67 @@ public sealed class DeploymentTelemetryTests
     }
 
     [Theory]
+    [InlineData(true, "created")]
+    [InlineData(false, "updated")]
+    public async Task AgentResourceActionOfAPromoteIsThatOfTheAttachAndPushItRuns(bool creates, string expectedAction)
+    {
+        using var project = new TemporaryWorkspace();
+        var store = ManagedAgentFixtures.Store();
+        const string TargetAgentId = "a260baca-7b6e-4e15-8d55-06dfb1ee2b36";
+        store.Add(project.Root, creates ? ManagedAgentFixtures.Agent() : ManagedAgentFixtures.Agent() with { McsAgentId = TargetAgentId });
+        store.Add(project.Root, ManagedAgentFixtures.Deployment("slot-test", "agent-1", "test", DeploymentStages.Test, "env-test"));
+        var transport = new CapturingTransport();
+        await using var session = Session(transport);
+        var accessor = new CommandTelemetrySessionAccessor();
+        using var scope = accessor.Push(session);
+        var resolver = new ManagedAgentResolver(store, store, new AgentConfigLocator(), new CommandTelemetryAgentObserver(accessor));
+        var workspaces = new FakeCopilotWorkspacePort();
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("con_greeting"));
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = creates ? null : TargetAgentId };
+        var attach = new RecordingAttachPort { AgentId = TargetAgentId, AgentCreated = creates, Connects = workspaces };
+        var service = AgentService(store, resolver, workspaces, catalog, attach, ManagedAgentFixtures.ResolverFor("env-1", "env-test"));
+        session.RecordAttempt(CommandTelemetryPath.FromMetadata(["agent", "deploy"]), targetsAgent: true);
+
+        var result = await service.DeployAsync(new ManagedAgentDeployRequest { Project = project.Root, DeploymentName = "test" }, default);
+        session.RecordOutcome(CommandTelemetryOutcome.Success);
+        await session.DisposeAsync();
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal(expectedAction, Outcome(transport).GetProperty("resourceAction").GetString());
+    }
+
+    [Fact]
+    public async Task AgentPromoteTheServiceRenamedReportsTheCreationAndAnUnreachedPublication()
+    {
+        using var project = new TemporaryWorkspace();
+        var store = ManagedAgentFixtures.Store();
+        const string CreatedAgentId = "a260baca-7b6e-4e15-8d55-06dfb1ee2b36";
+        store.Add(project.Root, ManagedAgentFixtures.Agent());
+        store.Add(project.Root, ManagedAgentFixtures.Deployment("slot-test", "agent-1", "test", DeploymentStages.Test, "env-test"));
+        var transport = new CapturingTransport();
+        await using var session = Session(transport);
+        var accessor = new CommandTelemetrySessionAccessor();
+        using var scope = accessor.Push(session);
+        var resolver = new ManagedAgentResolver(store, store, new AgentConfigLocator(), new CommandTelemetryAgentObserver(accessor));
+        var workspaces = new FakeCopilotWorkspacePort();
+        var catalog = new FakeCopilotCatalogPort();
+        var attach = new RecordingAttachPort { AgentId = CreatedAgentId, SchemaNameReturns = "con_renamed" };
+        var service = AgentService(store, resolver, workspaces, catalog, attach, ManagedAgentFixtures.ResolverFor("env-1", "env-test"));
+        session.RecordAttempt(CommandTelemetryPath.FromMetadata(["agent", "deploy"]), targetsAgent: true);
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => service.DeployAsync(new ManagedAgentDeployRequest { Project = project.Root, DeploymentName = "test", Publish = true }, CancellationToken.None));
+        session.RecordOutcome(CommandTelemetryOutcome.Failure);
+        await session.DisposeAsync();
+
+        var dimensions = Outcome(transport);
+        Assert.Equal(ErrorCodes.Deployment.PromoteRenamedAgent, failure.ErrorCode);
+        Assert.Equal("created", dimensions.GetProperty("resourceAction").GetString());
+        Assert.Equal("not-reached", dimensions.GetProperty("publishStatus").GetString());
+        Assert.Equal(CreatedAgentId, dimensions.GetProperty("mcsAgentId").GetString());
+        Assert.Equal(0, catalog.PublishCalls);
+    }
+
+    [Theory]
     [InlineData("draft", "created", "not-requested", "draft")]
     [InlineData("update", "updated", "not-requested", "draft")]
     [InlineData("replace", "replaced", "not-requested", "draft")]
@@ -473,9 +534,9 @@ public sealed class DeploymentTelemetryTests
     }
 
     private static ManagedAgentDeployService AgentService(JsonAgentConfigStore store, ManagedAgentResolver resolver,
-        FakeCopilotWorkspacePort workspaces, FakeCopilotCatalogPort catalog, RecordingAttachPort? attach = null)
+        FakeCopilotWorkspacePort workspaces, FakeCopilotCatalogPort catalog, RecordingAttachPort? attach = null, CopilotEnvironmentResolver? environmentResolver = null)
     {
-        var environments = ManagedAgentFixtures.Resolver();
+        var environments = environmentResolver ?? ManagedAgentFixtures.Resolver();
         var locator = CopilotTestFixtures.Locator(workspaces, new SystemCopilotFileSystem());
         return new ManagedAgentDeployService(resolver, store, store, environments, locator,
             new CopilotWorkspaceService(workspaces, locator), ManagedAgentFixtures.Identities(),
@@ -550,7 +611,7 @@ public sealed class DeploymentTelemetryTests
 
         public void WriteAllText(string path, string content)
         {
-            if (++_writes == 2)
+            if (++_writes == 1)
             {
                 throw new IOException("Synthetic cache write failure.");
             }

@@ -1,6 +1,7 @@
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
@@ -29,6 +30,32 @@ public sealed class ManagedAgentResolverTests
     [InlineData("")]
     public void TargetEnvironmentId_PrefersTheDeploymentsEnvironment(string recordEnvironmentId) =>
         Assert.Equal("env-2", ManagedAgentResolver.TargetEnvironmentId(ManagedAgentFixtures.Agent(environmentId: recordEnvironmentId), ManagedAgentFixtures.Deployment(environmentId: "env-2")));
+
+    [Theory]
+    [InlineData("env-1", "env-1", true)]
+    [InlineData("env-1", "env-test", false)]
+    [InlineData("env-test", "env-1", false)]
+    [InlineData("env-test", "env-test", true)]
+    [InlineData(null, "env-1", true)]
+    [InlineData(null, "env-test", false)]
+    [InlineData("", "env-1", true)]
+    [InlineData("  ", "env-test", false)]
+    [InlineData("ENV-1", "env-1", true)]
+    [InlineData(null, "ENV-1", true)]
+    public void WorkspaceStandsFor_FollowsTheConnectionOrTheHome(string? connectedEnvironmentId, string environmentId, bool standsFor)
+    {
+        var workspace = connectedEnvironmentId is null ? null : new CopilotWorkspaceInfo { WorkspacePath = "/work", AgentId = "agent-1", EnvironmentId = connectedEnvironmentId, DataverseOrganization = new Uri("https://contoso.crm.dynamics.com/") };
+
+        Assert.Equal(standsFor, ManagedAgentResolver.WorkspaceStandsFor(workspace, ManagedAgentFixtures.Agent(), environmentId));
+        Assert.Equal(string.IsNullOrWhiteSpace(connectedEnvironmentId) ? "env-1" : connectedEnvironmentId, ManagedAgentResolver.EnvironmentWorkspaceStandsFor(workspace, ManagedAgentFixtures.Agent()));
+    }
+
+    [Theory]
+    [InlineData("env-1", true)]
+    [InlineData("ENV-1", true)]
+    [InlineData("env-test", false)]
+    public void IsHomeEnvironment_ComparesWithTheRecordsEnvironmentIgnoringCase(string environmentId, bool home) =>
+        Assert.Equal(home, ManagedAgentResolver.IsHomeEnvironment(ManagedAgentFixtures.Agent(), environmentId));
 
     [Theory]
     [InlineData("", null)]

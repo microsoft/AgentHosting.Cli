@@ -61,6 +61,7 @@ public sealed class AgentDeploymentConnectionService
         environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
         target = target with { Environment = environment };
         var workspaceDirectory = target.WorkspaceDirectory;
+        using var overlay = _targets.OverlayForEnvironment(target.WorkspaceStandsForEnvironment);
 
         try
         {
@@ -81,14 +82,19 @@ public sealed class AgentDeploymentConnectionService
     {
         var snapshot = await _connections.ReadConnectionsAsync(environment, workspaceDirectory, cancellationToken).ConfigureAwait(false);
         var principal = await _principals.ResolveUsernameAsync(environment, cancellationToken).ConfigureAwait(false);
-        var observed = snapshot.References.Select(ConnectionReadinessPlanner.Observe).ToList();
-        var selected = ConnectionSelectionScope.Apply(observed, request, target.Agent.AgentId, workspaceDirectory);
-        var plan = Propose(observed, selected, principal);
+        var observed = snapshot.References.Select(view => ConnectionReadinessPlanner.Observe(view, target.WorkspaceStandsForEnvironment)).ToList();
         var diagnostics = new List<string>();
-        var settlement = new WorkflowSettlement(snapshot.Workflows);
+        var selected = DeclaredOnly(ConnectionSelectionScope.Apply(observed, request, target.Agent.AgentId, workspaceDirectory), observed, target, diagnostics);
+        var plan = Propose(observed, selected, principal);
+        var settlement = new WorkflowSettlement(snapshot.Workflows, target.WorkspaceStandsForEnvironment);
 
         if (!string.IsNullOrWhiteSpace(request.ConnectionId))
         {
+            if (selected.Count == 0 && diagnostics.Count > 0)
+            {
+                throw new UsageException(string.Join(" ", diagnostics));
+            }
+
             ConnectionBindingCoordinator.BindExplicitly(plan, ConnectionSelectionScope.RequireExactlyOneConnector(plan, selected, request), request.ConnectionId);
             await SettleAsync(plan, selected, settlement, target, environment, workspaceDirectory, cancellationToken).ConfigureAwait(false);
         }
@@ -101,11 +107,12 @@ public sealed class AgentDeploymentConnectionService
         diagnostics.AddRange(ConnectionReport.UnownedCandidates(selected.Select(index => plan[index])));
 
         var activation = settlement.Activation;
-        var workflows = WorkflowStateProjection.FromActivation(snapshot.Workflows, activation);
+        var workflowsForEnvironment = WorkflowStateProjection.ForEnvironment(snapshot.Workflows, target.WorkspaceStandsForEnvironment);
+        var workflows = WorkflowStateProjection.FromActivation(workflowsForEnvironment, activation);
         var connectionsReady = ConnectionReadinessPlanner.IsReady(plan);
         var workflowsReady = WorkflowStateProjection.AllActivated(workflows) && activation.Refused.Count == 0;
 
-        _workflowStates.Write(workspaceDirectory, environment.EnvironmentId, WorkflowStateProjection.ToCacheEntries(snapshot.Workflows, activation));
+        _workflowStates.Write(workspaceDirectory, environment.EnvironmentId, WorkflowStateProjection.ToCacheEntries(workflowsForEnvironment, activation));
 
         return new AgentDeploymentConnectionResult
         {
@@ -141,6 +148,19 @@ public sealed class AgentDeploymentConnectionService
         var scoped = selected.ToHashSet();
 
         return [.. observed.Select((item, index) => scoped.Contains(index) ? ConnectionReadinessPlanner.Plan(item.View, principal) : item)];
+    }
+
+    private static IReadOnlyList<int> DeclaredOnly(IReadOnlyList<int> selected, List<ConnectionPlanItem> observed, AgentDeploymentConnectionTarget target, List<string> diagnostics)
+    {
+        if (target.WorkspaceStandsForEnvironment)
+        {
+            return selected;
+        }
+
+        var undeclared = selected.Where(index => !observed[index].View.IsDeclared).ToHashSet();
+        diagnostics.AddRange(undeclared.Select(index => $"{observed[index].View.LogicalName} is used but not declared. Binding it here would declare it only for this command. Bind it for a deployment in {target.EnvironmentWorkspaceStandsFor}, which declares it, and deploy to {target.Deployment.DeploymentName} again."));
+
+        return [.. selected.Where(index => !undeclared.Contains(index))];
     }
 
     /// <summary>

@@ -83,7 +83,7 @@ public sealed class AgentDeploymentCreateService
             IsQuarantined = false,
             IsEnabled = true,
             EntityTag = string.Empty,
-        });
+        }.WithTarget(target));
 
         return new AgentDeploymentCreateResult
         {

@@ -107,6 +107,35 @@ public static class WorkflowStateProjection
             : Recorded(workflow)))];
     }
 
+    /// <summary>The workflows as one environment's report sees them, without the workspace's own states when the workspace does not stand for that environment.</summary>
+    /// <param name="workflows">Every workflow the workspace defines.</param>
+    /// <param name="workspaceStandsForEnvironment">Whether the workspace stands for the environment being reported on.</param>
+    /// <returns>The workflows as given, or each without the state the workspace records.</returns>
+    public static IReadOnlyList<CopilotWorkflowView> ForEnvironment(IReadOnlyList<CopilotWorkflowView> workflows, bool workspaceStandsForEnvironment) => workspaceStandsForEnvironment ? workflows : [.. workflows.Select(workflow => workflow with { IsActivatedLocally = null })];
+
+    internal static CopilotWorkflowActivation Confirmed(IReadOnlyList<CopilotWorkflowView> workflows, CopilotWorkflowActivation activation, IReadOnlyList<CopilotWorkflowStateChange> requested, bool workspaceStandsForEnvironment)
+    {
+        if (workspaceStandsForEnvironment)
+        {
+            return activation;
+        }
+
+        var requestedIds = requested.Select(change => change.WorkflowId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var requestedWorkflows = workflows.Where(workflow => requestedIds.Contains(workflow.WorkflowId)).ToArray();
+        var refused = activation.Refused.Count > 0;
+
+        bool Confirms(CopilotWorkflowView workflow, bool running) => !refused || workflow.IsActivatedLocally != running;
+        bool ConfirmsNamed(string displayName, bool running) => requestedWorkflows.Any(workflow => workflow.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase) && Confirms(workflow, running));
+
+        return new CopilotWorkflowActivation
+        {
+            Activated = [.. activation.Activated.Where(displayName => ConfirmsNamed(displayName, running: true))],
+            Refused = activation.Refused,
+            Observed = activation.Observed.Where(observation => ConfirmsNamed(observation.Key, observation.Value)).ToDictionary(StringComparer.OrdinalIgnoreCase),
+            ObservedById = activation.ObservedById.Where(observation => requestedWorkflows.Any(workflow => workflow.WorkflowId.Equals(observation.Key, StringComparison.OrdinalIgnoreCase) && Confirms(workflow, observation.Value))).ToDictionary(StringComparer.OrdinalIgnoreCase),
+        };
+    }
+
     /// <summary>
     /// Falls back to the state the workspace's own copy of the workflow records.
     /// </summary>

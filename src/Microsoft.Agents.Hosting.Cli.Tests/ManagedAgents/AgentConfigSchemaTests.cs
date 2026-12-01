@@ -57,6 +57,9 @@ public sealed class AgentConfigSchemaTests
         "TenantId",
         "HomeEnvironmentId",
         "EnvironmentId",
+        "DataverseUrl",
+        "McsAgentId",
+        "McsWorkflowId",
         "DisplayName",
         "Description",
         "EntraAppId",
@@ -157,7 +160,7 @@ public sealed class AgentConfigSchemaTests
     private static string[] DocumentedAgentDeploymentFields() =>
     [
         "DeploymentId", "PartitionKey", "RowKey", "AgentId", "AgentType", "SourceControlMetadata",
-        "DeploymentType", "DeploymentName", "TenantId", "HomeEnvironmentId", "EnvironmentId",
+        "DeploymentType", "DeploymentName", "TenantId", "HomeEnvironmentId", "EnvironmentId", "DataverseUrl",
         "EntraAppId", "EntraAppIdType", "Language", "LanguageVersion", "Endpoint", "IsCustomEndpoint",
         "PackageName", "CreatedBy", "LastDeployedBy", "LastDeployedTime", "CreatedTime", "ChangedTime",
         "EntityTag", "IsQuarantined", "QuarantinedReason", "IsEnabled",

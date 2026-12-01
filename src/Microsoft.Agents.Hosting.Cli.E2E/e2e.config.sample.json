@@ -30,7 +30,7 @@
     // Format: GUID.  Find it with:  msagent env list
     "devEnvironmentId": "00000000-0000-0000-0000-000000000000",
 
-    // OPTIONAL. Unlocks the 4 dev -> test promotion scenarios.
+    // OPTIONAL. Unlocks the 7 dev -> test promotion scenarios.
     // Also written to: agents are created and deleted here as well.
     // Must differ from devEnvironmentId, or plan refuses to start.
     // Format: GUID, a "Default-<tenant GUID>" id, or null.

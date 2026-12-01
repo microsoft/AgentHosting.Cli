@@ -203,11 +203,30 @@ public sealed class ManagedAgentDeployGuardTests
         workspaces.LocalChanges.Add(CopilotTestFixtures.Change("con_topic"));
 
         var result = await Create(store, workspaces, new FakeCopilotCatalogPort(), TwoEnvironments()).DeployAsync(
-            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" },
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", Retarget = true },
             CancellationToken.None);
 
         Assert.Equal("retarget", result.Action);
         Assert.Equal("env-test", result.TargetEnvironmentId);
+    }
+
+    [Fact]
+    public async Task Deploy_ToAnotherEnvironmentWhereTheAgentAlreadyExists_PromotesUnderAnOverlay()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Add(workspace.Root, ManagedAgentFixtures.Deployment("slot-test", "agent-1", "test", DeploymentStages.Test, "env-test"));
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = CopilotTestFixtures.DataverseOrganization };
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("con_topic"));
+
+        var result = await Create(store, workspaces, new FakeCopilotCatalogPort(), TwoEnvironments()).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test" },
+            CancellationToken.None);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal("env-test", result.TargetEnvironmentId);
+        Assert.True(Assert.Single(workspaces.Overlays).Disposed);
     }
 
     [Fact]

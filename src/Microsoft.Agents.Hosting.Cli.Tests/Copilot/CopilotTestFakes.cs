@@ -183,16 +183,32 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public List<string> PulledDirectories { get; } = [];
 
-    public bool IsWorkspace(string directory) => WorkspaceExists;
+    public bool IsWorkspace(string directory) => WorkspaceExists || HeldEnvironmentId(directory) is not null;
 
     public Task<CopilotWorkspaceInfo> ReadWorkspaceInfoAsync(string directory, CancellationToken cancellationToken) =>
         Task.FromResult(new CopilotWorkspaceInfo
         {
             WorkspacePath = directory,
             AgentId = AgentIdReturns,
-            EnvironmentId = EnvironmentIdByDirectory.TryGetValue(Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar)), out var mapped) ? mapped : EnvironmentIdReturns,
+            EnvironmentId = HeldEnvironmentId(directory) ?? (EnvironmentIdByDirectory.TryGetValue(DirectoryKey(directory), out var mapped) ? mapped : EnvironmentIdReturns),
             DataverseOrganization = new Uri(DataverseOrganizationReturns),
         });
+
+    public void Connect(string directory, string environmentId)
+    {
+        if (ActiveOverlay is { } overlay)
+        {
+            overlay.EnvironmentIdByDirectory[DirectoryKey(directory)] = environmentId;
+            return;
+        }
+
+        WorkspaceExists = true;
+        EnvironmentIdByDirectory[DirectoryKey(directory)] = environmentId;
+    }
+
+    private string? HeldEnvironmentId(string directory) => ActiveOverlay is { } overlay && overlay.EnvironmentIdByDirectory.TryGetValue(DirectoryKey(directory), out var held) ? held : null;
+
+    private static string DirectoryKey(string directory) => Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar));
 
     public Task<CopilotCloneOutcome> CloneAsync(CopilotCloneCommand command, CancellationToken cancellationToken)
     {
@@ -270,6 +286,8 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
     public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken)
     {
         PushCalls++;
+        PushOverlayStates.Add(OverlayActive);
+        WriteThroughAtEachPush.Add([.. Overlays.Where(overlay => !overlay.Disposed).SelectMany(overlay => overlay.WriteThroughDirectories)]);
         PushedWorkspaces.Add(workspace);
         LastPushOverwrite = overwrite;
         LastPushOverwriteSharedEnvironmentVariables = overwriteSharedEnvironmentVariables;
@@ -288,6 +306,45 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         var changes = PushedChangesByDirectory.TryGetValue(workspace.WorkspacePath, out var selected) ? selected : LocalChanges;
         return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings });
     }
+
+    public List<RecordingWorkspaceOverlay> Overlays { get; } = [];
+
+    public List<bool> PushOverlayStates { get; } = [];
+
+    public List<IReadOnlyList<string>> WriteThroughAtEachPush { get; } = [];
+
+    public bool OverlayActive => ActiveOverlay is not null;
+
+    public bool DiskIgnoresCase { get; init; }
+
+    private RecordingWorkspaceOverlay? ActiveOverlay => Overlays.LastOrDefault(overlay => !overlay.Disposed);
+
+    public ICopilotWorkspaceOverlay BeginOverlay()
+    {
+        var overlay = new RecordingWorkspaceOverlay { DiskIgnoresCase = DiskIgnoresCase };
+        Overlays.Add(overlay);
+        return overlay;
+    }
+}
+
+internal sealed class RecordingWorkspaceOverlay : ICopilotWorkspaceOverlay
+{
+    public List<string> WriteThroughDirectories { get; } = [];
+
+    public Dictionary<string, string> EnvironmentIdByDirectory { get; } = [];
+
+    public bool DiskIgnoresCase { get; init; }
+
+    public bool Disposed { get; private set; }
+
+    public void WriteThrough(string directory) => WriteThroughDirectories.Add(directory);
+
+    public bool IsAtOrUnder(string directory, string root) =>
+        DirectoryKey(directory).StartsWith(DirectoryKey(root), DiskIgnoresCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    public void Dispose() => Disposed = true;
+
+    private static string DirectoryKey(string directory) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)) + Path.DirectorySeparatorChar;
 }
 
 internal sealed class FakeCopilotFileSystem : ICopilotFileSystem
@@ -349,6 +406,8 @@ internal sealed class RecordingAttachPort : ICopilotWorkspaceAttachPort
     public Action? OnAttach { get; init; }
     public Action<CopilotAttachCommand>? OnAttachCommand { get; init; }
 
+    public FakeCopilotWorkspacePort? Connects { get; set; }
+
     public Exception? Throws { get; init; }
 
     public List<string> AttachWarnings { get; } = [];
@@ -367,6 +426,7 @@ internal sealed class RecordingAttachPort : ICopilotWorkspaceAttachPort
 
         OnAttach?.Invoke();
         OnAttachCommand?.Invoke(command);
+        Connects?.Connect(command.ProjectDirectory, command.Environment.EnvironmentId);
 
         return Task.FromResult(new CopilotAttachOutcome
         {

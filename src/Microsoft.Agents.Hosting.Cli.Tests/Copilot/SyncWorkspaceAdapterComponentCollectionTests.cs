@@ -1,6 +1,7 @@
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 using Microsoft.CopilotStudio.Sync.Dataverse;
 
@@ -31,7 +32,8 @@ public sealed class SyncWorkspaceAdapterComponentCollectionTests : IDisposable
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 
     private static CloneSourceClient Linked() => new()
     {

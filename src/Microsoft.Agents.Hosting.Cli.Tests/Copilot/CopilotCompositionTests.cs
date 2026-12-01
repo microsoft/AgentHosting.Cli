@@ -4,6 +4,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
 using Microsoft.Agents.Platform.Content;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 using Microsoft.CopilotStudio.Sync.Dataverse;
 using Microsoft.Extensions.DependencyInjection;
@@ -127,5 +128,28 @@ public sealed class CopilotCompositionTests
         using var provider = BuildProvider();
 
         Assert.NotNull(provider.GetRequiredService<IWorkspaceSynchronizer>());
+    }
+
+    [Fact]
+    public void AnOverlayTheWorkspacePortBegins_HoldsWhatSyncWritesThroughItsFileAccessorFactory()
+    {
+        using var provider = BuildProvider();
+        var directory = Path.Combine(Path.GetTempPath(), "ah-composition-overlay-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            using (provider.GetRequiredService<ICopilotWorkspacePort>().BeginOverlay())
+            {
+                using var stream = provider.GetRequiredService<IFileAccessorFactory>().Create(new DirectoryPath(directory.Replace('\\', '/'))).OpenWrite(new AgentFilePath("held.txt"));
+                stream.WriteByte(1);
+            }
+
+            Assert.False(File.Exists(Path.Combine(directory, "held.txt")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

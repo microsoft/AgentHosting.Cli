@@ -159,6 +159,7 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
             Adapter().ValidateAsync(Environment(), _workspace.Root, default));
 
         Assert.Equal(ErrorCodes.Deployment.WorkflowValidationFailed, failure.ErrorCode);
+        Assert.Equal(14053, failure.ErrorCode);
         Assert.Equal(ExitCodes.Usage, failure.ExitCode);
         Assert.Contains("Condition_10", failure.Message);
         Assert.Contains("level '9'", failure.Message);

@@ -1,3 +1,4 @@
+using Microsoft.Agents.Hosting.Cli.Core.Copilot;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
@@ -16,8 +17,8 @@ public sealed class WorkflowCreateServiceTests : IDisposable
 
     public void Dispose() => _workspace.Dispose();
 
-    private WorkflowCreateService Service(JsonAgentConfigStore store) =>
-        new(ManagedAgentFixtures.Resolver(), store, new HomeDeploymentRegistrar(store, store), _store, _scaffold, new AgentConfigLocator(), ManagedAgentFixtures.Principals(), new FakeWorkflowWorkspacePort());
+    private WorkflowCreateService Service(JsonAgentConfigStore store, CopilotEnvironmentResolver? resolver = null) =>
+        new(resolver ?? ManagedAgentFixtures.Resolver(), store, new HomeDeploymentRegistrar(store, store), _store, _scaffold, new AgentConfigLocator(), ManagedAgentFixtures.Principals(), new FakeWorkflowWorkspacePort());
 
     [Fact]
     public async Task ScaffoldRegistersTheRecordAndWritesTheFiles()
@@ -257,6 +258,45 @@ public sealed class WorkflowCreateServiceTests : IDisposable
         Assert.Equal(AgentTypes.McsWorkflow, deployment.AgentType);
         Assert.Equal("develop", deployment.DeploymentName);
         Assert.Equal("develop", result.DeploymentName);
+        Assert.Equal(workflowId.ToString(), deployment.McsWorkflowId);
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
+        Assert.Null(deployment.McsAgentId);
+    }
+
+    [Fact]
+    public async Task CloneIntoAnotherEnvironmentRecordsOnlyTheTargetOrganizationOnItsHomeDeployment()
+    {
+        var workflowId = Guid.NewGuid();
+        _store.Cloud[workflowId] = new WorkflowDocument { WorkflowId = workflowId, Name = "Remote Flow", State = WorkflowStateProjection.Activated };
+        var resolver = ManagedAgentFixtures.Resolver(
+            EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization),
+            EnvironmentFixtures.Environment("env-2", instanceUrl: "https://fabrikam.crm.dynamics.com/"));
+
+        var store = ManagedAgentFixtures.Store();
+        await Service(store, resolver).CreateAsync(
+            new ManagedAgentCreateRequest { AgentType = AgentTypes.McsWorkflow, CloneWorkflowId = workflowId.ToString(), CloneEnvironmentId = "env-1", EnvironmentId = "env-2", Project = _workspace.Root },
+            CancellationToken.None);
+
+        var deployment = Assert.Single(ListDeployments(store));
+        Assert.Equal("env-2", deployment.EnvironmentId);
+        Assert.Equal("https://fabrikam.crm.dynamics.com/", deployment.DataverseUrl);
+        Assert.Null(deployment.McsWorkflowId);
+        Assert.Null(deployment.McsAgentId);
+    }
+
+    [Fact]
+    public async Task CloneWithoutAnEnvironmentRecordsTheOrganizationTheInventoryHoldsNowOnItsHomeDeployment()
+    {
+        var workflowId = Guid.NewGuid();
+        _store.Cloud[workflowId] = new WorkflowDocument { WorkflowId = workflowId, Name = "Remote Flow", State = WorkflowStateProjection.Activated };
+        var (resolver, _) = ManagedAgentFixtures.StaleSelectionResolver("https://renamed.crm.dynamics.com/", EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization));
+
+        var store = ManagedAgentFixtures.Store();
+        await Service(store, resolver).CreateAsync(
+            new ManagedAgentCreateRequest { AgentType = AgentTypes.McsWorkflow, CloneWorkflowId = workflowId.ToString(), Project = _workspace.Root },
+            CancellationToken.None);
+
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, Assert.Single(ListDeployments(store)).DataverseUrl);
     }
 
     private IReadOnlyList<AgentDeploymentRecord> ListDeployments(JsonAgentConfigStore store) => ((IAgentDeploymentRegistry)store).List(_workspace.Root);

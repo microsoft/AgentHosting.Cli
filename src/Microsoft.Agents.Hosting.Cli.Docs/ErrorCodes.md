@@ -215,8 +215,9 @@ mean a change partially completed or its result is uncertain.
 | [14046](ErrorCodes/14046.md) | A Boolean provider or channel setting is not expressed as true or false. |
 | [14047](ErrorCodes/14047.md) | The channel response does not contain a usable configuration. |
 | [14050](ErrorCodes/14050.md) | The agent was created or connected, but its record could not be updated before the push. |
-| [14051](ErrorCodes/14051.md) | Mandatory standalone workflow validation rejected the local definition or FlowRP reported blocking errors. |
+| [14051](ErrorCodes/14051.md) | A deploy to an environment the workspace is not connected to created the agent under another schema name, so it deleted the agent and stopped. |
 | [14052](ErrorCodes/14052.md) | Mandatory standalone workflow validation could not obtain a complete, authoritative read-only FlowRP verdict; validation-specific sign-in or service recovery may be required. |
+| [14053](ErrorCodes/14053.md) | Mandatory standalone workflow validation rejected the local definition or FlowRP reported blocking errors. |
 
 ## Package
 

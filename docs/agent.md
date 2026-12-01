@@ -116,7 +116,7 @@ MyAgent\
     behaviors\<skill-name>\     Skill instructions (SKILL.md) and companion definitions
     infrastructure\connections\ Logical connection reference definitions
     workflows\<name>-<id>\       workflow.json and metadata.yml
-    .mcs\                       Generated local sync state
+    .mcs\                       Generated local sync state for the connected environment
 ```
 
 Use the actual generated layout, not an assumed folder name. A connector defines

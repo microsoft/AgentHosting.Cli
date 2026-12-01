@@ -175,7 +175,7 @@ public sealed class ManagedAgentCreateService
             throw new UsageException("--schema-name is not used in clone mode. The agent's schema name comes from the source agent.");
         }
 
-        var source = await _environmentResolver.ResolveAsync(request.CloneEnvironmentId ?? request.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        var source = await _environmentResolver.ResolveFromInventoryAsync(request.CloneEnvironmentId ?? request.EnvironmentId, cancellationToken).ConfigureAwait(false);
         var target = string.IsNullOrWhiteSpace(request.EnvironmentId)
             ? source
             : await _environmentResolver.ResolveForContextAsync(source.Context!, request.EnvironmentId, cancellationToken).ConfigureAwait(false);
@@ -197,8 +197,8 @@ public sealed class ManagedAgentCreateService
         var materialised = await MaterialiseOrFailAsync(projectDirectory, workspaceDirectory, source, mcsAgentId, cancellationToken).ConfigureAwait(false);
         var project = _projectIdentities.Find(workspaceDirectory);
         var description = string.IsNullOrWhiteSpace(request.Description) ? project?.Description : request.Description;
-        var stored = _registration.Register(projectDirectory, displayName, description, agentLocation, target.TenantId, target.EnvironmentId, await _principals.ResolveAsync(target, cancellationToken).ConfigureAwait(false), project?.SchemaName, SameEnvironment(source, target) ? mcsAgentId : null);
-        var deployment = _homeDeployments.Register(projectDirectory, stored, target.EnvironmentId);
+        var stored = _registration.Register(projectDirectory, displayName, description, agentLocation, target.TenantId, target.EnvironmentId, await _principals.ResolveAsync(target, cancellationToken).ConfigureAwait(false), project?.SchemaName, HomeDeploymentRegistrar.SameEnvironment(source, target) ? mcsAgentId : null);
+        var deployment = _homeDeployments.Register(projectDirectory, stored, source, target);
 
         return new ManagedAgentCreateResult
         {
@@ -233,8 +233,6 @@ public sealed class ManagedAgentCreateService
             throw ManagedAgentException.CloneNotMaterialised(mcsAgentId, source.EnvironmentId, projectDirectory, exception);
         }
     }
-
-    private static bool SameEnvironment(CopilotEnvironmentContext source, CopilotEnvironmentContext target) => string.Equals(source.EnvironmentId, target.EnvironmentId, StringComparison.OrdinalIgnoreCase);
 
     private static IReadOnlyList<string> IgnoredCloneOptions(ManagedAgentCreateRequest request)
     {

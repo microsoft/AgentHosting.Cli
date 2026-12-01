@@ -21,8 +21,8 @@ public sealed class WorkflowDeployServiceTests : IDisposable
 
     private WorkflowStateCache States() => ManagedAgentFixtures.WorkflowStates(_fileSystem);
 
-    private WorkflowDeployService Service() => new(
-        new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(_config), new AgentConfigLocator(), ManagedAgentFixtures.Resolver(EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization), EnvironmentFixtures.Environment("env-2", instanceUrl: CopilotTestFixtures.DataverseOrganization)), new FakeWorkflowWorkspacePort()),
+    private WorkflowDeployService Service(string secondOrganization = CopilotTestFixtures.DataverseOrganization) => new(
+        new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(_config), new AgentConfigLocator(), ManagedAgentFixtures.Resolver(EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization), EnvironmentFixtures.Environment("env-2", instanceUrl: secondOrganization)), new FakeWorkflowWorkspacePort()),
         _config,
         _config,
         _store,
@@ -515,6 +515,20 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Equal(configuration, File.ReadAllBytes(_workspace.ConfigPath));
     }
 
+    [Fact]
+    public async Task Deploy_WithRetarget_IsRefusedBeforeAnyCloudCall()
+    {
+        Register();
+        var configuration = File.ReadAllBytes(_workspace.ConfigPath);
+
+        var failure = await Assert.ThrowsAsync<UsageException>(() => Service().DeployAsync(Request() with { Retarget = true }, CancellationToken.None));
+
+        Assert.Equal("--retarget applies to an MCS agent, whose workspace connects to one environment. A workflow folder is deployed to each deployment's environment without connecting to it. Remove --retarget.", failure.Message);
+        Assert.Empty(_store.Calls);
+        Assert.Equal(0, _connections.ReadCalls);
+        Assert.Equal(configuration, File.ReadAllBytes(_workspace.ConfigPath));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
@@ -563,6 +577,39 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         await Service().DeployAsync(Request(), CancellationToken.None);
 
         Assert.Equal(ManagedAgentFixtures.Now, Assert.Single(((IAgentDeploymentRegistry)_config).List(_workspace.Root)).LastDeployedTime);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("https://renamed.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
+    public async Task DeployRecordsTheTargetOrganizationAndTheUpsertedWorkflowOnTheSlot(string? recordedUrl, string? recordedWorkflowId)
+    {
+        var workflowId = Register(withDeployment: false);
+        ((IAgentDeploymentRegistry)_config).Add(_workspace.Root, WorkflowFixtures.Deployment() with { DataverseUrl = recordedUrl, McsWorkflowId = recordedWorkflowId });
+
+        await Service().DeployAsync(Request(), CancellationToken.None);
+
+        var deployment = Assert.Single(((IAgentDeploymentRegistry)_config).List(_workspace.Root));
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
+        Assert.Equal(workflowId.ToString(), deployment.McsWorkflowId);
+        Assert.Null(deployment.McsAgentId);
+    }
+
+    [Fact]
+    public async Task ADeployToAnotherEnvironmentRecordsThatEnvironmentsOrganizationOnItsSlotOnly()
+    {
+        var workflowId = Register();
+        ((IAgentDeploymentRegistry)_config).Add(_workspace.Root, WorkflowFixtures.Deployment(deploymentName: "testwf", deploymentId: "dep-2", environmentId: "env-2", deploymentType: DeploymentStages.Test));
+
+        await Service("https://fabrikam.crm.dynamics.com/").DeployAsync(Request() with { DeploymentName = "testwf" }, CancellationToken.None);
+
+        var deployments = ((IAgentDeploymentRegistry)_config).List(_workspace.Root);
+        var test = Assert.Single(deployments, deployment => deployment.DeploymentId == "dep-2");
+        var develop = Assert.Single(deployments, deployment => deployment.DeploymentId == "dep-1");
+        Assert.Equal("https://fabrikam.crm.dynamics.com/", test.DataverseUrl);
+        Assert.Equal(workflowId.ToString(), test.McsWorkflowId);
+        Assert.Null(develop.DataverseUrl);
+        Assert.Null(develop.McsWorkflowId);
     }
 
     [Fact]

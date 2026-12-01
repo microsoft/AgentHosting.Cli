@@ -139,7 +139,7 @@ Token acquisition during deploy is always silent, even in an interactive termina
 missing consent requires repeating explicit setup, not an automatic sign-in.
 
 An HTTP success status is not a validity verdict. Nonempty `errors` stop deployment
-with error `14051`; backend warnings appear in the deployment result. Unavailable
+with error `14053`; backend warnings appear in the deployment result. Unavailable
 validation, non-success HTTP responses, timeouts, or missing/malformed `errors`
 and `warnings` arrays stop deployment with error `14052`. Authentication failures
 retain their normal authentication errors. This check does not execute the

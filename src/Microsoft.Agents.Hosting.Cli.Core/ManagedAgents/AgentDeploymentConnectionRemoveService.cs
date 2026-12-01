@@ -50,7 +50,8 @@ public sealed class AgentDeploymentConnectionRemoveService
             throw new UsageException($"`{Verb}` requires --connection-reference to remove a reference, --connection-id to delete a connection, or both. Run `{ConnectionCommandHints.ListConnections(request, _targets.FindAgentId(request))}` to see them.");
         }
 
-        var target = await _targets.ResolveAsync(request, request.EnvironmentId, Verb, cancellationToken).ConfigureAwait(false);
+        var target = await _targets.ResolveAsync(request, request.EnvironmentId, Verb, cancellationToken, changesDeclaredReferences: logicalName is not null).ConfigureAwait(false);
+        using var overlay = _targets.OverlayForEnvironment(target.WorkspaceStandsForEnvironment);
         var snapshot = await ReadWorkspaceAsync(request, target, connectionId, logicalName, cancellationToken).ConfigureAwait(false);
         var deletion = connectionId is null ? default((string ConnectorId, string ConnectionId)?) : await PlanDeletionAsync(request, target, snapshot, connectionId, logicalName, cancellationToken).ConfigureAwait(false);
         var removal = logicalName is null ? default((IReadOnlyList<string> Usages, bool RecordDeleted)?) : await RemoveReferenceAsync(request, target, logicalName, cancellationToken).ConfigureAwait(false);
