@@ -1,9 +1,12 @@
 using System.Text.Json;
+using Microsoft.Agents.Hosting.Cli.Core.Ams;
 using Microsoft.Agents.Hosting.Cli.Core.Deployments;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Hosting;
+using Microsoft.Agents.Hosting.Cli.Tests.Ams;
+using Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests;
 
@@ -382,6 +385,62 @@ public class DeploymentCommandHostTests
         Assert.Equal(ExitCodes.Usage, exitCode);
         Assert.Contains(message, stderr, StringComparison.Ordinal);
         Assert.Empty(handlers.Requests);
+    }
+
+    [Theory]
+    [InlineData("default", false)]
+    [InlineData("DEFAULT", true)]
+    public void DeploymentCreate_AmsRouteForADefaultIdentity_TakesNoEntraIdAndShowsNoneYet(string entraIdType, bool json)
+    {
+        var handlers = new RecordingAmsHandlers { Deployment = FakeOperations.CreateStubDeploymentRecord() with { EntraId = null, EntraIdType = "Default" } };
+        string[] args = ["deployment", "create", "-aid", AmsAgentId, "-tenv", "target-env", "-dn", "dev-default", "-dt", "dev", "-eit", entraIdType];
+
+        var (exitCode, stdout, stderr) = RunAms(new FakeOperations(), handlers, json ? [.. args, "--json"] : args);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(stderr);
+        var request = handlers.Single<AgentDeploymentAmsCreateRequest>();
+        Assert.Equal(((string?)null, entraIdType), (request.EntraId, request.EntraIdType));
+        if (json)
+        {
+            using var document = JsonDocument.Parse(stdout);
+            var deployment = document.RootElement.GetProperty("deployment");
+            Assert.Equal((JsonValueKind.Null, "Default"), (deployment.GetProperty("entraId").ValueKind, deployment.GetProperty("entraIdType").GetString()));
+        }
+        else
+        {
+            Assert.Contains("  Entra identity: none yet (Default); AMS creates it at the first `msagent agent deploy`", stdout, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("blueprint", "Option '--deployment-name' is required. Option '--entra-id' is required.")]
+    [InlineData("default", "Option '--deployment-name' is required. Run `msagent --help` for usage.")]
+    public void DeploymentCreate_AmsRoute_RequiresTheEntraIdOnlyForAnIdentityItDoesNotCreate(string entraIdType, string message)
+    {
+        var handlers = new RecordingAmsHandlers();
+
+        var (exitCode, _, stderr) = RunAms(new FakeOperations(), handlers, "deployment", "create", "-aid", AmsAgentId, "-tenv", "target-env", "-dt", "dev", "-eit", entraIdType);
+
+        Assert.Equal(ExitCodes.Usage, exitCode);
+        Assert.Contains(message, stderr, StringComparison.Ordinal);
+        Assert.Empty(handlers.Requests);
+    }
+
+    [Theory]
+    [InlineData("88888888-8888-8888-8888-888888888888")]
+    [InlineData("")]
+    public void DeploymentCreate_AmsRouteForADefaultIdentityWithAnEntraId_IsRefusedBeforeAnyCall(string entraId)
+    {
+        var agents = new FakeAmsAgentTransport { Agents = [AmsBotServiceFixtures.CodeAgent()] };
+        var deployments = new FakeAmsDeploymentTransport();
+
+        var (exitCode, _, stderr) = AmsCommandHost.Run(new FakeOperations(), new AmsDeploymentService(AmsBotServiceFixtures.Resolver(agents, deployments), agents, deployments, new ScriptedConfirmationPrompt()), TestFeatureFlags.AllProductSurfaces, "deployment", "create", "-aid", AmsAgentId, "-tenv", "target-env", "-dn", "dev-default", "-dt", "dev", "-ent", entraId, "-eit", "default");
+
+        Assert.Equal(ExitCodes.Usage, exitCode);
+        Assert.Contains("--entra-id cannot be used with --entra-id-type default: AMS creates the Default identity at the first `msagent agent deploy`. Remove --entra-id.", stderr, StringComparison.Ordinal);
+        Assert.Empty(agents.Calls);
+        Assert.Empty(deployments.Calls);
     }
 
     [Theory]

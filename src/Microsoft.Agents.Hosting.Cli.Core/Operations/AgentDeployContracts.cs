@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.Operations;
 
@@ -25,11 +28,16 @@ public sealed record AgentDeploymentAmsCreateRequest : AgentAmsRequest
     public string? TargetEnvironmentId { get; init; }
     public string? DeploymentName { get; init; }
     public string? DeploymentType { get; init; }
+
+    /// <summary>The Entra application id, which a Default identity refuses because AMS creates its application.</summary>
     public string? EntraId { get; init; }
     public string? EntraIdType { get; init; }
 
     /// <summary>The dev endpoint of a dev endpoint deployment, which a deploy without a commit puts live.</summary>
     public string? EndpointUrl { get; init; }
+
+    /// <summary>Whether the request asks for a Default identity, whose application AMS creates at the first deploy.</summary>
+    public bool HasDefaultIdentity => string.Equals(EntraIdType?.Trim(), "default", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Lists the deployments of an AMS agent.</summary>
@@ -64,6 +72,28 @@ public sealed record AgentDeploymentBotService
     public string? Endpoint { get; init; }
 }
 
+/// <summary>The federated identity credential that AMS returned once for a deployment's Entra application and does not keep.</summary>
+public sealed record AgentDeploymentFederatedIdentityCredential
+{
+    private static readonly JsonSerializerOptions ParametersJson = new(JsonSerializerDefaults.Web);
+
+    public required string Name { get; init; }
+    public required string Issuer { get; init; }
+    public required string Subject { get; init; }
+    public required IReadOnlyList<string> Audiences { get; init; }
+
+    internal IReadOnlyList<string> SetupLines(AgentDeploymentAmsRecord deployment)
+    {
+        var isBlueprint = string.Equals(deployment.EntraIdType, AmsDeploymentResult.BlueprintIdentityType, StringComparison.Ordinal);
+        return
+        [
+            $"Federated identity credential (shown once; AMS does not keep it): {Name}, issuer {Issuer}, subject {Subject}, audiences {string.Join(", ", Audiences)}.",
+            isBlueprint ? "Next: Add it to the blueprint that created the deployment's agent identity, not to the agent identity, so the agent needs no secret:" : "Next: Add it to the deployment's Entra application, so the agent needs no secret:",
+            $"  az ad app federated-credential create --id {(isBlueprint ? "<blueprint-application-id>" : deployment.EntraId is null ? "<application-id>" : CommandLineArgument.Quote(deployment.EntraId))} --parameters {CommandLineArgument.QuoteJson(JsonSerializer.Serialize(this, ParametersJson))}",
+        ];
+    }
+}
+
 /// <summary>An AMS deployment record as the deployment and agent commands show it.</summary>
 public sealed record AgentDeploymentAmsRecord
 {
@@ -80,7 +110,9 @@ public sealed record AgentDeploymentAmsRecord
     public required string HomeEnvironmentId { get; init; }
     public required string TargetEnvironmentId { get; init; }
     public required string DeploymentType { get; init; }
-    public required string EntraId { get; init; }
+
+    /// <summary>The Entra application id, or null for a Default identity before its first deploy.</summary>
+    public string? EntraId { get; init; }
     public required string EntraIdType { get; init; }
 
     /// <summary>NotDeployed, Deploying, Deployed or Deleting.</summary>
@@ -114,7 +146,7 @@ public sealed record AgentDeploymentAmsRecord
         $"  home environment: {HomeEnvironmentId} (tenant {TenantId})",
         $"  target environment: {TargetEnvironmentId}",
         $"  stage: {DeploymentType}; kind: {KindLabel}; state: {StateLabel}",
-        $"  Entra identity: {EntraId} ({EntraIdType})",
+        EntraId is null ? $"  Entra identity: none yet ({EntraIdType}); AMS creates it at the first `msagent agent deploy`" : $"  Entra identity: {EntraId} ({EntraIdType})",
         .. PackageLines(),
         $"  endpoint: {Endpoint ?? "none deployed yet"}",
         .. EndpointChangePending ? [$"  requested endpoint: {RequestedEndpoint}, not deployed yet; {PendingEndpointStep}."] : Array.Empty<string>(),
@@ -236,6 +268,10 @@ public sealed record AgentDeployResult : ITextGridRenderable
     /// <summary>Whether this deploy switched the deployment between a package and a dev endpoint.</summary>
     public bool KindSwitched { get; init; }
 
+    /// <summary>The federated identity credential this deploy returned, which AMS returns only once.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentDeploymentFederatedIdentityCredential? FederatedIdentityCredential { get; init; }
+
     /// <inheritdoc />
     public IReadOnlyList<string> ToTextLines() =>
     [
@@ -248,5 +284,6 @@ public sealed record AgentDeployResult : ITextGridRenderable
             BotKept => $"Azure Bot Service: kept {Deployment.BotService?.Name}.",
             _ => "Azure Bot Service: none; AMS bound no bot to this deployment.",
         },
+        .. FederatedIdentityCredential is null ? Array.Empty<string>() : FederatedIdentityCredential.SetupLines(Deployment),
     ];
 }

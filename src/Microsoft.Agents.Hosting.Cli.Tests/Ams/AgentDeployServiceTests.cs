@@ -129,6 +129,68 @@ public sealed class AgentDeployServiceTests
     }
 
     [Fact]
+    public async Task Deploy_TheFirstDeployOfAnAppRegistration_ShowsTheCredentialAmsReturnedOnceWithTheCommandThatAddsIt()
+    {
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: AmsDeploymentResult.NotDeployedState)], OnDeploy = input => DeploymentRecord() with { ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() } }).DeployAsync(ById(), default);
+
+        Assert.Equivalent(FederatedCredential(), result.FederatedIdentityCredential, strict: true);
+        Assert.Equal(
+            [
+                $"Deployment dev-proof ({Deployment}) deployed.",
+                .. result.Deployment.DetailLines(),
+                "Azure Bot Service: created ams-bot-1.",
+                $"Federated identity credential (shown once; AMS does not keep it): ams-fic, issuer https://login.microsoftonline.com/{EnvironmentFixtures.ContosoTenant}/v2.0, subject {ManagedIdentity}, audiences api://AzureADTokenExchange.",
+                "Next: Add it to the deployment's Entra application, so the agent needs no secret:",
+                OperatingSystem.IsWindows()
+                    ? $$"""  az ad app federated-credential create --id {{Entra}} --parameters '{\"name\":\"ams-fic\",\"issuer\":\"https://login.microsoftonline.com/{{EnvironmentFixtures.ContosoTenant}}/v2.0\",\"subject\":\"{{ManagedIdentity}}\",\"audiences\":[\"api://AzureADTokenExchange\"]}'"""
+                    : $$"""  az ad app federated-credential create --id {{Entra}} --parameters '{"name":"ams-fic","issuer":"https://login.microsoftonline.com/{{EnvironmentFixtures.ContosoTenant}}/v2.0","subject":"{{ManagedIdentity}}","audiences":["api://AzureADTokenExchange"]}'""",
+            ],
+            result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Deploy_TakesTheCredentialOnlyFromTheDeployAnswer()
+    {
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { FederatedIdentityCredential = FederatedCredential() }] }).DeployAsync(ById(), default);
+
+        Assert.Null(result.FederatedIdentityCredential);
+        Assert.Equal("Azure Bot Service: kept ams-bot-1.", result.ToTextLines()[^1]);
+    }
+
+    [Fact]
+    public async Task Deploy_TheFirstDeployOfABlueprint_PointsTheCommandAtTheBlueprintRatherThanTheAgentIdentity()
+    {
+        var text = (await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: AmsDeploymentResult.NotDeployedState) with { EntraIdType = AmsDeploymentResult.BlueprintIdentityType }], OnDeploy = input => DeploymentRecord() with { EntraIdType = AmsDeploymentResult.BlueprintIdentityType, ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() } }).DeployAsync(ById(), default)).ToTextLines();
+
+        Assert.Equal("Next: Add it to the blueprint that created the deployment's agent identity, not to the agent identity, so the agent needs no secret:", text[^2]);
+        Assert.StartsWith("  az ad app federated-credential create --id <blueprint-application-id> --parameters '{", text[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(Entra, text[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Deploy_ACredentialWithoutAnApplicationId_NamesTheApplicationWithAPlaceholder()
+    {
+        Assert.StartsWith(
+            "  az ad app federated-credential create --id <application-id> --parameters '{",
+            (await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DefaultIdentityRecord(AmsDeploymentResult.NotDeployedState)], OnDeploy = input => DefaultIdentityRecord(AmsDeploymentResult.NotDeployedState) with { State = AmsDeploymentResult.DeployedState, FederatedIdentityCredential = FederatedCredential() } }).DeployAsync(ById(), default)).ToTextLines()[^1],
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Deploy_TheFirstDeployOfADefaultIdentity_ShowsTheIdentityAmsCreatedWithoutACredentialOrBot()
+    {
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DefaultIdentityRecord(AmsDeploymentResult.NotDeployedState)], OnDeploy = input => DefaultIdentityRecord(AmsDeploymentResult.DeployedState) }).DeployAsync(ById(), default);
+
+        Assert.Equal((DefaultEntra, "Default", ManagedIdentity), (result.Deployment.EntraId, result.Deployment.EntraIdType, result.Deployment.ManagedIdentityId));
+        Assert.Null(result.FederatedIdentityCredential);
+        Assert.Equal(AgentDeployResult.BotNone, result.Bot);
+        var text = result.ToTextLines();
+        Assert.Contains($"  Entra identity: {DefaultEntra} (Default)", text);
+        Assert.Contains($"  managed identity: {ManagedIdentity}", text);
+        Assert.Equal("Azure Bot Service: none; AMS bound no bot to this deployment.", text[^1]);
+    }
+
+    [Fact]
     public async Task Deploy_ADevEndpointDeployment_PutsTheRequestedEndpointLiveAndRecordsTheOneItReplaced()
     {
         var deployments = new FakeAmsDeploymentTransport { Deployments = [DevEndpointRecord(RuntimeEndpoint, TunnelEndpoint)], OnDeploy = input => DevEndpointRecord(TunnelEndpoint, TunnelEndpoint) };
