@@ -81,7 +81,7 @@ public sealed class CommandSurfaceSnapshotTests
     public void TheRootGroupSetIsPinned()
     {
         Assert.Equal(
-            ["abs", "agent", "auth", "deployment", "env", "identity", "telemetry"],
+            ["abs", "agent", "auth", "deployment", "env", "identity", "models", "telemetry"],
             Children(Help()).Order());
     }
 
@@ -117,6 +117,7 @@ public sealed class CommandSurfaceSnapshotTests
     {
         Assert.Equal(["create", "login", "status", "list", "select", "delete", "name", "logout", "clear", "who"], Children(Help("auth")));
         Assert.Equal(["list", "select"], Children(Help("env")));
+        Assert.Equal(["list"], Children(Help("models")));
         Assert.Equal(["package", "commit", "create", "copy", "init", "list", "show", "update", "pull", "delete", "deploy", "share", "unshare"], Children(Help("agent")));
         Assert.Equal(["list"], Children(Help("agent", "commit")));
         Assert.Equal(["show"], Children(Help("agent", "share")));
