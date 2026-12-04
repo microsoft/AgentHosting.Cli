@@ -175,6 +175,14 @@ suppresses the batch before cache or geography work; it never replaces the
 snapshot's identifiers with the other profile's identity. Metadata-only revision
 changes do not create a mismatch when those coordinates remain unchanged.
 
+Inventory opened under an active profile participates in the same identity check,
+even when enumeration resolves no environment. The first active inventory profile
+and a conflict flag are retained; later captures cannot erase a confirmed mismatch.
+A switch in another process before inventory opens can therefore suppress the
+batch, but a switch after inventory used the attributed profile cannot change it.
+Staged, not-yet-active profile creation is excluded from this identity check;
+its captured product cloud/ring remains subject to the routing checks below.
+
 All captured product cloud/ring observations must also match the proposed
 ingestion target, even when inventory yields no resolved environment. A failed
 signed-out Test-ring profile creation therefore suppresses the batch instead
@@ -315,7 +323,7 @@ details (local diagnostic category 5). A miss on this path never starts a live
 geography lookup. `routing-skipped reason=profile-context-unknown collector=none`
 indicates an in-invocation profile mutation without a known replacement snapshot;
 the batch is not sent. `routing-skipped reason=captured-profile-mismatch collector=none`
-indicates disagreement between a resolved product profile and the attribution
+indicates disagreement between a resolved product or active inventory profile and the attribution
 snapshot. `routing-skipped reason=cloud-no-send collector=none` also covers a
 captured sovereign product context, even when profile creation never commits.
 `routing-skipped reason=product-target-mismatch collector=none` indicates that

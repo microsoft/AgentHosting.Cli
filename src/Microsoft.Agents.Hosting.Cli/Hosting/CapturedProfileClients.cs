@@ -42,6 +42,8 @@ internal sealed class CapturedProfileClients(
     private int _sovereignContextObserved;
     private PowerPlatformApiTargetConfig? _productTarget;
     private int _productTargetConflict;
+    private CommandTelemetryProfileSnapshot? _activeInventoryProfile;
+    private int _inventoryProfileConflict;
 
     internal EnvironmentResolutionContext? Current => Volatile.Read(ref _current);
     internal bool HasSovereignContext => Volatile.Read(ref _sovereignContextObserved) != 0;
@@ -50,6 +52,13 @@ internal sealed class CapturedProfileClients(
         var productTarget = Volatile.Read(ref _productTarget);
         return Volatile.Read(ref _productTargetConflict) == 0
             && (productTarget is null || productTarget.Cloud == target.Cloud && productTarget.Ring == target.Ring);
+    }
+
+    internal bool MatchesActiveInventoryProfile(CommandTelemetryProfileSnapshot snapshot)
+    {
+        var inventory = Volatile.Read(ref _activeInventoryProfile);
+        return Volatile.Read(ref _inventoryProfileConflict) == 0
+            && (inventory is null || inventory.Profile is { } profile && snapshot.MatchesProfile(profile));
     }
 
     internal EnvironmentResolutionContext? For(ResolvedEnvironmentTarget target)
@@ -72,6 +81,13 @@ internal sealed class CapturedProfileClients(
     public IEnvironmentClient CreateClient(EnvironmentResolutionContext context)
     {
         CaptureCurrent(context);
+        if (context.Profile.IsActive)
+        {
+            var snapshot = CommandTelemetryProfileSnapshot.FromProfile(context.Profile);
+            var previous = Interlocked.CompareExchange(ref _activeInventoryProfile, snapshot, null);
+            if (previous is not null && !previous.MatchesProfile(context.Profile))
+                Interlocked.Exchange(ref _inventoryProfileConflict, 1);
+        }
         return new CapturedInventory(_factory.CreateClient(context), context, _contexts);
     }
 
@@ -181,11 +197,8 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
                 diagnostics?.Write("routing-skipped", "reason=captured-context-conflict collector=none");
                 return null;
             }
-            if (snapshot is not null && captured.Any(context => snapshot.Profile is not { } profile
-                || context!.Profile.ProfileId != profile.ProfileId
-                || context.Profile.AccountKey != profile.AccountKey
-                || !string.Equals(context.Profile.TenantId, profile.TenantId, StringComparison.OrdinalIgnoreCase)
-                || context.Target != profileTarget))
+            if (snapshot is not null
+                && captured.Any(context => !snapshot.MatchesProfile(context!.Profile) || context.Target != profileTarget))
             {
                 diagnostics?.Write("routing-skipped", "reason=captured-profile-mismatch collector=none");
                 return null;
@@ -195,6 +208,11 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
             if (!contexts.MatchesProductTarget(resourceTarget))
             {
                 diagnostics?.Write("routing-skipped", "reason=product-target-mismatch collector=none");
+                return null;
+            }
+            if (snapshot is not null && !contexts.MatchesActiveInventoryProfile(snapshot))
+            {
+                diagnostics?.Write("routing-skipped", "reason=captured-profile-mismatch collector=none");
                 return null;
             }
             diagnostics?.Write("captured-context-resolved");

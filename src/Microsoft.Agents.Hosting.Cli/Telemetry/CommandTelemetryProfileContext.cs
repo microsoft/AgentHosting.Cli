@@ -20,6 +20,13 @@ internal sealed record CommandTelemetryProfileSnapshot
     internal CommandTelemetryProfileContext? Context =>
         CommandTelemetryProfileContext.FromProfile(Profile, _sessionContext);
 
+    internal bool MatchesProfile(AuthProfile profile) =>
+        IsKnown && Profile is { } selected
+        && selected.ProfileId == profile.ProfileId
+        && selected.AccountKey == profile.AccountKey
+        && string.Equals(selected.TenantId, profile.TenantId, StringComparison.OrdinalIgnoreCase)
+        && selected.Cloud == profile.Cloud && selected.Ring == profile.Ring;
+
     internal static CommandTelemetryProfileSnapshot Unknown { get; } = new(null, null, false);
 
     internal static CommandTelemetryProfileSnapshot FromProfile(
