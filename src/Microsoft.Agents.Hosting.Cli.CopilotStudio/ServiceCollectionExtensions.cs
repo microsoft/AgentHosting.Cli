@@ -72,6 +72,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDataverseHttpClientAccessor>(provider => provider.GetRequiredService<AgentHostDataverseHttpClientAccessor>());
 
         services.AddSyncServices(userAgent: DataverseUserAgent(), isIslandPreauthorized: false, storageMode: SyncStorageMode.Overlay);
+        services.Replace(ServiceDescriptor.Singleton<SyncDataverseClient>(provider => new AgentHostSyncDataverseClient(provider.GetRequiredService<IDataverseHttpClientAccessor>(), DataverseUserAgent())));
         BindSyncHttpClientFactory(services);
 
         services.AddSingleton<CopilotChangeMapper>();

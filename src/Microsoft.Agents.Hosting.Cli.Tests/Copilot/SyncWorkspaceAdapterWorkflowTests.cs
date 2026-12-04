@@ -127,6 +127,7 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
 
         Assert.Equal("cre98_agent.topic.Greeting", Assert.Single(outcome.Changes).SchemaName);
         Assert.Equal(0, outcome.AuxiliaryChangeCount);
+        Assert.Equal(new CopilotConnectorFailure { SchemaName = CustomConnectorLayout.SchemaNamePrefix + ConnectorId, Reason = "Failed to push custom connector 'Weather'; no reason was reported." }, Assert.Single(outcome.ConnectorFailures));
     }
 
     [Fact]

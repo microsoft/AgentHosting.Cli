@@ -126,6 +126,26 @@ public sealed class ManagedAgentComponentCollectionTests
     }
 
     [Fact]
+    public async Task Deploy_WhenTheCollectionAndTheAgentFailAConnectorForDifferentReasons_CountsItOnceAndReportsEachReasonWithItsWorkspace()
+    {
+        var (workspace, store) = NestedProject();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var collection = Path.Combine(workspace.Root, CollectionFolderName);
+        var collectionFailure = CopilotTestFixtures.ConnectorFailure("Weather") with { Reason = "Failed to push custom connector 'Weather': the definition is invalid" };
+        var agentFailure = CopilotTestFixtures.ConnectorFailure("Weather");
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        workspaces.PushConnectorFailuresByDirectory[collection] = [collectionFailure];
+        workspaces.PushConnectorFailuresByDirectory[Path.Combine(workspace.Root, AgentFolderName)] = [agentFailure];
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => CreateDeploy(store, workspaces).DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" }, CancellationToken.None));
+
+        Assert.StartsWith("The agent was deployed, but 1 custom connector(s) did not reach the environment:", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"Component collection in {collection}: {collectionFailure.Reason}", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(agentFailure.Reason, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Deploy_WhenACustomConnectorFailsAndACollectionIsSkipped_ReportsTheSkippedCollectionInThePartialResult()
     {
         var (workspace, store) = NestedProject();

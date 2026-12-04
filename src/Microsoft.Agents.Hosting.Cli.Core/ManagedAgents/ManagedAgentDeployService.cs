@@ -229,7 +229,7 @@ public sealed class ManagedAgentDeployService
 
         if (pushed.ConnectorFailures.Count > 0)
         {
-            throw ManagedAgentException.CustomConnectorPushFailed(result, [.. pushed.ConnectorFailures.Select(failure => failure.Reason)]);
+            throw ManagedAgentException.CustomConnectorPushFailed(result, pushed.ConnectorFailures);
         }
 
         if (!request.Publish)
@@ -329,13 +329,13 @@ public sealed class ManagedAgentDeployService
             auxiliaryCount += pushedCollection.AuxiliaryCount;
             hasChanges |= pushedCollection.HasChanges;
             collectionWarnings.AddRange(pushedCollection.Warnings);
-            connectorFailures.AddRange(pushedCollection.ConnectorFailures);
+            connectorFailures.AddRange(pushedCollection.ConnectorFailures.Select(failure => failure with { Reason = $"Component collection in {collection}: {failure.Reason}" }));
         }
 
         var pushed = await PushWorkspaceAsync(workspaceDirectory, stage, overwrite, overwriteSharedEnvironmentVariables, target, schemaName, targetDescription, cancellationToken).ConfigureAwait(false);
         connectorFailures.AddRange(pushed.ConnectorFailures);
 
-        return (componentCount + pushed.ComponentCount, uploadedFileCount + pushed.UploadedFileCount, auxiliaryCount + pushed.AuxiliaryCount, pushed.Warnings, collectionWarnings, [.. connectorFailures.DistinctBy(failure => failure.SchemaName, StringComparer.OrdinalIgnoreCase)], hasChanges || pushed.HasChanges);
+        return (componentCount + pushed.ComponentCount, uploadedFileCount + pushed.UploadedFileCount, auxiliaryCount + pushed.AuxiliaryCount, pushed.Warnings, collectionWarnings, connectorFailures, hasChanges || pushed.HasChanges);
     }
 
     private static bool HoldsWorkspace(ICopilotWorkspaceOverlay overlay, string collection, string workspaceDirectory) => overlay.IsAtOrUnder(workspaceDirectory, collection) || overlay.IsAtOrUnder(AgentConfigLocator.PhysicalPath(workspaceDirectory), AgentConfigLocator.PhysicalPath(collection));

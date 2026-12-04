@@ -1014,14 +1014,14 @@ public sealed class ManagedAgentException : AgentHostingException
 
     /// <summary>The deploy was recorded, but custom connectors it sent did not reach the environment.</summary>
     /// <param name="deployed">The deploy that was recorded, with every other warning it reported.</param>
-    /// <param name="failures">Why each custom connector did not reach the environment.</param>
+    /// <param name="failures">Each reason a custom connector did not reach the environment, from every workspace the deploy pushed.</param>
     /// <returns>The typed failure.</returns>
-    public static ManagedAgentException CustomConnectorPushFailed(ManagedAgentDeployResult deployed, IReadOnlyList<string> failures) => new(
+    public static ManagedAgentException CustomConnectorPushFailed(ManagedAgentDeployResult deployed, IReadOnlyList<CopilotConnectorFailure> failures) => new(
         ErrorCodes.Deployment.CustomConnectorPushFailed,
-        $"The agent was deployed, but {failures.Count} custom connector(s) did not reach the environment: {string.Join(" ", failures)} Agent {deployed.SchemaName} in {deployed.TargetEnvironmentId}, deployment {deployed.DeploymentName}.",
+        $"The agent was deployed, but {failures.Select(failure => failure.SchemaName).Distinct(StringComparer.OrdinalIgnoreCase).Count()} custom connector(s) did not reach the environment: {string.Join(" ", failures.Select(failure => failure.Reason).Distinct(StringComparer.Ordinal))} Agent {deployed.SchemaName} in {deployed.TargetEnvironmentId}, deployment {deployed.DeploymentName}.",
         ExitCodes.Failure,
         "custom-connector-push-failed",
-        $"The deploy is recorded, but nothing was published. Resolve what is reported for each connector and every warning the deploy listed, then re-run `msagent agent deploy --deployment-name {deployed.DeploymentName}`.")
+        "The deploy is recorded, but nothing was published. Resolve what is reported for each connector and every warning the deploy listed, then run the same `msagent agent deploy` command again, adding --overwrite only where a reason asks to replace the cloud copy.")
     {
         PartialResult = deployed,
     };

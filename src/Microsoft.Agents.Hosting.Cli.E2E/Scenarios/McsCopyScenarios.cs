@@ -622,7 +622,7 @@ public static partial class McsCopyScenarios
             await CopySteps.AssertSourceIntactAsync(context, seed).ConfigureAwait(false);
         });
 
-        yield return Builder.Make("MC-105", "an edit to a deployed copy's custom connector updates that connector in place on a dev redeploy", Classic, SafetyTier.Creating, timeout: Long, run: async context =>
+        yield return Builder.Make("MC-105", "an edit to a deployed copy's custom connector is refused on a dev redeploy without --overwrite and updated in place with it", Classic, SafetyTier.Creating, timeout: Long, run: async context =>
         {
             var seed = await CopySteps.FixtureSeedAsync(context, SessionAgentKind.FixtureClassic).ConfigureAwait(false);
             await CopySteps.BaselineAsync(context, seed).ConfigureAwait(false);
@@ -634,7 +634,10 @@ public static partial class McsCopyScenarios
             openApi["info"]!["description"] = marker;
             File.WriteAllText(definition, openApi.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
-            var redeployed = await CopySteps.DeployAsync(context, copy).ConfigureAwait(false);
+            RefusedAs(context, await CopySteps.RawDeployAsync(context, copy).ConfigureAwait(false), "custom-connector-push-failed", ErrorCodes.Deployment.CustomConnectorPushFailed, "updates an existing custom connector only with --overwrite", "a dev redeploy without --overwrite leaves the existing custom connector alone", ExitCodes.Failure);
+            context.Assert.False(ConnectorFiles(await CopySteps.CloneAsync(context, CopySteps.CloudAgentId(deployed), copy.EnvironmentId, "connector-refused").ConfigureAwait(false), ConnectorDefinitionFile).Any(path => File.ReadAllText(path).Contains(marker, StringComparison.Ordinal)), "the refused redeploy sent nothing to the copy's custom connector");
+
+            var redeployed = await CopySteps.DeployAsync(context, copy, "--overwrite").ConfigureAwait(false);
             await CopySteps.AssertRedeployedAsync(context, copy, deployed, redeployed).ConfigureAwait(false);
             context.Assert.True(redeployed.PushedComponentCount + redeployed.AuxiliaryChangeCount == 1, $"the redeploy reports the edited custom connector as its one pushed item ({redeployed.PushedComponentCount} component(s), {redeployed.AuxiliaryChangeCount} other item(s))");
 
@@ -1255,9 +1258,9 @@ public static partial class McsCopyScenarios
         context.Assert.NoDifferences([.. copy.Identities.Select(identity => identity.Destination).Intersect(source.Identities.Select(identity => identity.Destination), StringComparer.OrdinalIgnoreCase)], $"{copy.DisplayName} reuses no identity of {source.DisplayName}");
     }
 
-    private static void RefusedAs(ScenarioContext context, MsagentResult result, string errorKind, int errorCode, string fragment, string check)
+    private static void RefusedAs(ScenarioContext context, MsagentResult result, string errorKind, int errorCode, string fragment, string check, int exitCode = CopySteps.Usage)
     {
-        context.Assert.Refused(result, CopySteps.Usage, fragment, check);
+        context.Assert.Refused(result, exitCode, fragment, check);
         context.Assert.True(result.JsonElement() is { ValueKind: JsonValueKind.Object } envelope && envelope.TryGetProperty("errorKind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == errorKind && envelope.TryGetProperty("errorCode", out var code) && code.TryGetInt32(out var value) && value == errorCode, $"{check}: refused as {errorKind} ({errorCode})");
     }
 

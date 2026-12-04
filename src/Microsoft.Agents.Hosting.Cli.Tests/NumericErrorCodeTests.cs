@@ -181,7 +181,7 @@ public sealed class NumericErrorCodeTests
     {
         const string skippedCollection = "The component collection declared as 'Shared' was not pushed: it holds no project inside this one.";
         var deployed = new ManagedAgentDeployResult { AgentId = "agent-1", DisplayName = "Contoso", DeploymentId = "deployment-1", DeploymentName = "dev", DeploymentType = "dev", Action = "push", TargetEnvironmentId = "env-1", SchemaName = "con_agent", Warnings = [skippedCollection] };
-        var failure = ManagedAgentException.CustomConnectorPushFailed(deployed, ["Failed to push custom connector 'Weather': denied"]);
+        var failure = ManagedAgentException.CustomConnectorPushFailed(deployed, [new CopilotConnectorFailure { SchemaName = "Mcs.Connector.Weather", Reason = "Failed to push custom connector 'Weather': denied" }]);
         var json = new StringWriter();
         var text = new StringWriter();
 

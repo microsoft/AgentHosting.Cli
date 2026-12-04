@@ -18,13 +18,13 @@ public sealed class CustomConnectorSaveContractTests : IDisposable
 
     private readonly AgentHostDataverseHttpClientAccessor _accessor;
 
-    private readonly SyncDataverseClient _client;
+    private readonly AgentHostSyncDataverseClient _client;
 
     public CustomConnectorSaveContractTests()
     {
         _accessor = new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider(), () => _handler);
         _accessor.SetDataverseOrganization(new Uri(Organization));
-        _client = new SyncDataverseClient(_accessor);
+        _client = new AgentHostSyncDataverseClient(_accessor, "tests");
         _client.SetDataverseUrl(Organization);
     }
 
@@ -34,27 +34,38 @@ public sealed class CustomConnectorSaveContractTests : IDisposable
 
     private static HttpResponseMessage Json(HttpStatusCode status, string payload) => new(status) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
 
-    private static HttpResponseMessage Respond(HttpRequestMessage request) => request.Method == HttpMethod.Get
-        ? Json(HttpStatusCode.OK, request.RequestUri!.ToString().Contains("EntityDefinitions", StringComparison.Ordinal) ? "{\"IsOptimisticConcurrencyEnabled\":true}" : $"{{\"value\":[{{\"connectorid\":\"{ConnectorId}\",\"versionnumber\":{StoredVersion}}}]}}")
-        : request.Headers.TryGetValues("If-Match", out var conditions) && conditions.Single() != "*"
-            ? Json(HttpStatusCode.BadRequest, "{\"error\":{\"code\":\"0x8006088d\",\"message\":\"Optimistic concurrency isn't enabled for entity type ImageDescriptor.\"}}")
-            : Json(HttpStatusCode.OK, $"{{\"connectorid\":\"{ConnectorId}\",\"versionnumber\":{StoredVersion + 1}}}");
+    private static HttpResponseMessage Respond(HttpRequestMessage request) => request.Headers.TryGetValues("If-Match", out var conditions) && conditions.Single() != "*"
+        ? Json(HttpStatusCode.BadRequest, "{\"error\":{\"code\":\"0x8006088d\",\"message\":\"Optimistic concurrency isn't enabled for entity type ImageDescriptor.\"}}")
+        : Json(HttpStatusCode.OK, $"{{\"connectorid\":\"{ConnectorId}\",\"versionnumber\":{StoredVersion + 1}}}");
 
     [Fact]
-    public async Task UpdatingAConnectorWithAnIconAtItsStoredVersion_SavesItWithoutAVersionCondition()
+    public async Task UpdatingAConnectorThePushMayOverwrite_SavesItWithoutAVersionCondition()
     {
-        var stored = await _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: StoredVersion, CancellationToken.None);
+        var stored = await _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: null, CancellationToken.None);
 
         Assert.Equal(StoredVersion + 1, stored.VersionNumber);
-        Assert.Equal("*", Assert.Single(_handler.Requests, request => request.Method.Method == "PATCH").IfMatch);
+        var update = Assert.Single(_handler.Requests);
+        Assert.Equal(HttpMethod.Patch, update.Method);
+        Assert.Equal("*", update.IfMatch);
     }
 
     [Fact]
-    public async Task UpdatingAConnectorThatChangedInTheCloud_IsRefusedBeforeItIsSent()
+    public async Task UpdatingAConnectorThePushMayNotOverwrite_IsRefusedBeforeAnyRequestCouldReplaceAConcurrentEdit()
     {
-        var failure = await Assert.ThrowsAsync<DataverseRequestException>(() => _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: StoredVersion - 1, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: StoredVersion, CancellationToken.None));
 
-        Assert.Equal(HttpStatusCode.PreconditionFailed, failure.StatusCode);
-        Assert.All(_handler.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
+        Assert.Equal(AgentHostSyncDataverseClient.UnprotectedConnectorUpdateRefusal, failure.Message);
+        Assert.Empty(_handler.Requests);
+    }
+
+    [Fact]
+    public async Task CreatingAConnector_IsSentEvenWithAnExpectedVersion()
+    {
+        var stored = await _client.SaveConnectorAsync(ConnectorWithIcon(), exists: false, expectedVersion: StoredVersion, CancellationToken.None);
+
+        Assert.Equal(StoredVersion + 1, stored.VersionNumber);
+        var create = Assert.Single(_handler.Requests);
+        Assert.Equal(HttpMethod.Post, create.Method);
+        Assert.Null(create.IfMatch);
     }
 }

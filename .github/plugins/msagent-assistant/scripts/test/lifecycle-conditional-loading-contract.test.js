@@ -130,6 +130,7 @@ test("push recovery does not treat a disconnected error as proof of a safe first
   assert.match(recovery, /Otherwise stop[\s\S]*Ask before restarting the sequence/);
   assert.match(recovery, /deploy-recorded-nowhere[\s\S]*cloud content was updated/);
   assert.match(recovery, /`custom-connector-push-failed`[^\n]*`partialResult` as the authoritative record[^\n]*deployment was recorded[^\n]*nothing was published[^\n]*every warning `partialResult` lists/);
+  assert.match(recovery, /`custom-connector-push-failed`[^\n]*Never add `--overwrite` automatically[^\n]*already exists, ask whether to replace the cloud copy/);
   assert.doesNotMatch(recovery, /other content was pushed/);
 });
 
@@ -267,6 +268,7 @@ test("publish retains live-change confirmation, synchronization and partial-side
   assert.match(recovery, /publish-withheld-incomplete-push[\s\S]*agent itself was not published/);
   assert.match(recovery, /publish-failed-after-push[\s\S]*do not claim the agent is live/);
   assert.match(recovery, /`custom-connector-push-failed`[^\n]*`partialResult` as the authoritative record[^\n]*agent itself was not published[^\n]*every warning `partialResult` lists/);
+  assert.match(recovery, /`custom-connector-push-failed`[^\n]*Never add `--overwrite` automatically[^\n]*already exists, ask whether to replace the cloud copy/);
   assert.doesNotMatch(recovery, /other content was pushed/);
   assert.match(recovery, /then reconfirm publish/);
   assert.match(recovery, /Never bypass the documented MSAGENT publish workflow/);

@@ -380,7 +380,8 @@ public sealed class ManagedAgentDeployGuardTests
         Assert.Equal(ErrorCodes.Deployment.CustomConnectorPushFailed, failure.ErrorCode);
         Assert.Equal(ExitCodes.Failure, failure.ExitCode);
         Assert.Contains(connector.Reason, failure.Message, StringComparison.Ordinal);
-        Assert.Contains($"msagent agent deploy --deployment-name {DeploymentStages.Dev}", failure.Remediation, StringComparison.Ordinal);
+        Assert.Contains("run the same `msagent agent deploy` command again", failure.Remediation, StringComparison.Ordinal);
+        Assert.DoesNotContain("--deployment-name", failure.Remediation, StringComparison.Ordinal);
         Assert.Equal(DeploymentStages.Dev, failure.PartialResult?.DeploymentName);
         Assert.NotNull(store.Read(workspace.Root).AgentDeployments.Single().LastDeployedTime);
     }
