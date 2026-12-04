@@ -923,11 +923,10 @@ public sealed class HostProfileCompositionTests : IDisposable
         CountingGeography geography, StringWriter output, CommandTelemetryTenantObserver? tenantObserver = null)
     {
         var contexts = provider.GetRequiredService<Hosting.CapturedProfileClients>();
-        contexts.Capture(new(bootstrapProfile.DefaultEnvironment!.EnvironmentId, bootstrapProfile.TenantId!),
-            new(bootstrapProfile, PowerPlatformApiTargetConfig.Public));
         return ActivatorUtilities.CreateInstance<Hosting.CapturedProfileTelemetryDestinationResolver>(provider,
             contexts, geography,
-            PowerPlatformApiTargetConfig.Public, true, tenantObserver ?? new CommandTelemetryTenantObserver(),
+            PowerPlatformApiTargetSelection.TargetFor(bootstrapProfile.Cloud, bootstrapProfile.Ring),
+            true, tenantObserver ?? new CommandTelemetryTenantObserver(),
             new TelemetryRoutingDiagnostics(output), cache);
     }
 
@@ -1055,15 +1054,23 @@ public sealed class HostProfileCompositionTests : IDisposable
             throw new NativeStorageException(failure);
     }
 
-    [Fact]
-    public async Task FailedSovereignProfileCreationNeverSendsToPublicIngestion()
+    [Theory]
+    [InlineData("Production", true, null)]
+    [InlineData("Test", false, "product-target-mismatch")]
+    [InlineData("UsGov", false, "cloud-no-send")]
+    public async Task FailedProfileCreationCannotCrossProductCloudOrRing(string cloud, bool sends, string? reason)
     {
-        var target = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov);
+        var target = cloud switch
+        {
+            "Test" => PowerPlatformApiTargetConfig.Test,
+            "UsGov" => PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov),
+            _ => PowerPlatformApiTargetConfig.Public,
+        };
         var staged = new AuthProfile
         {
-            ProfileId = Guid.NewGuid().ToString("N"), AccountKey = "gov-account", Username = "",
+            ProfileId = Guid.NewGuid().ToString("N"), AccountKey = "staged-account", Username = "",
             ClientId = PowerPlatformApiPermissions.AgentHostCliApplicationId, TenantId = EnvironmentFixtures.ContosoTenant,
-            Cloud = target.Cloud, Authority = target.Authority.AuthorityUrl.AbsoluteUri,
+            Cloud = target.Cloud, Ring = target.Ring, Authority = target.Authority.AuthorityUrl.AbsoluteUri,
             PrincipalType = AuthPrincipalType.ServicePrincipal, CredentialMethod = AuthCredentialMethod.ClientSecret,
         };
         var observer = new CommandTelemetryTenantObserver();
@@ -1095,27 +1102,76 @@ public sealed class HostProfileCompositionTests : IDisposable
         await session.DisposeAsync();
 
         Assert.Null(await provider.GetRequiredService<IAuthProfileStore>().GetActiveProfileAsync(default));
-        Assert.Null(transport.Destination);
+        if (sends)
+        {
+            Assert.Equal(TelemetryLocation.Europe, transport.Destination?.Location);
+            Assert.Equal("powerappsclient", transport.Destination?.AppName);
+            Assert.Contains(staged.TenantId!, Assert.IsType<string>(transport.Payload));
+        }
+        else
+        {
+            Assert.Null(transport.Destination);
+            Assert.Null(transport.Payload);
+            Assert.Contains("reason=" + reason, output.ToString());
+        }
         Assert.Equal(0, geography.Calls);
-        Assert.Contains("reason=cloud-no-send", output.ToString());
         Assert.DoesNotContain("stage=cache-", output.ToString());
         Assert.DoesNotContain(staged.TenantId!, output.ToString());
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SovereignProductContextCannotBeHiddenByALaterPublicContext(bool inventory)
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task InventoryRingMustMatchTheProposedIngestionRing(bool productTest, bool attributionTest)
+    {
+        using var provider = Configure(false).BuildServiceProvider();
+        var productTarget = productTest ? PowerPlatformApiTargetConfig.Test : PowerPlatformApiTargetConfig.Public;
+        var attributionTarget = attributionTest ? PowerPlatformApiTargetConfig.Test : PowerPlatformApiTargetConfig.Public;
+        var profile = (await CreateTelemetryProfileAsync(provider)) with { Ring = attributionTarget.Ring };
+        var contexts = provider.GetRequiredService<Hosting.CapturedProfileClients>();
+        contexts.CreateClient(new(profile with { Ring = productTarget.Ring }, productTarget));
+        var output = new StringWriter();
+        var geography = new CountingGeography();
+        var resolver = new Hosting.CapturedProfileTelemetryDestinationResolver(
+            contexts, geography, PowerPlatformApiTargetConfig.Public, true, null, new(output));
+
+        var transport = await FlushProfileCacheSessionAsync(resolver, profile: profile);
+
+        if (productTest == attributionTest)
+        {
+            Assert.Equal(attributionTest ? TelemetryLocation.Global : TelemetryLocation.Europe, transport.Destination?.Location);
+            Assert.Equal(attributionTest ? "powerappsclientnonprod" : "powerappsclient", transport.Destination?.AppName);
+            Assert.Contains(profile.TenantId!, Assert.IsType<string>(transport.Payload));
+        }
+        else
+        {
+            Assert.Null(transport.Destination);
+            Assert.Null(transport.Payload);
+            Assert.Contains("reason=product-target-mismatch", output.ToString());
+        }
+        Assert.Equal(0, geography.Calls);
+        Assert.DoesNotContain("stage=cache-", output.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task IncompatibleProductContextCannotBeHiddenByALaterPublicContext(bool inventory, bool sovereign)
     {
         using var provider = Configure(false).BuildServiceProvider();
         var profile = await CreateTelemetryProfileAsync(provider);
         var contexts = provider.GetRequiredService<Hosting.CapturedProfileClients>();
-        var sovereign = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov);
-        var context = new EnvironmentResolutionContext(profile with { Cloud = sovereign.Cloud }, sovereign);
+        var target = sovereign ? PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov) : PowerPlatformApiTargetConfig.Test;
+        var context = new EnvironmentResolutionContext(profile with { Cloud = target.Cloud, Ring = target.Ring }, target);
         if (inventory)
             contexts.CreateClient(context);
         else
             contexts.Capture(new("env-gov", profile.TenantId!), context);
+        contexts.Capture(new("env-public", profile.TenantId!), new(profile, PowerPlatformApiTargetConfig.Public));
         var output = new StringWriter();
         var geography = new CountingGeography();
         var cache = new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output));
@@ -1125,7 +1181,7 @@ public sealed class HostProfileCompositionTests : IDisposable
 
         Assert.Null(transport.Destination);
         Assert.Equal(0, geography.Calls);
-        Assert.Contains("reason=cloud-no-send", output.ToString());
+        Assert.Contains("reason=" + (sovereign ? "cloud-no-send" : "product-target-mismatch"), output.ToString());
         Assert.DoesNotContain("stage=cache-", output.ToString());
     }
 

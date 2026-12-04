@@ -40,9 +40,18 @@ internal sealed class CapturedProfileClients(
     private EnvironmentResolutionContext? _current = bootstrapProfile is null ? null
         : new(bootstrapProfile, PowerPlatformApiTargetSelection.TargetFor(bootstrapProfile.Cloud, bootstrapProfile.Ring));
     private int _sovereignContextObserved;
+    private PowerPlatformApiTargetConfig? _productTarget;
+    private int _productTargetConflict;
 
     internal EnvironmentResolutionContext? Current => Volatile.Read(ref _current);
     internal bool HasSovereignContext => Volatile.Read(ref _sovereignContextObserved) != 0;
+    internal bool MatchesProductTarget(PowerPlatformApiTargetConfig target)
+    {
+        var productTarget = Volatile.Read(ref _productTarget);
+        return Volatile.Read(ref _productTargetConflict) == 0
+            && (productTarget is null || productTarget.Cloud == target.Cloud && productTarget.Ring == target.Ring);
+    }
+
     internal EnvironmentResolutionContext? For(ResolvedEnvironmentTarget target)
     {
         if (_contexts.TryGetValue((target.EnvironmentId.ToUpperInvariant(), target.TenantId.ToUpperInvariant()), out var matches))
@@ -70,6 +79,9 @@ internal sealed class CapturedProfileClients(
     {
         if (context.Target.Cloud != CloudInstance.Public || context.Profile.Cloud != CloudInstance.Public)
             Interlocked.Exchange(ref _sovereignContextObserved, 1);
+        var previous = Interlocked.CompareExchange(ref _productTarget, context.Target, null);
+        if (previous is not null && (previous.Cloud != context.Target.Cloud || previous.Ring != context.Target.Ring))
+            Interlocked.Exchange(ref _productTargetConflict, 1);
         Volatile.Write(ref _current, context);
     }
 
@@ -178,9 +190,14 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
                 diagnostics?.Write("routing-skipped", "reason=captured-profile-mismatch collector=none");
                 return null;
             }
-            diagnostics?.Write("captured-context-resolved");
             var resourceTarget = captured.FirstOrDefault()?.Target ?? profileTarget
                 ?? (snapshot is not null ? bootstrapTarget : contexts.Current?.Target ?? bootstrapTarget);
+            if (!contexts.MatchesProductTarget(resourceTarget))
+            {
+                diagnostics?.Write("routing-skipped", "reason=product-target-mismatch collector=none");
+                return null;
+            }
+            diagnostics?.Write("captured-context-resolved");
             ResolvedEnvironmentTarget? cachedProfileEnvironment = null;
             if (target.IsAbsent && collectorCache is not null
                 && snapshot?.Profile is { } profile && environmentSelections is not null

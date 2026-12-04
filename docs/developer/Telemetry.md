@@ -175,6 +175,14 @@ suppresses the batch before cache or geography work; it never replaces the
 snapshot's identifiers with the other profile's identity. Metadata-only revision
 changes do not create a mismatch when those coordinates remain unchanged.
 
+All captured product cloud/ring observations must also match the proposed
+ingestion target, even when inventory yields no resolved environment. A failed
+signed-out Test-ring profile creation therefore suppresses the batch instead
+of falling back to the Public production bootstrap destination. Conflicting
+product cloud/ring observations remain disqualifying after later captures.
+This check retains only the first product target and a conflict flag; bootstrap
+metadata alone is not a product observation.
+
 When no environment target was observed, the host may instead reuse only the
 exact cached decision for the invocation profile snapshot's selected/default
 environment. Only selection metadata is read at flush; the active profile is
@@ -310,6 +318,9 @@ the batch is not sent. `routing-skipped reason=captured-profile-mismatch collect
 indicates disagreement between a resolved product profile and the attribution
 snapshot. `routing-skipped reason=cloud-no-send collector=none` also covers a
 captured sovereign product context, even when profile creation never commits.
+`routing-skipped reason=product-target-mismatch collector=none` indicates that
+captured product cloud/ring observations conflict with each other or the proposed
+ingestion target, including inventory-only work.
 
 The `geography-result` stage contains only a recognized normalized routing value,
 `missing`, or `unrecognized`; arbitrary `geoLongName` strings are not printed.
