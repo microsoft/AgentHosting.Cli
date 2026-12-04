@@ -37,7 +37,7 @@ public sealed class AmsDeploymentService :
 
         var deploymentName = RequireName(request.DeploymentName, "--deployment-name", "deployment create");
         var deploymentType = ParseDeploymentType(request.DeploymentType);
-        var entraId = AmsAddressResolver.RequireGuid(Require(request.EntraId, "--entra-id", "deployment create"), "--entra-id");
+        var entraId = EntraIdOption(request);
         var entraIdType = ParseEntraIdType(request.EntraIdType);
         var targetEnvironmentId = Require(request.TargetEnvironmentId, "--target-environment-id", "deployment create");
         var requestedEndpoint = EndpointOption(request.EndpointUrl);
@@ -125,14 +125,14 @@ public sealed class AmsDeploymentService :
 
     private static AgentDeploymentAmsResult Result(string status, AmsDeploymentResult deployment) => new() { Status = status, Deployment = AmsDeploymentView.ToRecord(deployment) };
 
-    private static string? FirstCreateMismatch(AmsDeploymentResult created, AmsAgentAddress agent, string targetEnvironmentId, string deploymentType, string entraId, string entraIdType) =>
+    private static string? FirstCreateMismatch(AmsDeploymentResult created, AmsAgentAddress agent, string targetEnvironmentId, string deploymentType, string? entraId, string entraIdType) =>
         !Guid.TryParse(created.DeploymentId, out var deploymentId) || deploymentId == Guid.Empty ? "id"
         : !EqualsId(created.TenantId, agent.Home.ControlPlane.TenantId) ? "tenantId"
         : !EqualsId(created.HomeEnvironmentId, agent.Home.ControlPlane.EnvironmentId) ? "homeEnvironmentId"
         : !EqualsId(created.AgentId, agent.AgentId) ? "agentId"
         : !EqualsId(created.TargetEnvironmentId, targetEnvironmentId) ? "environmentId"
         : !string.Equals(created.DeploymentType, deploymentType, StringComparison.Ordinal) ? "deploymentType"
-        : !EqualsId(created.EntraId, entraId) ? "entraAppId"
+        : entraId is not null && !EqualsId(created.EntraId, entraId) ? "entraAppId"
         : !string.Equals(created.EntraIdType, entraIdType, StringComparison.Ordinal) ? "entraAppIdType"
         : null;
 
@@ -151,10 +151,15 @@ public sealed class AmsDeploymentService :
     private static string ParseEntraIdType(string? value) => Require(value, "--entra-id-type", "deployment create").ToLowerInvariant() switch
     {
         "app-reg" or "appreg" => "AppReg",
-        "blueprint" => "Blueprint",
-        "default" => "Default",
+        "blueprint" => AmsDeploymentResult.BlueprintIdentityType,
+        "default" => AmsDeploymentResult.DefaultIdentityType,
         _ => throw new UsageException("--entra-id-type must be app-reg, blueprint, or default."),
     };
+
+    private static string? EntraIdOption(AgentDeploymentAmsCreateRequest request) =>
+        !request.HasDefaultIdentity ? AmsAddressResolver.RequireGuid(Require(request.EntraId, "--entra-id", "deployment create"), "--entra-id")
+        : request.EntraId is null ? null
+        : throw new UsageException("--entra-id cannot be used with --entra-id-type default: AMS creates the Default identity at the first `msagent agent deploy`. Remove --entra-id.");
 
     private static string? EndpointOption(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null

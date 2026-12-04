@@ -89,8 +89,9 @@ msagent deployment create [--agent-id <id> | --agent-name <name>] --deployment-t
 
 # AMS code agent (Gated)
 msagent deployment create (--agent-id <id> | --agent-name <name>) --target-environment-id <id> \
-  --deployment-name <name> --deployment-type <dev|test|prod> --entra-id <application-id> \
-  --entra-id-type <app-reg|blueprint|default> [--endpoint-url <url>] [--environment-id <id>]
+  --deployment-name <name> --deployment-type <dev|test|prod> \
+  (--entra-id <application-id> --entra-id-type <app-reg|blueprint> | --entra-id-type default) \
+  [--endpoint-url <url>] [--environment-id <id>]
 ```
 
 | Option | Shortcut | Value | Required | Default | Applies to | Description |
@@ -102,7 +103,7 @@ msagent deployment create (--agent-id <id> | --agent-name <name>) --target-envir
 | `--deployment-type` | `-dt` | `dev`, `test`, or `prod` | Yes | None | All agents | The stage. Values are case-insensitive. |
 | `--environment-id` | `-eid` | String | Conditional | The agent's home environment (MCS); the active environment (AMS) | MCS and AMS | MCS: target environment, required for `test` and `prod`. AMS: the agent's home environment. |
 | `--target-environment-id` | `-tenv` | String | Yes (AMS) | None | AMS only (**Gated**) | The environment the AMS deployment runs in, in the home environment's tenant. Selects the AMS route. |
-| `--entra-id` | `-ent` | GUID | Yes (CodeAgent) | None | Azure Bot Service and AMS (**Gated**) | The Entra application (client) id the deployment binds to; for an AMS `blueprint`, the id of an agent identity created from the blueprint. |
+| `--entra-id` | `-ent` | GUID | Yes (CodeAgent), except AMS `default` | None | Azure Bot Service and AMS (**Gated**) | The Entra application (client) id the deployment binds to; for an AMS `blueprint`, the id of an agent identity created from the blueprint. An AMS `default` refuses it, because AMS creates that application. |
 | `--entra-id-type` | `-eit` | `appReg`; on AMS `app-reg`, `blueprint`, or `default` | Yes (CodeAgent) | None | Azure Bot Service and AMS (**Gated**) | Entra identity kind. Azure Bot Service supports only `appReg`. |
 | `--sku` | `-sku` | `F0` or `S1` | No | `F0` | CodeAgent only (**Gated**) | Deployment SKU. |
 | `--location` | `-loc` | String | No | `global` | CodeAgent only (**Gated**) | Azure region. |
@@ -166,16 +167,26 @@ msagent deployment create --agent-id <agent-id> --deployment-type dev \
 ### Creating an AMS code-agent deployment (Gated)
 
 Requires `AmsFeatures`. `--target-environment-id` selects this route, which requires the agent
-(`--agent-id` or `--agent-name`), `--deployment-name`, `--deployment-type`, `--entra-id`, and
-`--entra-id-type`; `--environment-id` names the agent's home environment and defaults to the active one.
+(`--agent-id` or `--agent-name`), `--deployment-name`, `--deployment-type`, and `--entra-id-type`, and
+`--entra-id` for an `app-reg` or `blueprint` identity; `--environment-id` names the agent's home environment
+and defaults to the active one.
 `--project` and the Azure Bot Service options (`--sku`, `--location`, `--resource-group`, `--subscription`,
 `--tenant`, `--display-name`, `--description`, `--default`) are refused. The target environment must belong
 to the home environment's tenant, and the agent must be a repository-bound code agent: msagent reads it
 and sends its language and language version with the record.
 
+A `default` identity takes no `--entra-id`, and supplying one is a usage error: msagent sends no application
+id, and AMS creates the identity's Entra application and managed identity at the first
+`msagent agent deploy`. Until then the record has no Entra application id: the text shows
+`Entra identity: none yet (Default)`, and JSON shows `entraId` as null. Repeating the create after that
+deploy accepts the record with the application id AMS created, while an `app-reg` or `blueprint` record
+must still carry the id that was sent. AMS creates no Azure Bot Service instance for a `default` identity.
+
 ```text
 msagent deployment create --agent-name "Contoso Agent" --target-environment-id <environment-id> \
   --deployment-name dev-proof --deployment-type dev --entra-id <app-id> --entra-id-type app-reg
+msagent deployment create --agent-name "Contoso Agent" --target-environment-id <environment-id> \
+  --deployment-name dev-default --deployment-type dev --entra-id-type default
 ```
 
 ### Create result and errors
@@ -449,7 +460,8 @@ or in AMS. The result (`agent-deployment-read`) reports the target environment, 
 (`package` or `dev-endpoint`), the state, the deployed commit and Package Revision or the deployed endpoint
 (`none deployed yet` before the first deploy), the requested endpoint when it differs from the deployed one
 (the next `msagent agent deploy` without `--commit-id` puts it live, switching a package deployment to it),
-the Entra identity, and the Azure Bot Service instance, if any.
+the Entra identity (none yet for a `default` identity before its first deploy), and the Azure Bot Service
+instance, if any.
 
 ## Selecting a deployment and project
 

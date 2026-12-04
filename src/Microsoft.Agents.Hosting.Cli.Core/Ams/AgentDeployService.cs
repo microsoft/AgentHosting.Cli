@@ -40,6 +40,7 @@ public sealed class AgentDeployService
             Bot = deployed.BotService is null ? AgentDeployResult.BotNone : current.BotService is null ? AgentDeployResult.BotCreated : AgentDeployResult.BotKept,
             PreviousEndpoint = current.RuntimeEndpoint is { } previous && !string.Equals(previous, deployed.RuntimeEndpoint, StringComparison.Ordinal) ? previous : null,
             KindSwitched = current.IsCustomEndpoint != deployed.IsCustomEndpoint,
+            FederatedIdentityCredential = deployed.FederatedIdentityCredential,
         };
     }
 

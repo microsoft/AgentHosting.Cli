@@ -15,6 +15,8 @@ internal static class AmsBotServiceFixtures
     public const string Deployment = "77777777-7777-7777-7777-777777777777";
     public const string OtherDeployment = "78787878-7878-7878-7878-787878787878";
     public const string Entra = "88888888-8888-8888-8888-888888888888";
+    public const string DefaultEntra = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    public const string ManagedIdentity = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     public const string Revision = "66666666-6666-6666-6666-666666666666";
     public const string Commit = "0123456789abcdef0123456789abcdef01234567";
     public const string AgentETag = "W/\"agent-1\"";
@@ -94,6 +96,10 @@ internal static class AmsBotServiceFixtures
         RuntimeEndpoint = runtimeEndpoint,
         RequestedEndpoint = requestedEndpoint,
     };
+
+    public static AmsDeploymentResult DefaultIdentityRecord(string state) => DeploymentRecord(state: state) with { EntraId = state == AmsDeploymentResult.NotDeployedState ? null : DefaultEntra, EntraIdType = "Default", ManagedIdentityId = state == AmsDeploymentResult.NotDeployedState ? null : ManagedIdentity, BotService = null };
+
+    public static AgentDeploymentFederatedIdentityCredential FederatedCredential() => new() { Name = "ams-fic", Issuer = $"https://login.microsoftonline.com/{EnvironmentFixtures.ContosoTenant}/v2.0", Subject = ManagedIdentity, Audiences = ["api://AzureADTokenExchange"] };
 
     public static AgentDeploymentBotService Bot(string name = "ams-bot-1") => new() { ResourceId = $"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/ams-bots/providers/Microsoft.BotService/botServices/{name}", Name = name, MsaAppId = Entra, MsaAppType = "SingleTenant", MsaAppTenantId = EnvironmentFixtures.ContosoTenant, Endpoint = RuntimeEndpoint };
 }
