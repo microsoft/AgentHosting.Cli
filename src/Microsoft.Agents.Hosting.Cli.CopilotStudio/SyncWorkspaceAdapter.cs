@@ -332,7 +332,7 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
     }
 
     /// <inheritdoc />
-    public async Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken)
+    public async Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(workspace);
 
@@ -355,8 +355,8 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
         var workflowResponses = ImmutableArray<WorkflowResponse>.Empty;
         var promptResponses = ImmutableArray<SyncDataverseClient.AIPromptResponse>.Empty;
         var warnings = new List<string>();
-        var pushedConnectors = await _synchronizer.PushCustomConnectorsAsync(workspaceFolder, _dataverseClient, cancellationToken, overwrite).ConfigureAwait(false);
-        warnings.AddRange(pushedConnectors.FailureReasons);
+        var pushedConnectors = await _synchronizer.PushCustomConnectorsAsync(workspaceFolder, _dataverseClient, cancellationToken, overwriteCustomConnectors).ConfigureAwait(false);
+        var connectorFailures = ConnectorFailuresOf(pushedConnectors);
 
         var provisionedReferences = await DeclaredConnectionReferences.ProvisionAsync(
             workspace.WorkspacePath, _synchronizer, _dataverseClient,
@@ -371,7 +371,7 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
             warnings.AddRange(SyncResponseGuards.DescribeRefusedPrompts(promptResponses));
         }
 
-        await PushComponentsAsync(workspaceFolder, operationContext, localDefinition, syncInfo, DeclaredConnectionReferences.WithProvisioned(cloudFlowMetadata, provisionedReferences), aiPrompts, workspace.EnvironmentId, overwrite, overwriteSharedEnvironmentVariables, warnings, cancellationToken).ConfigureAwait(false);
+        await PushComponentsAsync(workspaceFolder, operationContext, localDefinition, syncInfo, DeclaredConnectionReferences.WithProvisioned(cloudFlowMetadata, provisionedReferences), aiPrompts, workspace.EnvironmentId, overwrite, overwriteSharedEnvironmentVariables, [.. connectorFailures.Select(failure => failure.Reason), .. warnings], cancellationToken).ConfigureAwait(false);
 
         var accepted = localChanges.WithoutFailedAssets(pushedConnectors, workflowResponses, promptResponses);
         var componentCount = accepted.Count(change => IsComponentChange(change.ChangeKind));
@@ -392,11 +392,17 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
         {
             Changes = changes,
             ComponentCount = componentCount,
-            AuxiliaryChangeCount = workflowResponses.Count(response => !changes.Any(change => string.Equals(change.SchemaName, WorkflowLayout.SchemaNamePrefix + response.WorkflowId, StringComparison.OrdinalIgnoreCase))),
+            AuxiliaryChangeCount = workflowResponses.Count(response => !ReportsWorkflow(changes, response)),
+            PushedItemCount = changes.Count + workflowResponses.Count(response => string.IsNullOrEmpty(response.ErrorMessage) && !ReportsWorkflow(changes, response)),
             UploadedFileNames = uploadedFiles,
             Warnings = warnings,
+            ConnectorFailures = connectorFailures,
         };
     }
+
+    private static bool ReportsWorkflow(IReadOnlyList<CopilotChange> changes, WorkflowResponse response) => changes.Any(change => string.Equals(change.SchemaName, WorkflowLayout.SchemaNamePrefix + response.WorkflowId, StringComparison.OrdinalIgnoreCase));
+
+    private static IReadOnlyList<CopilotConnectorFailure> ConnectorFailuresOf(CustomConnectorPushResult pushed) => [.. Enumerable.Range(0, Math.Max(pushed.Failed.Count, pushed.FailureReasons.Count)).Select(index => new CopilotConnectorFailure { SchemaName = index < pushed.Failed.Count ? pushed.Failed[index].SchemaName : null, Reason = index < pushed.FailureReasons.Count ? pushed.FailureReasons[index] : $"Failed to push custom connector '{pushed.Failed[index].Name}'; no reason was reported." })];
 
     private static IReadOnlyList<string> DescribeConflicts(List<WorkspaceDiagnostic> conflicts) =>
         [.. conflicts.Select(conflict => conflict.ToString())];

@@ -163,6 +163,8 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public bool? LastPushOverwriteSharedEnvironmentVariables { get; private set; }
 
+    public bool? LastPushOverwriteCustomConnectors { get; private set; }
+
     public int PullCalls { get; private set; }
 
     public int CloneCalls { get; private set; }
@@ -275,7 +277,11 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public List<string> PushWarnings { get; } = [];
 
+    public Dictionary<string, IReadOnlyList<CopilotConnectorFailure>> PushConnectorFailuresByDirectory { get; } = [];
+
     public int AuxiliaryChangeCountReturns { get; init; }
+
+    public int PushedItemCountReturns { get; init; }
 
     public int? ComponentCountReturns { get; init; }
 
@@ -283,7 +289,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public Dictionary<string, IReadOnlyList<CopilotChange>> PushedChangesByDirectory { get; } = [];
 
-    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken)
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken)
     {
         PushCalls++;
         PushOverlayStates.Add(OverlayActive);
@@ -291,6 +297,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         PushedWorkspaces.Add(workspace);
         LastPushOverwrite = overwrite;
         LastPushOverwriteSharedEnvironmentVariables = overwriteSharedEnvironmentVariables;
+        LastPushOverwriteCustomConnectors = overwriteCustomConnectors;
         PushedDirectories.Add(workspace.WorkspacePath);
 
         if (PushThrows is not null)
@@ -304,7 +311,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         }
 
         var changes = PushedChangesByDirectory.TryGetValue(workspace.WorkspacePath, out var selected) ? selected : LocalChanges;
-        return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings });
+        return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, PushedItemCount = PushedItemCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings, ConnectorFailures = PushConnectorFailuresByDirectory.TryGetValue(workspace.WorkspacePath, out var connectorFailures) ? connectorFailures : [] });
     }
 
     public List<RecordingWorkspaceOverlay> Overlays { get; } = [];
@@ -469,6 +476,9 @@ internal static class CopilotTestFixtures
 
     public static CopilotChange Change(string schemaName, string kind = "updated", string componentType = "topic") =>
         new() { Kind = kind, ComponentType = componentType, SchemaName = schemaName };
+
+    public static CopilotConnectorFailure ConnectorFailure(string connectorName, string? schemaName = null) =>
+        new() { SchemaName = schemaName ?? $"Mcs.Connector.{connectorName}", Reason = $"Failed to push custom connector '{connectorName}': denied" };
 
     public const string DuplicateConnectionReferenceMessage = "[0x80072013:ExportKeyInvalidCreate] Cannot complete the creation of connectionreference because it violates a database constraint. The violation happens on the key connectionreferencelogicalname: cre98_AgentC1.cr.WX3p-EQ4.";
 

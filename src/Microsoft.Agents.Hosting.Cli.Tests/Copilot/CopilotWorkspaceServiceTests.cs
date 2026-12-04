@@ -71,16 +71,17 @@ public sealed class CopilotWorkspaceServiceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Push_PassesTheOverwriteDecisionToThePort(bool overwrite)
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Push_PassesTheOverwriteDecisionToThePort(bool overwrite, bool overwriteCustomConnectors)
     {
         var workspaces = new FakeCopilotWorkspacePort();
         workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
 
-        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite }, CancellationToken.None);
+        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = overwriteCustomConnectors }, CancellationToken.None);
 
         Assert.Equal(overwrite, workspaces.LastPushOverwrite);
+        Assert.Equal(overwriteCustomConnectors, workspaces.LastPushOverwriteCustomConnectors);
     }
 
     [Fact]
@@ -109,6 +110,21 @@ public sealed class CopilotWorkspaceServiceTests
 
         Assert.Equal("pushed", result.Status);
         Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public async Task Push_CarriesConnectorFailuresApartFromWarnings()
+    {
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connector = CopilotTestFixtures.ConnectorFailure("Weather");
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
+        workspaces.PushWarnings.Add("Workflow 'Escalate' is not running: the service left it disabled.");
+        workspaces.PushConnectorFailuresByDirectory["/work"] = [connector];
+
+        var result = await Create(workspaces).PushAsync(new CopilotPushRequest(), CancellationToken.None);
+
+        Assert.Equal([connector], result.ConnectorFailures);
+        Assert.Equal(["Workflow 'Escalate' is not running: the service left it disabled."], result.Warnings);
     }
 
     [Fact]

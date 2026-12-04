@@ -357,17 +357,96 @@ public sealed class ManagedAgentDeployGuardTests
         Assert.NotNull(store.Read(workspace.Root).AgentDeployments.Single().LastDeployedTime);
     }
 
+    private static FakeCopilotWorkspacePort FailingConnectors(string workspaceRoot, params CopilotConnectorFailure[] failures)
+    {
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = CopilotTestFixtures.DataverseOrganization };
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("con_topic"));
+        workspaces.PushConnectorFailuresByDirectory[workspaceRoot] = failures;
+
+        return workspaces;
+    }
+
+    [Fact]
+    public async Task Deploy_WhenACustomConnectorIsNotPushed_RecordsTheDeployAndFailsWithItsReason()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connector = CopilotTestFixtures.ConnectorFailure("Weather");
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => Create(store, FailingConnectors(workspace.Root, connector), new FakeCopilotCatalogPort()).DeployAsync(Request(), CancellationToken.None));
+
+        Assert.Equal("custom-connector-push-failed", failure.ErrorKind);
+        Assert.Equal(ErrorCodes.Deployment.CustomConnectorPushFailed, failure.ErrorCode);
+        Assert.Equal(ExitCodes.Failure, failure.ExitCode);
+        Assert.Contains(connector.Reason, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("run the same `msagent agent deploy` command again", failure.Remediation, StringComparison.Ordinal);
+        Assert.DoesNotContain("--deployment-name", failure.Remediation, StringComparison.Ordinal);
+        Assert.Equal(DeploymentStages.Dev, failure.PartialResult?.DeploymentName);
+        Assert.NotNull(store.Read(workspace.Root).AgentDeployments.Single().LastDeployedTime);
+    }
+
+    [Fact]
+    public async Task Deploy_WithPublishWhenACustomConnectorIsNotPushed_FailsWithoutPublishing()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var catalog = new FakeCopilotCatalogPort();
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => Create(store, FailingConnectors(workspace.Root, CopilotTestFixtures.ConnectorFailure("Weather")), catalog).DeployAsync(Request() with { Publish = true }, CancellationToken.None));
+
+        Assert.Equal("custom-connector-push-failed", failure.ErrorKind);
+        Assert.Equal(0, catalog.PublishCalls);
+    }
+
+    [Fact]
+    public async Task Deploy_WithPublishWhenConnectorFailuresNameNoConnector_CountsEachReasonAndFailsWithoutPublishing()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var catalog = new FakeCopilotCatalogPort();
+        var weather = CopilotTestFixtures.ConnectorFailure("Weather") with { SchemaName = null };
+        var traffic = CopilotTestFixtures.ConnectorFailure("Traffic") with { SchemaName = null };
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => Create(store, FailingConnectors(workspace.Root, weather, traffic), catalog).DeployAsync(Request() with { Publish = true }, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.Deployment.CustomConnectorPushFailed, failure.ErrorCode);
+        Assert.StartsWith("The agent was deployed, but 2 custom connector(s) did not reach the environment:", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(weather.Reason, failure.Message, StringComparison.Ordinal);
+        Assert.Contains(traffic.Reason, failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, catalog.PublishCalls);
+    }
+
+    [Fact]
+    public async Task Deploy_WhenACustomConnectorIsNotPushed_KeepsEveryOtherWarningInThePartialResult()
+    {
+        const string refusedPrompt = "AI prompt 'Summarize' was not saved: the service refused it.";
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = FailingConnectors(workspace.Root, CopilotTestFixtures.ConnectorFailure("Weather"));
+        workspaces.PushWarnings.Add(refusedPrompt);
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => Create(store, workspaces, new FakeCopilotCatalogPort()).DeployAsync(Request(), CancellationToken.None));
+
+        Assert.Contains(refusedPrompt, failure.PartialResult!.Warnings);
+        Assert.DoesNotContain("rest of its content was pushed", failure.Remediation, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Deploy_ReportsConnectorsAndFlowsPushedAlongsideComponents()
     {
         var (workspace, store) = Registered();
         using var _ = workspace;
         using var scope = new CurrentDirectoryScope(workspace.Root);
-        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = CopilotTestFixtures.DataverseOrganization, AuxiliaryChangeCountReturns = 2 };
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = CopilotTestFixtures.DataverseOrganization, AuxiliaryChangeCountReturns = 2, PushedItemCountReturns = 5 };
 
         var result = await Create(store, workspaces, new FakeCopilotCatalogPort()).DeployAsync(Request(), CancellationToken.None);
 
         Assert.Equal(2, result.AuxiliaryChangeCount);
+        Assert.Equal(5, result.PushedItemCount);
         Assert.Equal(0, result.PushedComponentCount);
     }
 
