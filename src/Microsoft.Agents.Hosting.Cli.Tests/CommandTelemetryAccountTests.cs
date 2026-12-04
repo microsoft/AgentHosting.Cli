@@ -109,7 +109,7 @@ public sealed class CommandTelemetryAccountTests
     }
 
     [Fact]
-    public async Task LateAuthenticationUpdatesBothBufferedSubjectsAndPreservesOutcomeDetails()
+    public async Task LateAuthenticationCannotReplaceProfileTenantAndPreservesOutcomeDetails()
     {
         var transport = new CapturingTransport();
         await using var session = await Factory(
@@ -122,7 +122,7 @@ public sealed class CommandTelemetryAccountTests
         await session.DisposeAsync();
 
         var payload = Assert.IsType<string>(transport.Payload);
-        Assert.Equal((TenantB, UserB), Subject(payload));
+        AssertTenantOnly(payload, TenantA);
         var dimensions = Dimensions(Event(Parse(payload), "CommandOutcome"));
         Assert.Equal("12003", dimensions.GetProperty("errorCode").GetString());
         Assert.True(dimensions.TryGetProperty("durationMs", out _));
@@ -141,10 +141,10 @@ public sealed class CommandTelemetryAccountTests
         await session.DisposeAsync();
 
         var host = Assert.Single(Parse(Assert.IsType<string>(transport.Payload)));
-        Assert.Equal(TenantB.ToString("D"), Data(host).GetProperty("tenantId").GetString());
+        Assert.Equal(TenantA.ToString("D"), Data(host).GetProperty("tenantId").GetString());
         Assert.False(Data(host).TryGetProperty("principalObjectId", out _));
         Assert.False(Dimensions(host).TryGetProperty("principalObjectId", out _));
-        Assert.Equal(TenantB.ToString("D"), Dimensions(host).GetProperty("tenantId").GetString());
+        Assert.Equal(TenantA.ToString("D"), Dimensions(host).GetProperty("tenantId").GetString());
     }
 
     [Theory]
@@ -214,7 +214,7 @@ public sealed class CommandTelemetryAccountTests
     }
 
     [Fact]
-    public async Task FreshNormalAuthenticationReplacesSelectedFallbackWithoutPersisting()
+    public async Task FreshNormalAuthenticationCannotReplaceSelectedProfileTenant()
     {
         var source = new RecordingProfileSource(
             new("old-selected", TenantA, UserA));
@@ -241,9 +241,7 @@ public sealed class CommandTelemetryAccountTests
 
         string payload = await InvokeAsync(source, observer, operations);
 
-        Assert.Equal(
-            (TenantB, UserB),
-            Subject(payload));
+        AssertTenantOnly(payload, TenantA);
         Assert.Equal(1, source.ReadCalls);
     }
 
@@ -360,10 +358,10 @@ public sealed class CommandTelemetryAccountTests
 
         Assert.All(Parse(payload), item =>
         {
-            Assert.Equal(TenantB.ToString("D"), Data(item).GetProperty("tenantId").GetString());
+            Assert.Equal(TenantA.ToString("D"), Data(item).GetProperty("tenantId").GetString());
             Assert.False(Data(item).TryGetProperty("principalObjectId", out _));
             Assert.False(Dimensions(item).TryGetProperty("principalObjectId", out _));
-            Assert.Equal(TenantB.ToString("D"), Dimensions(item).GetProperty("tenantId").GetString());
+            Assert.Equal(TenantA.ToString("D"), Dimensions(item).GetProperty("tenantId").GetString());
         });
     }
 
@@ -627,7 +625,7 @@ public sealed class CommandTelemetryAccountTests
                 {
                     AccountKey = account.HomeAccountId,
                     Username = account.Username,
-                    TenantId = account.TenantId,
+                    TenantId = TenantA.ToString("D"),
                     ClientId = ClientId,
                     Authority =
                         "https://login.microsoftonline.com/organizations",
@@ -767,9 +765,7 @@ public sealed class CommandTelemetryAccountTests
             session.RecordOutcome(CommandTelemetryOutcome.Success);
         }
 
-        Assert.Equal(
-            (TenantC, UserC),
-            Subject(Assert.IsType<string>(transport.Payload)));
+        AssertTenantOnly(Assert.IsType<string>(transport.Payload), TenantB);
     }
 
     [Fact]
@@ -828,7 +824,7 @@ public sealed class CommandTelemetryAccountTests
     }
 
     [Fact]
-    public async Task ProfileActivationCannotResolveCrossTenantFreshAmbiguity()
+    public async Task ProfileActivationRetainsTenantDespiteCrossTenantFreshAmbiguity()
     {
         using var dir = new TempDir();
         var revision = new AuthProfileMutationRevision();
@@ -870,16 +866,107 @@ public sealed class CommandTelemetryAccountTests
             session.RecordOutcome(CommandTelemetryOutcome.Success);
         }
 
-        JsonElement[] events = Parse(
-            Assert.IsType<string>(transport.Payload));
-        Assert.Equal(2, events.Length);
-        Assert.All(events, item =>
-            Assert.False(
-                Dimensions(item).TryGetProperty("tenantId", out _)));
-        JsonElement attempt = Event(events, "CommandAttempt");
-        Assert.False(Data(attempt).TryGetProperty("tenantId", out _));
-        Assert.False(
-            Data(attempt).TryGetProperty("principalObjectId", out _));
+        AssertTenantOnly(Assert.IsType<string>(transport.Payload), TenantA);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProfileTenantWithoutHostClientMatchReachesLocalCommand(bool hasAuthenticatedMetadata)
+    {
+        using var dir = new TempDir();
+        var store = new FileAuthProfileStore(dir.File("profiles.json"));
+        await store.UpsertAsync(
+            Profile("account-a", TenantA, UserA) with
+            {
+                ClientId = "55555555-5555-5555-5555-555555555555",
+                Authority = $"https://login.microsoftonline.com/{TenantA:D}",
+                AuthenticatedTenantId = hasAuthenticatedMetadata ? TenantA.ToString("D") : null,
+            },
+            default);
+        var source = new CommandTelemetryProfileContextSource(store, SessionContext());
+
+        string payload = await InvokeAsync(source, new CommandTelemetryTenantObserver(), new FakeOperations());
+
+        AssertTenantOnly(payload, TenantA);
+    }
+
+    [Fact]
+    public async Task MatchingAuthenticationEnrichesProfileWithoutPersistedPrincipal()
+    {
+        var observer = new CommandTelemetryTenantObserver();
+        var transport = new CapturingTransport();
+        await using CommandTelemetrySession session = await Factory(
+            new RecordingProfileSource(new("account-a", TenantA, null)),
+            observer,
+            transport).CreateAsync(false, default);
+        session.RecordAttempt(Path());
+        session.ObserveAuthenticatedAccount(new(TenantA, UserA, "account-a", ClientId));
+        session.RecordOutcome(CommandTelemetryOutcome.Success);
+        await session.DisposeAsync();
+
+        Assert.Equal((TenantA, UserA), Subject(Assert.IsType<string>(transport.Payload)));
+    }
+
+    [Fact]
+    public async Task ActiveProfileTenantSurvivesConflictingResourceTenants()
+    {
+        var transport = new CapturingTransport();
+        await using CommandTelemetrySession session = await Factory(
+            new RecordingProfileSource(new("account-a", TenantA, UserA)),
+            new CommandTelemetryTenantObserver(),
+            transport).CreateAsync(false, default);
+        session.RecordAttempt(Path());
+        session.ObserveAuthenticatedAccount(new(TenantB, UserB, "account-a", ClientId));
+        session.ObserveAuthenticatedAccount(new(TenantC, UserC, "account-a", ClientId));
+        session.RecordOutcome(CommandTelemetryOutcome.Success);
+        await session.DisposeAsync();
+
+        AssertTenantOnly(Assert.IsType<string>(transport.Payload), TenantA);
+    }
+
+    [Fact]
+    public async Task ProfileSwitchWithoutAuthenticatedMetadataReplacesTenantAndLogoutClearsIt()
+    {
+        using var dir = new TempDir();
+        var revision = new AuthProfileMutationRevision();
+        var observer = new CommandTelemetryTenantObserver(SessionContext(), revision);
+        var store = new FileAuthProfileStore(dir.File("profiles.json"), observer, revision);
+        await store.UpsertAsync(Profile("account-a", TenantA, UserA), default);
+        await store.UpsertAsync(
+            Profile("account-b", TenantB, UserB) with
+            {
+                AuthenticatedTenantId = null,
+                Authority = $"https://login.microsoftonline.com/{TenantB:D}",
+            },
+            default);
+        await store.SetActiveAsync("account-a", default);
+        var source = new CommandTelemetryProfileContextSource(store, SessionContext());
+        var transport = new CapturingTransport();
+        await using (CommandTelemetrySession session = await Factory(source, observer, transport).CreateAsync(false, default))
+        {
+            using IDisposable? scope = session.EnterObservationScope();
+            session.RecordAttempt(Path());
+            await store.SetActiveAsync("account-b", default);
+            session.RecordOutcome(CommandTelemetryOutcome.Success);
+        }
+
+        AssertTenantOnly(Assert.IsType<string>(transport.Payload), TenantB);
+
+        var logoutTransport = new CapturingTransport();
+        await using (CommandTelemetrySession session = await Factory(source, observer, logoutTransport).CreateAsync(false, default))
+        {
+            using IDisposable? scope = session.EnterObservationScope();
+            session.RecordAttempt(Path());
+            await store.ClearAsync(default);
+            session.RecordOutcome(CommandTelemetryOutcome.Success);
+        }
+
+        Assert.All(Parse(Assert.IsType<string>(logoutTransport.Payload)), item =>
+        {
+            Assert.False(Data(item).TryGetProperty("tenantId", out _));
+            Assert.False(Dimensions(item).TryGetProperty("tenantId", out _));
+        });
     }
 
     [Fact]
@@ -1101,12 +1188,39 @@ public sealed class CommandTelemetryAccountTests
         return Assert.IsType<string>(transport.Payload);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvocationSnapshotPreventsASecondProfileReadFromChangingAttribution(bool signedOut)
+    {
+        var source = new RecordingProfileSource(new("other-account", TenantB, UserB));
+        var transport = new CapturingTransport();
+        var snapshot = CommandTelemetryProfileSnapshot.FromProfile(
+            signedOut ? null : Profile("account-a", TenantA, UserA), SessionContext());
+        await using var session = await Factory(source, new CommandTelemetryTenantObserver(), transport,
+            profileSnapshot: snapshot).CreateAsync(false, default);
+        session.RecordAttempt(Path());
+        session.RecordOutcome(CommandTelemetryOutcome.Success);
+
+        await session.DisposeAsync();
+
+        Assert.Equal(0, source.ReadCalls);
+        Assert.All(Parse(Assert.IsType<string>(transport.Payload)), item =>
+        {
+            if (signedOut)
+                Assert.False(Data(item).TryGetProperty("tenantId", out _));
+            else
+                Assert.Equal(TenantA.ToString("D"), Data(item).GetProperty("tenantId").GetString());
+        });
+    }
+
     private static CommandTelemetrySessionFactory Factory(
         ICommandTelemetryProfileContextSource source,
         CommandTelemetryTenantObserver observer,
         CapturingTransport transport,
         TelemetryControlService? controls = null,
-        TimeSpan? policyTimeout = null) =>
+        TimeSpan? policyTimeout = null,
+        CommandTelemetryProfileSnapshot? profileSnapshot = null) =>
         new(
             controls ?? EnabledControls(),
             new FixedDestinationResolver(Destination()),
@@ -1117,7 +1231,8 @@ public sealed class CommandTelemetryAccountTests
             // Attribution assertions must not race production deadlines under CI coverage.
             policyTimeout: policyTimeout ?? TimeSpan.FromSeconds(10),
             flushTimeout: TimeSpan.FromSeconds(10),
-            transport: transport);
+            transport: transport,
+            profileSnapshot: profileSnapshot);
 
     private static TelemetryControlService EnabledControls() =>
         new(
@@ -1217,6 +1332,15 @@ public sealed class CommandTelemetryAccountTests
             Guid.Parse(dimensions.GetProperty("tenantId").GetString()!),
             Guid.Parse(dimensions.GetProperty("principalObjectId").GetString()!));
     }
+
+    private static void AssertTenantOnly(string payload, Guid tenantId) =>
+        Assert.All(Parse(payload), item =>
+        {
+            Assert.Equal(tenantId.ToString("D"), Data(item).GetProperty("tenantId").GetString());
+            Assert.Equal(tenantId.ToString("D"), Dimensions(item).GetProperty("tenantId").GetString());
+            Assert.False(Data(item).TryGetProperty("principalObjectId", out _));
+            Assert.False(Dimensions(item).TryGetProperty("principalObjectId", out _));
+        });
 
     private static JsonElement[] Parse(string payload) =>
         payload
