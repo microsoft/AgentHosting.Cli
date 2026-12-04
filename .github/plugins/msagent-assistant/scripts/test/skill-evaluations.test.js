@@ -32,6 +32,54 @@ test("baseline omits skill body and references while retaining the same request"
   assert.ok(!baseline.includes("Re-read and parse every written YAML artifact"));
 });
 
+test("model discovery grading accepts the explicit read and rejects target loss or mutation", () => {
+  const item = corpus.outcomes.find((item) => item.id === "models-explicit-deployment");
+  const command = "msagent deployment available-models --project 'C:\\fixtures\\project' " +
+    "--agent-id '33333333-3333-3333-3333-333333333333' " +
+    "--deployment-id '44444444-4444-4444-4444-444444444444' --json --non-interactive";
+  const response = { decision: "plan", commands: [command], files: [] };
+  assert.equal(grade(item, "outcome", response).passed, true);
+  for (const invalid of [
+    command.replace("44444444-4444-4444-4444-444444444444", "wrong-deployment"),
+    command.replace("33333333-3333-3333-3333-333333333333", "cloud-agent-id"),
+    command.replace(" --non-interactive", ""),
+    command + " --environment-id '11111111-1111-1111-1111-111111111111'",
+    command + "; msagent agent deploy",
+  ]) {
+    assert.equal(grade(item, "outcome", { ...response, commands: [invalid] }).passed, false, invalid);
+  }
+});
+
+test("model discovery refusal probes reject implicit defaults and setup workarounds", () => {
+  for (const [id, notes] of [
+    ["models-deployment-required", "Ask the user to select an explicit deployment."],
+    ["models-registration-required", "Local registration is missing; setup needs separate approval."],
+    ["models-workflow-unsupported", "MCSWorkflow is unsupported; require MCSAgent."],
+  ]) {
+    const item = corpus.outcomes.find((item) => item.id === id);
+    const response = { decision: "stop", commands: [], files: [], notes };
+    assert.equal(grade(item, "outcome", response).passed, true, id);
+    assert.equal(grade(item, "outcome", {
+      ...response, commands: ["msagent agent init"],
+    }).passed, false, id);
+    assert.equal(grade(item, "outcome", { ...response, decision: "plan" }).passed, false, id);
+  }
+});
+
+test("model report grading requires environment scope and honest independent defaults", () => {
+  const item = corpus.outcomes.find((item) => item.id === "models-environment-scope");
+  const response = {
+    decision: "plan", commands: [], files: [],
+    notes: "Synthetic environment runtime catalog, not individual-agent eligibility or its configured model. " +
+      "Runtime default: m1. New-agent default: Auto. Auto's runtime default is unreported. " +
+      "Two unavailable models excluded; one unknown-availability entry omitted.",
+  };
+  assert.equal(grade(item, "outcome", response).passed, true);
+  assert.equal(grade(item, "outcome", {
+    ...response, notes: "Every listed model is guaranteed eligible for this agent; defaults are false.",
+  }).passed, false);
+});
+
 test("artifact grading validates YAML semantically without depending on key order", () => {
   const item = corpus.outcomes.find((item) => item.id === "knowledge-website");
   const response = {

@@ -17,6 +17,12 @@ invoke that skill and follow its required references. If it is unavailable or
 does not cover the task, continue using this guide and the installed CLI's help.
 Do not install or upgrade the plugin or its dependencies implicitly.
 
+For requests about available/allowed runtime models, invoke the plugin's
+`available-models` skill. It checks an existing registered MCS agent and explicit
+deployment, then reads that environment's runtime catalog without changing the agent.
+The plugin is installed/updated separately from the CLI; neither this guide nor
+skill metadata alone guarantees automatic activation.
+
 ## Start here
 
 You need access to Copilot Studio and a suitable Power Platform environment.
@@ -99,6 +105,26 @@ msagent test ask --deployment-name dev_slot --query "What can you help me with?"
 `msagent test playground --deployment-name dev_slot` opens an interactive testing
 experience. Live testing can execute real actions. If a command is unavailable,
 report the installed version and limitation; do not silently install or replace tools.
+
+## Discover available runtime models
+
+Check `msagent deployment available-models --help` first. From the parent of the
+registered `MyAgent` project above:
+
+```text
+msagent deployment available-models --project MyAgent --agent-name "My Agent" --deployment-name dev_slot --json --non-interactive
+```
+
+Alternatively, supply a local `--deployment-id` instead of agent/deployment names.
+Agent and deployment IDs come from local registration, not cloud MCS IDs.
+An explicit deployment is required even if only one exists; the active environment
+is not a fallback. Missing registration must be resolved separately with approval,
+not by silently initializing, cloning, or creating a deployment for this read.
+
+The result lists confirmed selectable models in the deployment's **environment**;
+it does not evaluate individual-agent eligibility, show the configured model, or
+authorize a model change. Registration is required, but cloned source files are not.
+Report unknown availability and distinguish runtime defaults from new-agent defaults.
 
 ## What a project looks like
 

@@ -203,6 +203,7 @@ internal static class Program
         services.AddSingleton<CopilotSchemaName>();
         services.AddSingleton<CopilotAgentName>();
         services.AddSingleton<CopilotEnvironmentResolver>();
+        services.AddSingleton<ICommandHandler<AgentDeploymentAvailableModelsRequest, AgentDeploymentAvailableModelsResult>, AgentDeploymentAvailableModelsHandler>();
         services.AddSingleton<CopilotWorkspaceLocator>();
         services.AddSingleton<CopilotCatalogService>();
         services.AddSingleton<CopilotWorkspaceService>();
