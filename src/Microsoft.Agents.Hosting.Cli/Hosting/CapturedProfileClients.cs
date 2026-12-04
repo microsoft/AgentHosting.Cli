@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Agents.Hosting.Cli.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Auth;
+using Microsoft.Agents.Hosting.Cli.Core.Diagnostics;
 using Microsoft.Agents.Hosting.Cli.Core.Environments;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
@@ -120,7 +121,9 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
     PowerPlatformApiTargetConfig bootstrapTarget, bool targetKnown,
     CommandTelemetryTenantObserver? tenantObserver,
     TelemetryRoutingDiagnostics? diagnostics = null,
-    FileTelemetryCollectorCache? collectorCache = null) : ITelemetryDestinationResolver
+    FileTelemetryCollectorCache? collectorCache = null,
+    IAuthProfileStore? profileStore = null,
+    EnvironmentSelectionService? environmentSelections = null) : ITelemetryDestinationResolver
 {
     public bool ActivationAvailable => targetKnown &&
         new TelemetryDestinationResolver(contexts.Current?.Target ?? bootstrapTarget, geography).ActivationAvailable;
@@ -147,9 +150,41 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
             }
             diagnostics?.Write("captured-context-resolved");
             var resourceTarget = captured.FirstOrDefault()?.Target ?? contexts.Current?.Target ?? bootstrapTarget;
+            ResolvedEnvironmentTarget? cachedProfileEnvironment = null;
+            if (target.IsAbsent && collectorCache is not null
+                && profileStore is not null && environmentSelections is not null && ActivationAvailable)
+            {
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var profile = await profileStore.GetActiveProfileAsync(cancellationToken).ConfigureAwait(false);
+                    if (profile is not null)
+                    {
+                        resourceTarget = PowerPlatformApiTargetSelection.TargetFor(profile.Cloud, profile.Ring);
+                        if (resourceTarget.Cloud == CloudInstance.Public && resourceTarget.Ring == PowerPlatformApiRing.Production)
+                        {
+                            var binding = await environmentSelections.GetActiveBindingAsync(profile, cancellationToken).ConfigureAwait(false);
+                            if (binding is { IsBound: true, IsSignedIn: true })
+                                cachedProfileEnvironment = new(binding.Environment.EnvironmentId, binding.Environment.TenantId);
+                        }
+                    }
+                    diagnostics?.Write(cachedProfileEnvironment is null
+                        ? "profile-environment-unavailable" : "profile-environment-resolved");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    diagnostics?.Write("profile-environment-failed");
+                    OptionalMeasurementDiagnostics.Report(OptionalMeasurementFailureCategory.TelemetryDestinationResolution);
+                }
+            }
             return await new TelemetryDestinationResolver(resourceTarget, geography,
                 TelemetryIngestionConfiguration.ProductionKey, TelemetryIngestionConfiguration.NonProductionKey, tenantObserver,
-                diagnostics: diagnostics, collectorCache: collectorCache).ResolveAsync(target, cancellationToken).ConfigureAwait(false);
+                diagnostics: diagnostics, collectorCache: collectorCache, cachedProfileEnvironment: cachedProfileEnvironment)
+                .ResolveAsync(target, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

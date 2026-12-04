@@ -576,7 +576,7 @@ public sealed class CommandTelemetryTests
 
         Assert.Equal(ExitCodes.Failure, exitCode);
         Assert.Equal(0, operationCalls);
-        Assert.Equal(TelemetryEnvironmentTarget.Unknown, resolver.LastTarget);
+        Assert.Equal(TelemetryEnvironmentTarget.Absent, resolver.LastTarget);
         Assert.Equal(
             ["CommandAttempt", "CommandOutcome"],
             events.Select(item =>

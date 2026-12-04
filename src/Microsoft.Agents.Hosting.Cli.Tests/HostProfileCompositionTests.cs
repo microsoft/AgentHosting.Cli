@@ -537,6 +537,233 @@ public sealed class HostProfileCompositionTests : IDisposable
         Assert.DoesNotContain("TokenAcquisitionStarted", cachedOutput.ToString());
     }
 
+    [Theory]
+    [InlineData(false, "Global")]
+    [InlineData(true, "Global")]
+    [InlineData(false, "Europe")]
+    public async Task TargetlessTelemetryUsesOnlyTheActiveProfilesExactCachedEnvironment(bool useOverride, string collector)
+    {
+        using var provider = Configure(false).BuildServiceProvider();
+        var profile = await CreateTelemetryProfileAsync(provider);
+        var environment = profile.DefaultEnvironment!;
+        if (useOverride)
+        {
+            environment = environment with { EnvironmentId = "env-override" };
+            await provider.GetRequiredService<IEnvironmentSelectionStore>().SetActiveAsync(environment, default);
+        }
+        var output = new StringWriter();
+        var cache = new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output));
+        var location = Enum.Parse<TelemetryLocation>(collector);
+        await cache.WriteAsync(PowerPlatformApiTargetConfig.Public,
+            new(environment.EnvironmentId, environment.TenantId), location, default);
+        string cachePath = Path.Combine(_directory, "telemetry", "collector-cache.json");
+        byte[] cachedBytes = await File.ReadAllBytesAsync(cachePath);
+        var geography = new CountingGeography();
+        var resolver = CreateProfileCacheResolver(provider, profile, cache, geography, output);
+        output.GetStringBuilder().Clear();
+
+        var transport = await FlushProfileCacheSessionAsync(resolver);
+
+        Assert.Equal(location, transport.Destination?.Location);
+        Assert.Equal(0, geography.Calls);
+        Assert.Contains("stage=cache-hit", output.ToString());
+        Assert.DoesNotContain("environmentId", Assert.IsType<string>(transport.Payload));
+        Assert.DoesNotContain(environment.EnvironmentId, output.ToString());
+        Assert.DoesNotContain(profile.TenantId!, output.ToString());
+        Assert.Equal(cachedBytes, await File.ReadAllBytesAsync(cachePath));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("expired")]
+    [InlineData("wrong-tenant")]
+    [InlineData("wrong-environment")]
+    [InlineData("unowned-selection")]
+    [InlineData("invalid-selection")]
+    [InlineData("invalid-cache")]
+    [InlineData("profile-switched")]
+    [InlineData("stale-selection")]
+    [InlineData("signed-out")]
+    [InlineData("explicit-target")]
+    [InlineData("conflicting-targets")]
+    [InlineData("invalid-target")]
+    [InlineData("too-many-targets")]
+    public async Task TargetlessTelemetryCannotUseAnUnconfirmedOrUnrelatedCacheEntry(string scenario)
+    {
+        using var provider = Configure(false).BuildServiceProvider();
+        var profile = await CreateTelemetryProfileAsync(provider);
+        var time = new ManualTimeProvider();
+        var output = new StringWriter();
+        var cache = new FileTelemetryCollectorCache(_directory, time, new(output));
+        if (scenario != "missing")
+            await cache.WriteAsync(PowerPlatformApiTargetConfig.Public,
+                new(scenario == "wrong-environment" ? "other-environment" : profile.DefaultEnvironment!.EnvironmentId,
+                    scenario == "wrong-tenant" ? EnvironmentFixtures.FabrikamTenant : profile.TenantId!),
+                TelemetryLocation.Global, default);
+        if (scenario == "expired") time.Advance(TimeSpan.FromHours(24));
+        var geography = new CountingGeography();
+        var resolver = CreateProfileCacheResolver(provider, profile, cache, geography, output);
+        var store = provider.GetRequiredService<IAuthProfileManagementStore>();
+        if (scenario is "profile-switched" or "unowned-selection")
+        {
+            await provider.GetRequiredService<IEnvironmentSelectionStore>().SetActiveAsync(
+                scenario == "unowned-selection"
+                    ? profile.DefaultEnvironment! with { Owner = null, DefaultGeneration = null }
+                    : profile.DefaultEnvironment!, default);
+            await store.CreateAsync(new() { AccountKey = "other-account", Username = "other@example.test",
+                TenantId = profile.TenantId }, default);
+        }
+        if (scenario == "signed-out")
+            await provider.GetRequiredService<IAuthProfileStore>().ClearAsync(default);
+        if (scenario == "stale-selection")
+        {
+            await provider.GetRequiredService<IEnvironmentSelectionStore>().SetActiveAsync(profile.DefaultEnvironment!, default);
+            await store.SetDefaultEnvironmentAsync(profile.ProfileId, profile.Revision,
+                profile.DefaultEnvironment! with { EnvironmentId = "env-current" }, default);
+        }
+        if (scenario == "invalid-selection")
+            await provider.GetRequiredService<IEnvironmentSelectionStore>().SetActiveAsync(
+                profile.DefaultEnvironment! with { ApiAudience = "https://invalid.example.test" }, default);
+        if (scenario == "invalid-cache")
+            await File.WriteAllTextAsync(Path.Combine(_directory, "telemetry", "collector-cache.json"), "{");
+        if (scenario == "explicit-target")
+            provider.GetRequiredService<Hosting.CapturedProfileClients>().Capture(
+                new("env-explicit", profile.TenantId!), new(profile, PowerPlatformApiTargetConfig.Public));
+        output.GetStringBuilder().Clear();
+
+        var transport = await FlushProfileCacheSessionAsync(resolver, session =>
+        {
+            if (scenario == "conflicting-targets")
+            {
+                session.ObserveResolvedEnvironment(new("env-default", profile.TenantId!));
+                session.ObserveResolvedEnvironment(new("env-default", EnvironmentFixtures.FabrikamTenant));
+            }
+            if (scenario == "invalid-target")
+                session.ObserveResolvedEnvironment(new("", profile.TenantId!));
+            if (scenario == "explicit-target")
+                session.ObserveResolvedEnvironment(new("env-explicit", profile.TenantId!));
+            if (scenario == "too-many-targets")
+                for (int index = 0; index < 5; index++)
+                    session.ObserveResolvedEnvironment(new("env-" + index, profile.TenantId!));
+        });
+
+        Assert.Equal(TelemetryLocation.Europe, transport.Destination?.Location);
+        Assert.Equal(scenario == "explicit-target" ? 1 : 0, geography.Calls);
+        Assert.DoesNotContain("stage=cache-hit", output.ToString());
+        Assert.DoesNotContain(profile.TenantId!, output.ToString());
+        Assert.DoesNotContain(_directory, output.ToString());
+        if (scenario == "invalid-selection")
+            Assert.Contains("profile-environment-failed", output.ToString());
+        if (scenario == "missing")
+            Assert.False(File.Exists(Path.Combine(_directory, "telemetry", "collector-cache.json")));
+        if (scenario is not ("conflicting-targets" or "invalid-target" or "too-many-targets" or "explicit-target"))
+            Assert.DoesNotContain("environmentId", Assert.IsType<string>(transport.Payload));
+    }
+
+    [Fact]
+    public async Task TargetlessTelemetryReadsTheCurrentProfileInsteadOfItsBootstrapProfile()
+    {
+        using var provider = Configure(false).BuildServiceProvider();
+        var profile = await CreateTelemetryProfileAsync(provider);
+        var output = new StringWriter();
+        var cache = new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output));
+        var geography = new CountingGeography();
+        var resolver = CreateProfileCacheResolver(provider, profile, cache, geography, output);
+        var current = await provider.GetRequiredService<IAuthProfileManagementStore>().CreateAsync(
+            profile with { ProfileId = "", AccountKey = "other-account",
+                DefaultEnvironment = profile.DefaultEnvironment! with { EnvironmentId = "env-current" } }, default);
+        await cache.WriteAsync(PowerPlatformApiTargetConfig.Public,
+            new(current.DefaultEnvironment!.EnvironmentId, current.TenantId!), TelemetryLocation.Global, default);
+
+        var transport = await FlushProfileCacheSessionAsync(resolver);
+
+        Assert.Equal(TelemetryLocation.Global, transport.Destination?.Location);
+        Assert.Equal(0, geography.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TargetlessTelemetryRespectsTheCurrentProfilesCloudAndRing(bool sovereign)
+    {
+        using var provider = Configure(false).BuildServiceProvider();
+        var profile = await CreateTelemetryProfileAsync(provider);
+        var output = new StringWriter();
+        var cache = new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output));
+        await cache.WriteAsync(PowerPlatformApiTargetConfig.Public,
+            new(profile.DefaultEnvironment!.EnvironmentId, profile.TenantId!), TelemetryLocation.Europe, default);
+        var geography = new CountingGeography();
+        var resolver = CreateProfileCacheResolver(provider, profile, cache, geography, output);
+        var target = sovereign
+            ? PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov)
+            : PowerPlatformApiTargetConfig.Test;
+        await provider.GetRequiredService<IAuthProfileManagementStore>().CreateAsync(new()
+        {
+            AccountKey = "other-cloud-account", Username = "other@example.test", TenantId = profile.TenantId,
+            Cloud = target.Cloud, Ring = target.Ring,
+        }, default);
+        output.GetStringBuilder().Clear();
+
+        var transport = await FlushProfileCacheSessionAsync(resolver);
+
+        Assert.Equal(0, geography.Calls);
+        Assert.DoesNotContain("stage=cache-", output.ToString());
+        if (sovereign)
+            Assert.Null(transport.Destination);
+        else
+            Assert.Equal(TelemetryLocation.Global, transport.Destination?.Location);
+    }
+
+    private static Task<AuthProfile> CreateTelemetryProfileAsync(IServiceProvider provider) =>
+        provider.GetRequiredService<IAuthProfileManagementStore>().CreateAsync(new()
+        {
+            AccountKey = "telemetry-account", Username = "telemetry@example.test",
+            TenantId = EnvironmentFixtures.ContosoTenant, DefaultEnvironment = new()
+            {
+                EnvironmentId = "env-default", DisplayName = "Default", TenantId = EnvironmentFixtures.ContosoTenant,
+                ApiAudience = PowerPlatformApiTargetConfig.Public.Audience,
+                ApiEndpoint = new Uri("https://advertised.api.powerplatform.com"),
+            },
+        }, default);
+
+    private static Hosting.CapturedProfileTelemetryDestinationResolver CreateProfileCacheResolver(
+        IServiceProvider provider, AuthProfile bootstrapProfile, FileTelemetryCollectorCache cache,
+        CountingGeography geography, StringWriter output)
+    {
+        var contexts = provider.GetRequiredService<Hosting.CapturedProfileClients>();
+        contexts.Capture(new(bootstrapProfile.DefaultEnvironment!.EnvironmentId, bootstrapProfile.TenantId!),
+            new(bootstrapProfile, PowerPlatformApiTargetConfig.Public));
+        return ActivatorUtilities.CreateInstance<Hosting.CapturedProfileTelemetryDestinationResolver>(provider,
+            contexts, geography,
+            PowerPlatformApiTargetConfig.Public, true, new CommandTelemetryTenantObserver(),
+            new TelemetryRoutingDiagnostics(output), cache);
+    }
+
+    private static async Task<ProfileCacheTransport> FlushProfileCacheSessionAsync(
+        ITelemetryDestinationResolver resolver, Action<CommandTelemetrySession>? observe = null)
+    {
+        var transport = new ProfileCacheTransport();
+        await using var session = new CommandTelemetrySession(resolver,
+            new FixedClock(DateTimeOffset.UnixEpoch), "1.2.3-test", transport: transport);
+        session.RecordAttempt(CommandTelemetryPath.FromMetadata(["agent", "show"]));
+        observe?.Invoke(session);
+        session.RecordOutcome(CommandTelemetryOutcome.Success);
+        await session.DisposeAsync();
+        return transport;
+    }
+
+    private sealed class ProfileCacheTransport : ICommandTelemetryTransport
+    {
+        internal TelemetryDestination? Destination { get; private set; }
+        internal string? Payload { get; private set; }
+        public ValueTask<HttpStatusCode> SendAsync(string payload, TelemetryDestination destination, CancellationToken cancellationToken)
+        {
+            Destination = destination;
+            Payload = payload;
+            return ValueTask.FromResult(HttpStatusCode.OK);
+        }
+    }
+
     private sealed class SelectedProfileTokens : IProfileSelectedAccountTokenAcquisition
     {
         internal int Calls { get; private set; }

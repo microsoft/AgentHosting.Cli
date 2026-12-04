@@ -45,7 +45,9 @@ capture; the bounded geography trace is identified by `[telemetry-routing]`.
 | Trace | Interpretation |
 |---|---|
 | `captured-context-resolved`, `routing-start`, `lookup-start budgetMs=5000` | The invocation reached eligible production geography routing. |
-| `cache-miss` or `cache-expired` | No reusable decision exists for the selected cloud/ring/tenant/environment; the live lookup follows. |
+| `cache-miss` or `cache-expired` | No reusable decision exists for the selected cloud/ring/tenant/environment; the live lookup follows only for an observed command target. A targetless profile-cache lookup stays EU. |
+| `profile-environment-resolved`, then `profile-cache-lookup` | No command environment was observed. The active profile's bound selected/default environment is used only to read an exact cached decision; no token or geography request follows, including on a miss. |
+| `profile-environment-unavailable` or `profile-environment-failed` | No eligible profile selection was available, or its optional metadata read failed; identifiers and failure details are withheld. Existing cloud/ring routing gates still apply. |
 | `cache-hit collector=EU` or `Global` | A confirmed decision less than 24 hours old was reused; no telemetry token acquisition or cluster request is needed for this environment. |
 | `cache-written collector=EU` or `Global` | The recognized live geography result was persisted for later invocations. |
 | `cache-invalid`, `cache-read-failed`, `cache-write-failed` or `cache-cleanup-failed` | Cache validation or I/O failed; details, identifiers and paths are withheld. |
@@ -83,6 +85,12 @@ If there is no routing trace, check collection preference, command suppression,
 activation eligibility and whether the command reached telemetry flush. `env list`
 enumerates inventory without selecting a telemetry target, and `agent show` reads
 only local records, so neither demonstrates the environment-geography request.
+They can now reuse an exact valid cache entry for the current active profile's
+selected/default environment. With an approved local project, `agent show
+--project "<approved-project-path>" --json --debug` can demonstrate
+`profile-cache-lookup` followed by a hit and the matching destination. A miss or
+expired entry must retain EU without `TokenAcquisitionStarted` or `RequestStarted`;
+no resource `environmentId` is added merely by this routing fallback.
 Do not increase the budget, retry a mutation, or run a different probe to infer
 that the existing path worked.
 

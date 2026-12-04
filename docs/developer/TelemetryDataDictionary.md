@@ -97,7 +97,7 @@ not permit collection of raw argument lists or unrelated argument values.
 | `publishStatus` | string | Known MCS deploy publication progress; outcome only | `not-requested`, `not-reached`, `succeeded`, `blocked`, `failed`, `unknown` |
 | `resourceAction` | string | Confirmed MCS `agent deploy` resource action; outcome only | `created`, `updated`, `updated-nochange`, `replaced`; survives later failure |
 | `telemetryLocation` | string | Always | Duplicate of direct location: `eu` / `global` |
-| `tenantId` | string, GUID | When known | Validated authenticated/fallback issuer tenant; not necessarily the resource's owning tenant |
+| `tenantId` | string, GUID | When known | Active profile's valid `TenantId`; normal-auth issuer tenant only without usable profile context; not necessarily the resource's owning tenant |
 | `workflowState` | string | Observed standalone MCS workflow deploy state; outcome only | `draft`, `published`, `unknown`; never parent-agent component workflows |
 
 ## Attribution and omission rules
@@ -105,12 +105,18 @@ not permit collection of raw argument lists or unrelated argument values.
 ### Identity
 
 Known tenant attribution appears in both the direct field and custom dimension,
-independently of principal presence, including on `HostCase`. Attributed
-attempts and outcomes use the same validated invocation tenant/principal pair,
-including normal enrichment, profile changes, and conflict clearing before
-flush. Playground uses the same rules; host cases remain principal-free.
+independently of principal presence, including on `HostCase`. A valid, nonempty
+active-profile `TenantId` is authoritative, even without optional authenticated
+metadata or when normal authentication reports another tenant. Profile switches
+replace it and logout clears it. Attributed attempts and outcomes use the same
+invocation tenant/principal pair, including enrichment and profile changes before
+flush. Principals must be verified for the selected tenant and account; persisted
+principals additionally require matching authenticated-tenant and CLI-context
+metadata. Playground uses the same rules; host cases remain principal-free.
 
-Unknown, invalid, conflicting, or cleared tenant attribution is omitted.
+Unavailable, invalid, or cleared profile context supplies no tenant. Normal
+authentication may still attribute an invocation without usable profile context;
+conflicting fresh issuer tenants then remove that authentication-only tenant.
 Missing, conflicting, and non-user contexts do not gain a principal. A
 tenant-only row remains account-unknown. Outcomes can be queried by subject
 without joining an attempt; see the [counting contract](Telemetry.md#counting-contract)

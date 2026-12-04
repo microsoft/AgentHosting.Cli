@@ -36,23 +36,31 @@ presence and omission rules, and interpretation of historical events.
 
 ## Identity and privacy
 
-After collection policy enables an invocation, normal command authentication may
-enrich buffered events with the issuer tenant. A tenant-local Entra object ID is
+After collection policy enables an invocation, the active profile's valid,
+nonempty `TenantId` supplies telemetry `tenantId`, including for local commands,
+host cases, and commands that fail before authentication. It does not require
+`AuthenticatedTenantId` or a match to the host's default client or authority.
+Profile selection and creation replace the selected tenant; logout clears it.
+Resource-token authentication cannot replace or clear a known selected-profile
+tenant, even when resource tenants conflict.
+
+Normal command authentication may enrich buffered events with a principal only
+when its tenant and account match the selected profile. A tenant-local Entra object ID is
 accepted only when the SDK result has an account, exactly one matching `tid`,
 exactly one nonempty `oid`, and either no `idtyp` or exactly one `idtyp=user`.
 App/workload identities and missing, malformed, duplicate, or tenant-mismatched
 claims remain tenant-only. Unknown context does not prevent collection.
-Conflicting fresh user contexts remove the object ID and retain a tenant only
-when the contexts agree on it.
+Conflicting fresh contexts remove the object ID without removing a known
+selected-profile tenant. When no usable profile context is available, normal
+authentication can supply the issuer tenant; conflicting issuer tenants clear
+that authentication-only attribution.
 
-The selected startup profile supplies a fallback for local commands only when
-it has token-free metadata persisted by normal `auth login` under the same CLI
-client, authority, and cloud. Silent and consent authentication can attribute
-the current invocation but never update profile metadata. Fresh normal-auth
-results take precedence; profile switch, login activation, and logout replace
-or clear selected context. Profiles without metadata remain attribution-unknown
-until normal login; telemetry never forces login. The optional profile read is
-an independent, delete-sharing snapshot and never takes the profile-store mutex.
+A persisted profile principal is included only when its `AuthenticatedTenantId`
+matches the profile's `TenantId` and the metadata matches the CLI client,
+authority, and cloud. Missing or invalid optional principal metadata does not
+remove the profile tenant. Silent and consent authentication never update
+profile metadata, and telemetry never forces login. The optional profile read
+is an independent, delete-sharing snapshot and never takes the profile-store mutex.
 
 Identity attribution does not discover operating-system accounts, initiate
 login or consent, acquire tokens, call Graph, or use geography-only
@@ -112,7 +120,7 @@ deadline. Timeout disables collection for that invocation, even if I/O finishes
 later. Caller cancellation propagates. Explicit `telemetry enable`, `disable`,
 and `status` retain normal errors and cancellation without that optional deadline.
 
-Production collector geography follows environments actually resolved by normal
+Production collector geography primarily follows environments actually resolved by normal
 product work. Active, explicit, workspace, deployment, and `env select`
 resolution share an invocation-scoped observation boundary; inventory enumeration
 alone is not a target. At disposal, on a collector-cache miss the host derives a
@@ -147,12 +155,24 @@ recognized-geography-to-collector mapping.
 
 Only recognized `geoLongName` responses populate the cache. Timeout, token or
 HTTP failure, missing/unknown geography and fallback decisions do not.
-Expired entries are never used as stale fallbacks; misses retain the existing
-live lookup. Cached and fresh decisions use the same conservative aggregation:
+Expired entries are never used as stale fallbacks; misses for observed command
+targets retain the existing live lookup. Cached and fresh decisions use the same conservative aggregation:
 Global requires every observed environment to be confirmed non-EU.
 Captured-profile/context validation, public-cloud/ingestion-key gates and
 collection policy remain ahead of cache use; cached data cannot enable sending
 for an otherwise suppressed invocation.
+
+When no environment target was observed, the host may instead reuse only the
+exact cached decision for the current active profile's selected/default
+environment. The profile is reread at flush, and the token-free selection
+metadata accessor enforces profile ownership and default-generation checks.
+Unbound legacy selections are not adopted. This is a cache-only route hint:
+it does not observe a resource environment or add `environmentId` attribution.
+No selected/default environment, invalid or unavailable metadata, a cache miss,
+an expired entry, or invalid/unreadable cache data retains EU. This path never
+acquires a token, requests geography, or writes/refreshes a collector decision.
+Invalid, conflicting, or excess command observations cannot use this fallback,
+and explicit resolved targets always retain their own routing.
 
 Reads are bounded to 64 KiB and 128 entries. Invalid schema/policy versions,
 duplicate/invalid keys, invalid collector labels and future timestamps invalidate
@@ -176,8 +196,9 @@ At most four distinct environment/tenant pairs are retained. Global is selected
 only when every observed target has a recognized non-EU geography or valid
 confirmed non-EU cache entry. Any EU or unknown target selects EU for the whole
 batch. A batch never splits or changes route after sending begins.
-Environment-independent and tenant-wide enumeration commands use EU without
-metadata authentication.
+Environment-independent and tenant-wide enumeration commands use EU unless
+their active profile's selected/default environment has an exact valid cached
+decision. They never perform metadata authentication or a geography request.
 Nonproduction continues to use global/US without geography lookup.
 Opt-out, control commands, and policy-suppressed invocations do no metadata work.
 Sovereign selections retain their no-send boundary, and ingestion keys and
@@ -250,6 +271,14 @@ Cache diagnostics use fixed stages: `cache-hit collector=EU|Global`,
 `cache-cleanup-failed`. They expose no key digests, identifiers, paths or failure
 text. A hit is reuse of an earlier confirmed decision, not a fresh HTTP result
 or evidence that 1DS accepted a batch.
+
+For targetless invocations, `profile-environment-resolved` indicates usable
+active-profile selection metadata, followed by `profile-cache-lookup` and the
+usual cache hit/miss/expiry stages. `profile-environment-unavailable` indicates
+no eligible bound selection or nonproduction/sovereign routing;
+`profile-environment-failed` records an optional metadata-read failure without
+details (local diagnostic category 5). A miss on this path never starts a live
+geography lookup.
 
 The `geography-result` stage contains only a recognized normalized routing value,
 `missing`, or `unrecognized`; arbitrary `geoLongName` strings are not printed.

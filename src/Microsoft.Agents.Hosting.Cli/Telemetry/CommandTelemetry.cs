@@ -677,6 +677,7 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
     private long? _attemptStarted;
     private Guid? _tenantId;
     private Guid? _principalObjectId;
+    private CommandTelemetryProfileContext? _selectedProfile;
     private bool _principalConflict;
     private bool _tenantConflict;
     private bool _hasFreshObservation;
@@ -1115,6 +1116,7 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
             }
 
             _lastMutationRevision = revision;
+            _selectedProfile = null;
             if (_latestFreshRevision >= revision)
             {
                 return;
@@ -1144,11 +1146,6 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
             }
 
             _lastProfileRevision = revision;
-            if (_latestFreshRevision >= revision)
-            {
-                return;
-            }
-
             ApplySelectedProfile(profile);
             ApplyAttributionToRecords();
         }
@@ -1352,11 +1349,13 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
             resourceIds = new(_mcsAgentId, _mcsWorkflowId, _environmentId);
             deployment = _deployment;
             records = [.. _records];
-            target = _environmentTargetConflict || _environmentTargets.Count == 0
+            target = _environmentTargetConflict
                 ? TelemetryEnvironmentTarget.Unknown
-                : TelemetryEnvironmentTarget.Resolved(
-                    _environmentTargets.Select(pair =>
-                        new ResolvedEnvironmentTarget(pair.Key, pair.Value)));
+                : _environmentTargets.Count == 0
+                    ? TelemetryEnvironmentTarget.Absent
+                    : TelemetryEnvironmentTarget.Resolved(
+                        _environmentTargets.Select(pair =>
+                            new ResolvedEnvironmentTarget(pair.Key, pair.Value)));
             _records.Clear();
             _environmentTargets.Clear();
         }
@@ -1577,33 +1576,44 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
     private void ApplySelectedProfile(
         CommandTelemetryProfileContext? profile)
     {
+        _selectedProfile = profile;
         if (profile is null)
         {
             ClearCurrentAttribution();
-        }
-        else if (_tenantConflict)
-        {
-            _tenantId = null;
-            _principalObjectId = null;
-        }
-        else if (_principalConflict)
-        {
-            _tenantId = _freshTenantId;
-            _principalObjectId = null;
         }
         else
         {
             CommandTelemetryProfileContext selected = profile.Value;
             _tenantId = selected.TenantId;
-            _principalObjectId = selected.PrincipalObjectId;
+            _principalObjectId = null;
+            if (!_tenantConflict && !_principalConflict)
+            {
+                if (_hasFreshObservation && _latestFreshRevision >= _lastMutationRevision)
+                {
+                    if (_freshTenantId == selected.TenantId
+                        && string.Equals(_freshAccountKey, selected.AccountKey, StringComparison.Ordinal))
+                    {
+                        _principalObjectId = _freshPrincipalObjectId;
+                    }
+                }
+                else
+                {
+                    _principalObjectId = selected.PrincipalObjectId;
+                }
+            }
         }
     }
 
     private void ApplyFreshContext(AuthenticatedTenantContext context)
     {
-        _tenantId = _tenantConflict ? null : _freshTenantId;
+        _tenantId = _selectedProfile?.TenantId ?? (_tenantConflict ? null : _freshTenantId);
         _principalObjectId =
-            _principalConflict ? null : context.PrincipalObjectId;
+            !_principalConflict
+            && (_selectedProfile is not { } selected
+                || context.TenantId == selected.TenantId
+                    && string.Equals(context.AccountKey, selected.AccountKey, StringComparison.Ordinal))
+                ? context.PrincipalObjectId
+                : null;
     }
 
     private void ClearCurrentAttribution()

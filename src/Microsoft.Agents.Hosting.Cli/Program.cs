@@ -349,7 +349,9 @@ internal static class Program
                 sp.GetRequiredService<CommandTelemetryTenantObserver>(),
                 sp.GetService<TelemetryRoutingDiagnostics>(),
                 new FileTelemetryCollectorCache(options.ConfigDirectory, TimeProvider.System,
-                    sp.GetService<TelemetryRoutingDiagnostics>())));
+                    sp.GetService<TelemetryRoutingDiagnostics>()),
+                sp.GetRequiredService<IAuthProfileStore>(),
+                sp.GetRequiredService<EnvironmentSelectionService>()));
         services.AddSingleton(sp => new TelemetryControlService(
             sp.GetRequiredService<ITelemetryPreferenceStore>(),
             () => Environment.GetEnvironmentVariable(
