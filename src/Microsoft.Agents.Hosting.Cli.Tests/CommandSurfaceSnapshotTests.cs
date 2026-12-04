@@ -221,6 +221,7 @@ public sealed class CommandSurfaceSnapshotTests
         ["--cloud"] = "-ci",
         ["--tenant"] = "-t",
         ["--deviceCode"] = "-dc",
+        ["--workflowValidation"] = "-wv",
         ["--username"] = "-un",
         ["--password"] = "-pw",
         ["--applicationId"] = "-id",

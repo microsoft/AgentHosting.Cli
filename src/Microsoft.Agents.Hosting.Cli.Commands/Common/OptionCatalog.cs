@@ -144,6 +144,7 @@ public static class OptionCatalog
         ["--user-id"] = "-uid",
         ["--version"] = "-v",
         ["--watch"] = "-w",
+        ["--workflowValidation"] = "-wv",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Every option name the catalog knows, with its declared short alias.</summary>

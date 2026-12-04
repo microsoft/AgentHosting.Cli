@@ -43,6 +43,7 @@ msagent auth create [options]
 | `--cloud` | `-ci` | `Public`, `Preprod`, `Test`, `UsGov`, `UsGovHigh`, `UsGovDod`, `China`, `UsNat`, `UsSec`; default `Public`. |
 | `--tenant` | `-t` | Nonzero tenant GUID. |
 | `--deviceCode` | `-dc` | Interactive device-code authentication. |
+| `--workflowValidation` | `-wv` | Also obtain validation-specific consent for standalone workflow deployments. Public-cloud interactive user profiles only. |
 | `--username` | `-un` | Username; requires `--password`. |
 | `--password` | `-pw` | ROPC password; requires `--username`. Never persisted. |
 | `--applicationId` | `-id` | Nonzero application GUID for a workload method. |
@@ -78,6 +79,22 @@ with **12007 / exit 3 before cache enumeration or authentication**; cached accou
 this gate. Workload and ROPC methods are eligible for non-interactive use, subject to tenant policy.
 ROPC cannot satisfy MFA or interactive Conditional Access and does not persist the password for
 later renewal.
+
+Standalone `MCSWorkflow` deployment also needs explicit validation setup:
+
+```powershell
+msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation
+```
+
+Sign in as the same intended user for both application prompts. Validation uses
+public application `04b07795-8ddb-461a-bbee-02f9e1bf7b46`, resource
+`https://service.powerapps.com`, and exact scope `https://service.powerapps.com/.default`.
+The main CLI application and other resource authentication are unchanged.
+Both applications use the profile's owned cache, not Azure CLI's own account or cache.
+Validation sign-in must succeed before the new profile replaces the existing one.
+Deployment acquires validation tokens silently and never prompts, even when the
+terminal permits interaction. Recreate legacy profiles with this option;
+password, workload and sovereign profiles are unsupported for validation.
 
 Broker-backed renewal resolves the profile's exact home account through its broker-enabled
 cache reader; it never substitutes the machine's default OS account. If that account is no

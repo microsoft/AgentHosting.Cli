@@ -312,6 +312,23 @@ public sealed class ProfileCredentialSdkTests
     }
 
     [Fact]
+    public async Task SilentConsentCannotPromptEvenWhenTheHostAllowsInteraction()
+    {
+        using var h = new Harness();
+        var request = Request(AuthCredentialMethod.DeviceCode, creation: false, home: "user.home");
+        var profile = UserProfile(request, new() { AccessToken = "unused", TenantId = ProfileCredentialTests.Tenant, HomeAccountId = "user.home" });
+
+        await Assert.ThrowsAsync<InteractionRequiredException>(() => h.Provider().AcquireConsentAsync(profile,
+            Guid.Parse(WorkflowValidationAuthentication.ClientId), "http://localhost",
+            [WorkflowValidationAuthentication.Scope], ProfileCredentialTests.Tenant, default,
+            allowInteraction: false));
+
+        Assert.Single(h.Msal.PublicRequests);
+        Assert.Empty(h.Messages);
+        Assert.Empty(h.Transport.Posts);
+    }
+
+    [Fact]
     public async Task ExplicitPrivateConsentHeadlessFailsBeforeCacheClientOrSdkCallback()
     {
         using var h = new Harness(interaction: false);
