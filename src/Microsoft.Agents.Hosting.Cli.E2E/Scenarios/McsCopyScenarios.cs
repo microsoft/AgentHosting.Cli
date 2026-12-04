@@ -663,7 +663,7 @@ public static partial class McsCopyScenarios
             var pulled = await CopySteps.PullAsync(context, copy).ConfigureAwait(false);
 
             context.Assert.ExitZero(pulled, "agent pull on a deployed copy");
-            context.Assert.Equal(CopySteps.CloudAgentId(deployed), BoundAgentId(copy.WorkspaceDirectory), "the workspace is bound to the copy's own agent");
+            context.Assert.Equal(CopySteps.CloudAgentId(deployed), McsSteps.ConnectionProperty(copy.WorkspaceDirectory, "AgentId"), "the workspace is bound to the copy's own agent");
             context.Assert.Equal(registryBefore, File.ReadAllText(copy.ConfigPath), "the copy's records are byte-identical");
 
             var (workflowCopy, _) = await CopySteps.DeployedWorkflowCopyAsync(context).ConfigureAwait(false);
@@ -743,7 +743,7 @@ public static partial class McsCopyScenarios
             var again = await CopySteps.DeployAsync(context, copy).ConfigureAwait(false);
 
             await CopySteps.AssertRedeployedAsync(context, copy, first, again).ConfigureAwait(false);
-            context.Assert.Equal(CopySteps.CloudAgentId(first), BoundAgentId(copy.WorkspaceDirectory), "the workspace is bound to the copy's own agent again");
+            context.Assert.Equal(CopySteps.CloudAgentId(first), McsSteps.ConnectionProperty(copy.WorkspaceDirectory, "AgentId"), "the workspace is bound to the copy's own agent again");
         });
 
         yield return Builder.Make("MC-56", "a copy of a copy whose tool was pointed back at the source's workflow is refused by agent copy, which writes nothing", Cli, SafetyTier.ReadOnly, run: async context =>
@@ -1245,19 +1245,6 @@ public static partial class McsCopyScenarios
     };
 
     private static IReadOnlyList<string> RelativeFiles(string workspace) => [.. TreeSnapshot.Take(workspace, CopySteps.CloneState).Files.Keys];
-
-    private static string? BoundAgentId(string workspaceDirectory)
-    {
-        var path = Path.Combine(workspaceDirectory, ".mcs", "conn.json");
-
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        using var binding = JsonDocument.Parse(File.ReadAllText(path));
-        return binding.RootElement.TryGetProperty("AgentId", out var agentId) ? agentId.GetString() : null;
-    }
 
     private static void AssertFreshIdentities(ScenarioContext context, ManagedAgentCopyResult source, ManagedAgentCopyResult copy)
     {

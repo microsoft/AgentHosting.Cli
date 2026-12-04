@@ -33,14 +33,15 @@ public sealed class WorkspaceReattachAdapterTests : IDisposable
         }
     }
 
-    private static WorkspaceReattachAdapter Create(RecordingWorkspaceSynchronizer synchronizer, RecordingRetargetService retargetService, RecordingAgentCreationClient? dataverseClient = null, IEnvironmentVariableDependencyValidator? environmentVariableValidator = null) =>
+    private static WorkspaceReattachAdapter Create(RecordingWorkspaceSynchronizer synchronizer, RecordingRetargetService retargetService, RecordingAgentCreationClient? dataverseClient = null, IEnvironmentVariableDependencyValidator? environmentVariableValidator = null, IFileAccessorFactory? fileAccessors = null) =>
         new(
             synchronizer,
             environmentVariableValidator ?? synchronizer,
             retargetService,
             dataverseClient ?? new RecordingAgentCreationClient(),
             new StubOperationContextProvider(),
-            new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()));
+            new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
+            fileAccessors ?? new OverlayFileAccessorFactory());
 
     private static RecordingWorkspaceSynchronizer Unconnected() => new() { SyncInfoAvailable = false };
 
@@ -534,6 +535,22 @@ connectionReferences:
             () => Create(Unconnected(), retargetService).AttachAsync(Command(), CancellationToken.None));
 
         Assert.False(Directory.Exists(Path.Combine(_directory, ".mcs")));
+    }
+
+    [Fact]
+    public async Task Attach_AFailedFirstAttachUnderAnOverlay_RemovesThePartialCacheOnlyThroughSyncsFactory()
+    {
+        var retargetService = new RecordingRetargetService { Throws = new InvalidOperationException("service unavailable") };
+        Directory.CreateDirectory(Path.Combine(_directory, ".mcs"));
+        File.WriteAllText(Path.Combine(_directory, ".mcs", "botdefinition.json"), "{}");
+        var fileAccessors = new OverlayFileAccessorFactory();
+        using var overlay = fileAccessors.Begin();
+
+        await Assert.ThrowsAsync<CopilotStudioException>(
+            () => Create(Unconnected(), retargetService, fileAccessors: fileAccessors).AttachAsync(Command(), CancellationToken.None));
+
+        Assert.True(File.Exists(Path.Combine(_directory, ".mcs", "botdefinition.json")));
+        Assert.False(fileAccessors.Create(new DirectoryPath(_directory.Replace('\\', '/'))).Exists(new AgentFilePath(".mcs/botdefinition.json")));
     }
 
     [Fact]

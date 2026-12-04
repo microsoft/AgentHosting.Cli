@@ -63,6 +63,39 @@ public sealed class ManagedAgentResultTextTests
         Assert.Equal(["This project has no deployments."], new AgentDeploymentListResult().ToTextLines());
     }
 
+    private static ManagedAgentDeployResult DeployResult(string action, string? workspaceEnvironmentId) => new()
+    {
+        AgentId = AgentId,
+        DisplayName = "NB1",
+        DeploymentId = "slot-test",
+        DeploymentName = "test",
+        DeploymentType = "test",
+        Action = action,
+        TargetEnvironmentId = "env-test",
+        WorkspaceEnvironmentId = workspaceEnvironmentId,
+        TargetMcsAgentId = "b516419b-6db7-4fe4-878f-0f96162a7b90",
+        SchemaName = "crf9a_nb1_sEulfr",
+        Warnings = ["1 workflow is not running."],
+    };
+
+    [Theory]
+    [InlineData("env-1", "  workspace  unchanged; still connected to env-1")]
+    [InlineData(null, "  workspace  unchanged; not connected to an environment")]
+    public void DeployResult_APromote_SaysWhereTheWorkspaceStayed(string? workspaceEnvironmentId, string expected)
+    {
+        var lines = DeployResult(ManagedAgentDeployResult.PromoteAction, workspaceEnvironmentId).ToTextLines();
+
+        Assert.Equal(expected, lines[lines.ToList().FindIndex(line => line.StartsWith("  published", StringComparison.Ordinal)) + 1]);
+        Assert.Equal("  warning    1 workflow is not running.", lines[^1]);
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("reattach")]
+    [InlineData("retarget")]
+    public void DeployResult_AnythingButAPromote_PrintsNoWorkspaceLine(string action) =>
+        Assert.DoesNotContain(DeployResult(action, "env-test").ToTextLines(), line => line.StartsWith("  workspace", StringComparison.Ordinal));
+
     private static ManagedAgentCreateResult CreateResult(string createdFrom) => new()
     {
         AgentId = AgentId,

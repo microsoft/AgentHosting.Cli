@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.E2E.Infrastructure;
 
@@ -6,6 +7,20 @@ namespace Microsoft.Agents.Hosting.Cli.E2E.Scenarios;
 /// <summary>Steps every MCS scenario shares, so a deploy is described once rather than fifty times.</summary>
 public static class McsSteps
 {
+    /// <summary>Reads one property of the connection a workspace's <c>.mcs/conn.json</c> records, or null when it records none.</summary>
+    public static string? ConnectionProperty(string workspaceDirectory, string propertyName)
+    {
+        var path = Path.Combine(workspaceDirectory, ".mcs", "conn.json");
+
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        using var connection = JsonDocument.Parse(File.ReadAllText(path));
+        return connection.RootElement.TryGetProperty(propertyName, out var value) ? value.GetString() : null;
+    }
+
     /// <summary>Refuses to run when the workspace's schema name is already in the target environment.</summary>
     public static async Task GuardSchemaNameAsync(ScenarioContext context, Workspace workspace, string environmentId)
     {

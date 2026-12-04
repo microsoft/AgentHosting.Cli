@@ -9,7 +9,8 @@ namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 /// <param name="Environment">The environment the verb acts on.</param>
 /// <param name="WorkspaceDirectory">The agent workspace on disk, absent when the environment was named directly.</param>
 /// <param name="AgentId">The record whose deployment was resolved, absent when the environment was named directly.</param>
-public sealed record ConnectionTarget(CopilotEnvironmentContext Environment, string? WorkspaceDirectory, string? AgentId);
+/// <param name="WorkspaceStandsForEnvironment">Whether the workspace stands for the environment, which it always does when the environment was named directly.</param>
+public sealed record ConnectionTarget(CopilotEnvironmentContext Environment, string? WorkspaceDirectory, string? AgentId, bool WorkspaceStandsForEnvironment);
 
 /// <summary>
 /// Resolves the environment a connector verb acts on, either from a named environment or from the
@@ -34,23 +35,26 @@ public sealed class ConnectionTargetResolver
     /// <param name="environmentId">The environment named directly, when one was.</param>
     /// <param name="verb">The verb named in usage messages.</param>
     /// <param name="cancellationToken">Cancels the resolution.</param>
+    /// <param name="changesDeclaredReferences">Whether the verb changes the connection references the agent declares, which only the environment the workspace stands for may do.</param>
     /// <returns>The environment, and the workspace when a deployment resolved one.</returns>
-    /// <exception cref="UsageException">The request names an environment and a deployment at once.</exception>
-    public async Task<ConnectionTarget> ResolveAsync(IAgentDeploymentConnectionSelector selector, string? environmentId, string verb, CancellationToken cancellationToken)
+    /// <exception cref="UsageException">The request names an environment and a deployment at once, or changes declared references in an environment the workspace does not stand for.</exception>
+    public async Task<ConnectionTarget> ResolveAsync(IAgentDeploymentConnectionSelector selector, string? environmentId, string verb, CancellationToken cancellationToken, bool changesDeclaredReferences = false)
     {
         ArgumentNullException.ThrowIfNull(selector);
 
         if (string.IsNullOrWhiteSpace(environmentId))
         {
-            var target = await _deployments.ResolveWorkspaceAsync(selector, verb, cancellationToken).ConfigureAwait(false);
+            var target = await _deployments.ResolveWorkspaceAsync(selector, verb, cancellationToken, changesDeclaredReferences).ConfigureAwait(false);
 
-            return new ConnectionTarget(target.Environment, target.WorkspaceDirectory, target.Agent.AgentId);
+            return new ConnectionTarget(target.Environment, target.WorkspaceDirectory, target.Agent.AgentId, target.WorkspaceStandsForEnvironment);
         }
 
         RequireNoDeploymentSelector(selector, verb);
 
-        return new ConnectionTarget(await _environments.ResolveAsync(environmentId.Trim(), cancellationToken).ConfigureAwait(false), null, null);
+        return new ConnectionTarget(await _environments.ResolveAsync(environmentId.Trim(), cancellationToken).ConfigureAwait(false), null, null, WorkspaceStandsForEnvironment: true);
     }
+
+    internal ICopilotWorkspaceOverlay? OverlayForEnvironment(bool workspaceStandsForEnvironment) => _deployments.OverlayForEnvironment(workspaceStandsForEnvironment);
 
     /// <summary>Finds the record identifier a request's agent selector stands for, looking a name up in the project without resolving anything else.</summary>
     /// <param name="selector">The deployment selectors the request carries.</param>

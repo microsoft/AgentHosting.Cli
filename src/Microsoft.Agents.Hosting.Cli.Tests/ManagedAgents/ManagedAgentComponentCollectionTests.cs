@@ -20,9 +20,9 @@ public sealed class ManagedAgentComponentCollectionTests
 
     private const string CollectionFolderName = "Shared Tools";
 
-    private static ManagedAgentDeployService CreateDeploy(JsonAgentConfigStore store, FakeCopilotWorkspacePort workspaces)
+    private static ManagedAgentDeployService CreateDeploy(JsonAgentConfigStore store, FakeCopilotWorkspacePort workspaces, CopilotEnvironmentResolver? environmentResolver = null)
     {
-        var environments = ManagedAgentFixtures.Resolver();
+        var environments = environmentResolver ?? ManagedAgentFixtures.Resolver();
         var locator = CopilotTestFixtures.Locator(workspaces, new SystemCopilotFileSystem());
         var catalog = new FakeCopilotCatalogPort { ResolveReturns = "agent-1" };
 
@@ -34,7 +34,7 @@ public sealed class ManagedAgentComponentCollectionTests
             locator,
             new CopilotWorkspaceService(workspaces, locator),
             ManagedAgentFixtures.Identities(),
-            new RecordingAttachPort { OnAttach = () => workspaces.WorkspaceExists = true },
+            new RecordingAttachPort { Connects = workspaces },
             catalog,
             new CopilotCatalogService(catalog, environments, locator, new FixedClock(ManagedAgentFixtures.Now), (_, _) => Task.CompletedTask),
             ManagedAgentFixtures.Principals(),
@@ -58,12 +58,12 @@ public sealed class ManagedAgentComponentCollectionTests
             environments);
     }
 
-    private static (TemporaryWorkspace Workspace, JsonAgentConfigStore Store) NestedProject()
+    private static (TemporaryWorkspace Workspace, JsonAgentConfigStore Store) NestedProject(string declaredDirectory = $"../{CollectionFolderName}/", string collectionFolder = CollectionFolderName)
     {
         var workspace = new TemporaryWorkspace(withProjectFile: false);
         workspace.AddFile(Path.Combine(AgentFolderName, AgentConfigLocator.ProjectSettingsFileName), "displayName: \"Contoso Agent\"\nschemaName: \"con_agent\"\n");
-        workspace.AddFile(Path.Combine(AgentFolderName, AgentConfigLocator.ReferencesFileName), $"componentCollections:\n  - schemaName:\n    directory: ../{CollectionFolderName}/\n");
-        workspace.AddFile(Path.Combine(CollectionFolderName, AgentConfigLocator.CollectionProjectFileName), "schemaName: con_sharedtools\n");
+        workspace.AddFile(Path.Combine(AgentFolderName, AgentConfigLocator.ReferencesFileName), $"componentCollections:\n  - schemaName:\n    directory: {declaredDirectory}\n");
+        workspace.AddFile(Path.Combine(collectionFolder, AgentConfigLocator.CollectionProjectFileName), "schemaName: con_sharedtools\n");
 
         var store = ManagedAgentFixtures.Store();
         store.Add(workspace.Root, ManagedAgentFixtures.Agent() with { AgentLocation = AgentFolderName });
@@ -139,6 +139,107 @@ public sealed class ManagedAgentComponentCollectionTests
 
         Assert.Equal("custom-connector-push-failed", failure.ErrorKind);
         Assert.Contains(failure.PartialResult!.Warnings, warning => warning.Contains(CollectionFolderName, StringComparison.Ordinal) && warning.Contains("was not pushed", StringComparison.Ordinal));
+    }
+
+    private static Task<ManagedAgentDeployResult> PromoteAsync(JsonAgentConfigStore store, string projectDirectory, FakeCopilotWorkspacePort workspaces)
+    {
+        store.Add(projectDirectory, ManagedAgentFixtures.Deployment("slot-test", "agent-1", "test", DeploymentStages.Test, "env-test"));
+
+        return CreateDeploy(store, workspaces, ManagedAgentFixtures.ResolverFor("env-1", "env-test")).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "test", Overwrite = true },
+            CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData($"../{CollectionFolderName}/", CollectionFolderName)]
+    [InlineData($"./{CollectionFolderName}/", $"{AgentFolderName}/{CollectionFolderName}")]
+    public async Task Deploy_APromote_LetsACollectionItPushesInPlaceWriteThrough(string declaredDirectory, string collectionFolder)
+    {
+        var (workspace, store) = NestedProject(declaredDirectory, collectionFolder);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        workspaces.EnvironmentIdByDirectory[CollectionFolderName] = "env-test";
+
+        var result = await PromoteAsync(store, workspace.Root, workspaces);
+
+        var collection = Path.GetFullPath(Path.Combine(workspace.Root, collectionFolder));
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal([collection, Path.Combine(workspace.Root, AgentFolderName)], workspaces.PushedDirectories);
+        Assert.Equal([collection], workspaces.WriteThroughAtEachPush[0]);
+        Assert.Equal([collection], Assert.Single(workspaces.Overlays).WriteThroughDirectories);
+    }
+
+    [Theory]
+    [InlineData("./", AgentFolderName, false, false, "env-1")]
+    [InlineData("../", ".", false, false, "env-test")]
+    [InlineData("../Linked Agent/", AgentFolderName, true, false, "env-test")]
+    [InlineData("../Linked Agent/", AgentFolderName, true, true, "env-test")]
+    public async Task Deploy_APromote_SkipsACollectionThatHoldsTheAgentsWorkspace(string declaredDirectory, string collectionFolder, bool linksToTheAgent, bool agentFolderOnDiskInAnotherCase, string collectionEnvironmentId)
+    {
+        var (workspace, store) = NestedProject(declaredDirectory, collectionFolder);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var agentWorkspace = Path.Combine(workspace.Root, AgentFolderName);
+        var collection = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(agentWorkspace, declaredDirectory)));
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DiskIgnoresCase = OperatingSystem.IsWindows() };
+        workspaces.EnvironmentIdByDirectory[Path.GetFileName(collection)] = collectionEnvironmentId;
+
+        if (agentFolderOnDiskInAnotherCase && OperatingSystem.IsWindows())
+        {
+            Directory.Move(agentWorkspace, Path.Combine(workspace.Root, AgentFolderName.ToUpperInvariant()));
+        }
+
+        if (linksToTheAgent)
+        {
+            Directory.CreateSymbolicLink(collection, agentWorkspace);
+        }
+
+        var result = await PromoteAsync(store, workspace.Root, workspaces);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal([agentWorkspace], workspaces.PushedDirectories);
+        Assert.Empty(Assert.Single(workspaces.Overlays).WriteThroughDirectories);
+        Assert.Contains($"The component collection in {collection} was not pushed: it holds the agent's workspace, which a deploy to another environment leaves as it is. Deploy with --retarget to push it to env-test.", result.Warnings);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Deploy_APromote_PlacesACollectionNamedLikeTheAgentsWorkspaceInAnotherCaseAsTheDiskDoes(bool diskIgnoresCase)
+    {
+        const string collectionFolder = "contoso agent";
+        var (workspace, store) = NestedProject($"../{collectionFolder}/", collectionFolder);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DiskIgnoresCase = diskIgnoresCase };
+        workspaces.EnvironmentIdByDirectory[collectionFolder] = "env-test";
+
+        var result = await PromoteAsync(store, workspace.Root, workspaces);
+
+        var collection = Path.Combine(workspace.Root, collectionFolder);
+        var agentWorkspace = Path.Combine(workspace.Root, AgentFolderName);
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal(diskIgnoresCase ? new[] { agentWorkspace } : new[] { collection, agentWorkspace }, workspaces.PushedDirectories);
+        Assert.Equal(diskIgnoresCase ? Array.Empty<string>() : new[] { collection }, Assert.Single(workspaces.Overlays).WriteThroughDirectories);
+        Assert.Equal(diskIgnoresCase, result.Warnings.Any(warning => warning.Contains("it holds the agent's workspace", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Deploy_APromote_LetsNothingElseWriteThrough()
+    {
+        var (workspace, store) = NestedProject();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        workspaces.EnvironmentIdByDirectory[CollectionFolderName] = "env-other";
+
+        var result = await PromoteAsync(store, workspace.Root, workspaces);
+
+        Assert.Equal(ManagedAgentDeployResult.PromoteAction, result.Action);
+        Assert.Equal([Path.Combine(workspace.Root, AgentFolderName)], workspaces.PushedDirectories);
+        Assert.Contains(result.Warnings, warning => warning.Contains(CollectionFolderName, StringComparison.Ordinal) && warning.Contains("env-test", StringComparison.Ordinal));
+        Assert.Empty(Assert.Single(workspaces.Overlays).WriteThroughDirectories);
     }
 
     [Fact]
@@ -407,4 +508,6 @@ internal sealed class RecordingPullWorkspacePort : ICopilotWorkspacePort
 
     public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken) =>
         _inner.PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, cancellationToken);
+
+    public ICopilotWorkspaceOverlay BeginOverlay() => _inner.BeginOverlay();
 }

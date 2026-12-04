@@ -30,6 +30,7 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
     private readonly IOperationContextProvider _operationContexts;
     private readonly AgentHostDataverseHttpClientAccessor _httpClientAccessor;
     private readonly CopilotChangeMapper _changeMapper;
+    private readonly OverlayFileAccessorFactory _overlays;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
     /// <summary>Creates the adapter.</summary>
@@ -41,8 +42,9 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
     /// <param name="operationContexts">Supplies authoring operation contexts.</param>
     /// <param name="httpClientAccessor">Targets the Dataverse organization for a given operation.</param>
     /// <param name="changeMapper">Translates sync library changes into transport-neutral records.</param>
+    /// <param name="overlays">The file accessor factory the sync library opens workspaces through, which holds its writes while an overlay is active.</param>
     /// <param name="delay">Waits between push attempts.</param>
-    public SyncWorkspaceAdapter(IWorkspaceSynchronizer synchronizer, IEnvironmentVariableDependencyValidator environmentVariableValidator, IWorkspaceRetargetService retargetService, ISyncDataverseClient dataverseClient, ISyncComponentCollectionDataverseClient componentCollections, IOperationContextProvider operationContexts, AgentHostDataverseHttpClientAccessor httpClientAccessor, CopilotChangeMapper changeMapper, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    public SyncWorkspaceAdapter(IWorkspaceSynchronizer synchronizer, IEnvironmentVariableDependencyValidator environmentVariableValidator, IWorkspaceRetargetService retargetService, ISyncDataverseClient dataverseClient, ISyncComponentCollectionDataverseClient componentCollections, IOperationContextProvider operationContexts, AgentHostDataverseHttpClientAccessor httpClientAccessor, CopilotChangeMapper changeMapper, OverlayFileAccessorFactory overlays, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _synchronizer = synchronizer ?? throw new ArgumentNullException(nameof(synchronizer));
         _environmentVariableValidator = environmentVariableValidator ?? throw new ArgumentNullException(nameof(environmentVariableValidator));
@@ -52,11 +54,15 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
         _operationContexts = operationContexts ?? throw new ArgumentNullException(nameof(operationContexts));
         _httpClientAccessor = httpClientAccessor ?? throw new ArgumentNullException(nameof(httpClientAccessor));
         _changeMapper = changeMapper ?? throw new ArgumentNullException(nameof(changeMapper));
+        _overlays = overlays ?? throw new ArgumentNullException(nameof(overlays));
         _delay = delay ?? ((interval, cancellationToken) => Task.Delay(interval, cancellationToken));
     }
 
     /// <inheritdoc />
     public bool IsWorkspace(string directory) => _synchronizer.IsSyncInfoAvailable(ToDirectoryPath(directory));
+
+    /// <inheritdoc />
+    public ICopilotWorkspaceOverlay BeginOverlay() => new SyncWorkspaceOverlay(_overlays.Begin());
 
     /// <inheritdoc />
     public string ProjectFolderName(string displayName) => WorkspaceFolderNames.ForProject(displayName);
@@ -483,4 +489,13 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
             : 0;
 
     private static DirectoryPath ToDirectoryPath(string directory) => new(directory.Replace('\\', '/'));
+
+    private sealed class SyncWorkspaceOverlay(WorkspaceOverlay overlay) : ICopilotWorkspaceOverlay
+    {
+        public void WriteThrough(string directory) => overlay.WriteThrough(ToDirectoryPath(directory));
+
+        public bool IsAtOrUnder(string directory, string root) => overlay.IsAtOrUnder(ToDirectoryPath(directory), ToDirectoryPath(root));
+
+        public void Dispose() => overlay.Dispose();
+    }
 }

@@ -26,7 +26,8 @@ public sealed class SyncWorkspaceAdapterPushOutcomeTests
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 
     [Fact]
     public async Task Push_DoesNotCloneTheAgentBackAfterSendingIt()

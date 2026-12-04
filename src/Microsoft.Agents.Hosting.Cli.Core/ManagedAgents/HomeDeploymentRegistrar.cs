@@ -25,11 +25,16 @@ public sealed class HomeDeploymentRegistrar
     /// <summary>Writes the agent's home <c>develop</c> deployment, or removes the agent and fails when it cannot be written.</summary>
     /// <param name="projectDirectory">The project whose configuration holds the agent.</param>
     /// <param name="agent">The agent that was just registered.</param>
-    /// <param name="targetEnvironmentId">The environment the home deployment targets.</param>
+    /// <param name="source">The environment the agent's content was cloned from.</param>
+    /// <param name="target">The environment the home deployment targets.</param>
     /// <returns>The deployment that was written.</returns>
-    public AgentDeploymentRecord Register(string projectDirectory, ManagedAgentRecord agent, string targetEnvironmentId)
+    public AgentDeploymentRecord Register(string projectDirectory, ManagedAgentRecord agent, CopilotEnvironmentContext source, CopilotEnvironmentContext target)
     {
         ArgumentNullException.ThrowIfNull(agent);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(target);
+
+        var targetHoldsContent = SameEnvironment(source, target);
 
         try
         {
@@ -42,10 +47,10 @@ public sealed class HomeDeploymentRegistrar
                 DeploymentName = HomeDeploymentRegistrar.DeploymentName,
                 TenantId = agent.TenantId,
                 HomeEnvironmentId = agent.EnvironmentId,
-                EnvironmentId = targetEnvironmentId,
+                EnvironmentId = target.EnvironmentId,
                 CreatedBy = agent.CreatedBy,
                 EntityTag = string.Empty,
-            });
+            }.WithTarget(target, targetHoldsContent ? agent.McsAgentId : null, targetHoldsContent ? agent.McsWorkflowId : null));
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
@@ -54,4 +59,6 @@ public sealed class HomeDeploymentRegistrar
             throw ManagedAgentException.CloneNotRegistered(agent.DisplayName, failure);
         }
     }
+
+    internal static bool SameEnvironment(CopilotEnvironmentContext source, CopilotEnvironmentContext target) => string.Equals(source.EnvironmentId, target.EnvironmentId, StringComparison.OrdinalIgnoreCase);
 }

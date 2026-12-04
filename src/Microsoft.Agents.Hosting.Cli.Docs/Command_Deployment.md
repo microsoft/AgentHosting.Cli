@@ -137,8 +137,9 @@ CodeAgent value-bearing options reject explicitly blank values.
 The agent comes from `--agent-id`, `--agent-name`, or the project configuration. A `dev` deployment targets the agent's
 home environment unless `--environment-id` is given; `test` and `prod` require `--environment-id`. The
 target environment is resolved through the signed-in session. The command adds a record (generated
-deployment ID, type, environment, creator) to `agent.config.json` and returns the deployment ID,
-name, type, environment and schema name. No cloud agent is created or adopted.
+deployment ID, type, environment, creator, and the target's Dataverse URL) to `agent.config.json` and returns the deployment ID,
+name, type, environment and schema name. No cloud agent is created or adopted, so the record holds no
+`mcsAgentId` or `mcsWorkflowId` until the first deploy.
 For a standalone workflow, no Copilot project schema is required and the schema name is omitted.
 
 ```text
@@ -434,7 +435,9 @@ msagent deployment show (--agent-id <id> | --agent-name <name>) (--deployment-id
 | `--environment-id` | `-eid` | String | **Gated** (`AmsFeatures`) | AMS agent home environment. Selects the AMS route. Defaults to the active environment. |
 
 MCS `show` reads only the local deployment record, including its enabled/quarantined state, home and
-target environments, and last-deployed time. CodeAgent `show` reads the bot from Azure and saves the
+target environments, the target's Dataverse URL, the Copilot Studio agent or workflow the target holds
+(`dataverseUrl`, `mcsAgentId`, and `mcsWorkflowId` in JSON; a dash in text until recorded), and
+last-deployed time. CodeAgent `show` reads the bot from Azure and saves the
 refreshed snapshot locally; with an agent ID and deployment name it can import an unrecorded bot.
 An Azure 404 removes a stale local record and reports not found. Existing CodeAgent records pin the
 Azure coordinates, so `--resource-group`, `--subscription`, and `--tenant` are used for discovery only

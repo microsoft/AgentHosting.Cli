@@ -23,7 +23,7 @@ public sealed class AgentDeployCommand : CommandBase<ManagedAgentDeployRequest, 
             ["--endpoint-url"] = "this option moved to `msagent deployment create` and `msagent deployment update`.",
             ["--package-revision"] = "use `--commit-id`; `msagent agent commit list` shows the commits.",
         },
-        LocalOptions = ["--project", "--schema-name", "--publish", "--overwrite", "--async"],
+        LocalOptions = ["--project", "--schema-name", "--publish", "--overwrite", "--retarget", "--async"],
         NeedsDeployment = true,
     };
 
@@ -38,6 +38,7 @@ public sealed class AgentDeployCommand : CommandBase<ManagedAgentDeployRequest, 
         OptionCatalog.Value("--schema-name", "Schema name for this deploy, overriding the project's. MCS only."),
         OptionCatalog.Switch("--publish", "Publish after a push that fully landed, making the content live. MCS only."),
         OptionCatalog.Switch("--overwrite", "Overwrite cloud drift and shared environment variables, and replace an unverified agent. Only dev refuses drift without it. MCS only."),
+        OptionCatalog.Switch("--retarget", "Move this workspace's connection and .mcs to the deployment's environment. Without it, a deploy to another environment leaves the workspace as it is. MCS only."),
         OptionCatalog.Value("--commit-id", "Commit of the code agent's uploads to deploy to a Dev or Test deployment; a dev endpoint deployment switches to it. Without it, the deployment's requested or deployed dev endpoint, else the newest upload. Not supported for MCS, which has no Git Repository Service in this build."),
         OptionCatalog.Switch("--async", "Not supported: this deploy is synchronous."),
         AmsRoute.EnvironmentOption("AMS agent home environment, which selects the AMS route. Defaults to the active environment."),
@@ -73,6 +74,7 @@ public sealed class AgentDeployCommand : CommandBase<ManagedAgentDeployRequest, 
             SchemaName = input.GetString("--schema-name"),
             Publish = input.GetSwitch("--publish"),
             Overwrite = input.GetSwitch("--overwrite"),
+            Retarget = input.GetSwitch("--retarget"),
         };
     }
 

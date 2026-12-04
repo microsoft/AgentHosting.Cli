@@ -43,10 +43,20 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
 
     public List<string> Directories { get; } = [];
 
+    public Func<bool>? OverlayActive { get; init; }
+
+    public List<bool> OverlayStates { get; } = [];
+
+    private void Record(string projectDirectory)
+    {
+        Directories.Add(projectDirectory);
+        OverlayStates.Add(OverlayActive?.Invoke() ?? false);
+    }
+
     public Task<CopilotConnectionSnapshot> ReadConnectionsAsync(CopilotEnvironmentContext environment, string projectDirectory, CancellationToken cancellationToken)
     {
         ReadCalls++;
-        Directories.Add(projectDirectory);
+        Record(projectDirectory);
         return ReadThrows is not null ? Task.FromException<CopilotConnectionSnapshot>(ReadThrows) : Task.FromResult(new CopilotConnectionSnapshot { References = Views, Workflows = Workflows });
     }
 
@@ -61,7 +71,7 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
     public Task<IReadOnlyList<string>> ReadDeclaredConnectorsAsync(CopilotEnvironmentContext environment, string projectDirectory, CancellationToken cancellationToken)
     {
         DeclaredConnectorCalls++;
-        Directories.Add(projectDirectory);
+        Record(projectDirectory);
 
         if (DeclaredConnectorsThrows is not null)
         {
@@ -76,7 +86,7 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
     public Task BindAsync(CopilotEnvironmentContext environment, string projectDirectory, IReadOnlyList<CopilotConnectionBinding> bindings, CancellationToken cancellationToken)
     {
         BindCalls++;
-        Directories.Add(projectDirectory);
+        Record(projectDirectory);
         Bound.AddRange(bindings);
         OnBind?.Invoke();
         return Task.CompletedTask;
@@ -96,7 +106,7 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
 
     public Task<CopilotConnectionReferenceRemoval> RemoveConnectionReferenceAsync(CopilotEnvironmentContext environment, string projectDirectory, string logicalName, bool confirmed, CancellationToken cancellationToken)
     {
-        Directories.Add(projectDirectory);
+        Record(projectDirectory);
         RemovedReferenceNames.Add(logicalName);
         RemovalConfirmations.Add(confirmed);
 
@@ -109,7 +119,7 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
 
     public Task<string> CreateConnectionReferenceAsync(CopilotEnvironmentContext environment, string projectDirectory, string connectorInternalId, CancellationToken cancellationToken)
     {
-        Directories.Add(projectDirectory);
+        Record(projectDirectory);
         CreatedReferenceConnectors.Add(connectorInternalId);
 
         return CreateReferenceThrows is not null
@@ -120,7 +130,7 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
     public Task<CopilotWorkflowActivation> SetWorkflowStatesAsync(CopilotEnvironmentContext environment, string projectDirectory, IReadOnlyList<CopilotWorkflowStateChange> changes, CancellationToken cancellationToken)
     {
         ActivateCalls++;
-        Directories.Add(projectDirectory);
+        Record(projectDirectory);
         StateChanges.AddRange(changes);
 
         return ActivateThrows is not null
@@ -497,6 +507,9 @@ internal static class ManagedAgentFixtures
     public static CopilotEnvironmentResolver Resolver(params PowerPlatformEnvironment[] environments) =>
         TrackedResolver(environments).Resolver;
 
+    public static CopilotEnvironmentResolver ResolverFor(params string[] environmentIds) =>
+        Resolver([.. environmentIds.Select(environmentId => EnvironmentFixtures.Environment(environmentId, instanceUrl: CopilotTestFixtures.DataverseOrganization))]);
+
     public static CopilotEnvironmentResolver ResolverWithoutSelection(params PowerPlatformEnvironment[] environments) =>
         new(
             EnvironmentFixtures.Service(new FakeEnvironmentClient(environments), new InMemoryEnvironmentSelectionStore(), InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant)),
@@ -521,6 +534,16 @@ internal static class ManagedAgentFixtures
         return (new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
     }
 
+    public static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) StaleSelectionResolver(string selectedOrganization, params PowerPlatformEnvironment[] inventory)
+    {
+        var selection = new InMemoryEnvironmentSelectionStore();
+        var profiles = InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant);
+        EnvironmentFixtures.Service(new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1", instanceUrl: selectedOrganization)), selection, profiles).SelectAsync("env-1", CancellationToken.None).GetAwaiter().GetResult();
+        var client = new FakeEnvironmentClient(inventory);
+
+        return (new CopilotEnvironmentResolver(EnvironmentFixtures.Service(client, selection, profiles), PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
+    }
+
     public static ManagedAgentCloneMaterialiser Materialiser(ICopilotWorkspacePort workspaces) =>
         new(workspaces, Identities());
 
@@ -531,6 +554,9 @@ internal static class ManagedAgentFixtures
     public static CopilotAgentName AgentNames() => new(new SyncNamingRulesAdapter());
 
     public static IWorkflowWorkspacePort WorkflowWorkspace() => new FakeWorkflowWorkspacePort();
+
+    public static AgentDeploymentConnectionResolver ConnectionResolver(JsonAgentConfigStore store, ICopilotCatalogPort catalog, ICopilotWorkspacePort? workspaces = null, CopilotEnvironmentResolver? environments = null) =>
+        new(AgentResolver(store), environments ?? Resolver(), Identities(), catalog, WorkflowWorkspace(), CopilotTestFixtures.Locator(workspaces ?? new FakeCopilotWorkspacePort(), new SystemCopilotFileSystem()));
 
     public static ManagedAgentPrincipalResolver Principals() => new(
         InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant),
@@ -566,6 +592,8 @@ internal static class ManagedAgentFixtures
         LastDeployedTime = lastDeployedTime,
         EntityTag = string.Empty,
     };
+
+    public static AgentDeploymentRecord TestDeployment() => Deployment("slot-test", "agent-1", "test", DeploymentStages.Test, "env-test", Now);
 
     public static CopilotEnvironmentContext EnvironmentContext(string environmentId = "env-1") => new()
     {

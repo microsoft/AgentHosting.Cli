@@ -8,6 +8,8 @@ namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 public sealed class WorkflowSettlement
 {
     private readonly IReadOnlyList<CopilotWorkflowView> _workflows;
+    private readonly IReadOnlyList<CopilotWorkflowView> _workflowsForEnvironment;
+    private readonly bool _workspaceStandsForEnvironment;
     private readonly Dictionary<string, string> _bound = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _started = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, bool> _observed = new(StringComparer.OrdinalIgnoreCase);
@@ -17,9 +19,12 @@ public sealed class WorkflowSettlement
 
     /// <summary>Creates the settlement.</summary>
     /// <param name="workflows">Every workflow the workspace defines.</param>
-    public WorkflowSettlement(IReadOnlyList<CopilotWorkflowView> workflows)
+    /// <param name="workspaceStandsForEnvironment">Whether the workspace stands for the environment, so its own workflow states and the service's echo of them count.</param>
+    public WorkflowSettlement(IReadOnlyList<CopilotWorkflowView> workflows, bool workspaceStandsForEnvironment)
     {
         _workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
+        _workflowsForEnvironment = WorkflowStateProjection.ForEnvironment(workflows, workspaceStandsForEnvironment);
+        _workspaceStandsForEnvironment = workspaceStandsForEnvironment;
     }
 
     /// <summary>Everything the service reported across the run, merged.</summary>
@@ -66,7 +71,7 @@ public sealed class WorkflowSettlement
 
         return
         [
-            .. _workflows
+            .. _workflowsForEnvironment
                 .Where(workflow => workflow.IsActivatedLocally != true
                     && !_started.Contains(workflow.WorkflowId)
                     && workflow.ConnectionReferences.All(bound.Contains))
@@ -87,15 +92,16 @@ public sealed class WorkflowSettlement
             _started.Add(change.WorkflowId);
         }
 
-        _activated.AddRange(activation.Activated);
+        var confirmed = WorkflowStateProjection.Confirmed(_workflows, activation, requested, _workspaceStandsForEnvironment);
+        _activated.AddRange(confirmed.Activated);
         _refused.AddRange(activation.Refused);
 
-        foreach (var observation in activation.Observed)
+        foreach (var observation in confirmed.Observed)
         {
             _observed[observation.Key] = observation.Value;
         }
 
-        foreach (var observation in activation.ObservedById)
+        foreach (var observation in confirmed.ObservedById)
         {
             _observedById[observation.Key] = observation.Value;
         }

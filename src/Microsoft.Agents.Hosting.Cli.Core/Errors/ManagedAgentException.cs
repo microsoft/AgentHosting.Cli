@@ -648,6 +648,20 @@ public sealed class ManagedAgentException : AgentHostingException
         "target-agent-missing",
         "The agent has been deleted. Start again with `msagent agent create` or `msagent agent init`.");
 
+    /// <summary>Copilot Studio created the promoted agent under another schema name than the workspace's.</summary>
+    /// <param name="environmentId">The environment the agent was created in.</param>
+    /// <param name="createdSchemaName">The schema name Copilot Studio gave the agent.</param>
+    /// <param name="workspaceSchemaName">The schema name the workspace declares.</param>
+    /// <param name="agentId">The agent that was created.</param>
+    /// <param name="deleteFailureReason">Why the created agent could not be deleted, or <see langword="null"/> when it was deleted.</param>
+    /// <returns>The typed failure.</returns>
+    public static ManagedAgentException PromoteRenamedAgent(string environmentId, string createdSchemaName, string workspaceSchemaName, string agentId, string? deleteFailureReason) => new(
+        ErrorCodes.Deployment.PromoteRenamedAgent,
+        $"Copilot Studio created the agent in {environmentId} as {createdSchemaName}, not {workspaceSchemaName}. This workspace keeps {workspaceSchemaName}, so a later deploy could not find that agent, and the deploy stopped before pushing. {(deleteFailureReason is null ? "The new agent was deleted." : $"It could not be deleted ({deleteFailureReason}); delete agent {agentId} in Copilot Studio.")}",
+        ExitCodes.Usage,
+        "promote-renamed-agent",
+        $"Deploy with --retarget to give this workspace the name Copilot Studio chooses and move it to {environmentId}, as earlier builds did.");
+
     /// <summary>The agent exists nowhere remotely, so there is nothing to pull.</summary>
     /// <param name="displayName">The record's name.</param>
     /// <param name="agentId">The record's identifier.</param>

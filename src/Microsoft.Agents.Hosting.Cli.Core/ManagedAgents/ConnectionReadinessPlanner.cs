@@ -73,10 +73,21 @@ public static class ConnectionReadinessPlanner
             : new ConnectionPlanItem(view, Unbound, null, connected);
     }
 
+    /// <summary>Reports what is true of one reference in an environment, where only the environment the workspace stands for can declare a reference by binding it.</summary>
+    /// <param name="view">The reference to read.</param>
+    /// <param name="workspaceStandsForEnvironment">Whether the workspace stands for the environment the reference was read in.</param>
+    /// <returns>The reference's observed state.</returns>
+    public static ConnectionPlanItem Observe(CopilotConnectionView view, bool workspaceStandsForEnvironment)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+
+        return workspaceStandsForEnvironment || view.IsDeclared ? Observe(view) : new ConnectionPlanItem(view, Undeclared, null, Connected(view));
+    }
+
     /// <summary>
     /// Decides what a run that may write should do with one reference.
     ///
-    /// Separate from <see cref="Observe"/> because choosing a connection is a proposal, not an
+    /// Separate from <see cref="Observe(CopilotConnectionView)"/> because choosing a connection is a proposal, not an
     /// observation: a command that never writes must not report the proposal as though the service
     /// had already accepted it.
     /// </summary>

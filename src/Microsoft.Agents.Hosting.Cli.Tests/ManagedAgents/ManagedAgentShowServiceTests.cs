@@ -215,6 +215,25 @@ public sealed class ManagedAgentShowServiceTests
     }
 
     [Fact]
+    public async Task Show_RendersEachDeploymentsTargetFieldsWithADashUntilRecorded()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent());
+        store.Add(workspace.Root, ManagedAgentFixtures.Deployment(deploymentId: "slot-1", name: "dev") with { DataverseUrl = "https://contoso.crm.dynamics.com/", McsAgentId = "11111111-2222-3333-4444-555555555555" });
+        store.Add(workspace.Root, ManagedAgentFixtures.Deployment(deploymentId: "slot-2", name: "test", stage: DeploymentStages.Test, environmentId: "env-test"));
+
+        var lines = (await Create(store).ShowAsync(new ManagedAgentShowRequest(), CancellationToken.None)).ToTextLines();
+
+        Assert.Contains("        dataverseUrl      https://contoso.crm.dynamics.com/", lines);
+        Assert.Contains("        mcsAgentId        11111111-2222-3333-4444-555555555555", lines);
+        Assert.Contains($"        dataverseUrl      {TextGrid.Dash}", lines);
+        Assert.Contains($"        mcsAgentId        {TextGrid.Dash}", lines);
+        Assert.Equal(2, lines.Count(line => line == $"        mcsWorkflowId     {TextGrid.Dash}"));
+    }
+
+    [Fact]
     public async Task Show_CarriesThePrincipalsAsRecordedRatherThanFlattened()
     {
         using var workspace = new TemporaryWorkspace();
