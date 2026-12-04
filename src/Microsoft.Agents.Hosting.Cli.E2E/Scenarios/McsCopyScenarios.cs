@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
@@ -21,6 +22,9 @@ public static partial class McsCopyScenarios
     private const string AgentA1Folder = "Agent A1 This is long name as possible 123";
     private const string LongNameFiller = "Weather Assistant For The Whole Pacific Northwest With Extended Forecasts And Severe Alerts";
     private const int ConnectorDisplayNameLimit = 30;
+    private const string ConnectorsFolder = "connectors";
+    private const string ConnectorMetadataFile = "metadata.yml";
+    private const string ConnectorDefinitionFile = "openapidefinition.json";
     private const string AgentNamePlaceholder = "{agent-name}";
 
     private static readonly ScenarioBuilder Builder = new("mcs-copy");
@@ -618,6 +622,28 @@ public static partial class McsCopyScenarios
             await CopySteps.AssertSourceIntactAsync(context, seed).ConfigureAwait(false);
         });
 
+        yield return Builder.Make("MC-105", "an edit to a deployed copy's custom connector updates that connector in place on a dev redeploy", Classic, SafetyTier.Creating, timeout: Long, run: async context =>
+        {
+            var seed = await CopySteps.FixtureSeedAsync(context, SessionAgentKind.FixtureClassic).ConfigureAwait(false);
+            await CopySteps.BaselineAsync(context, seed).ConfigureAwait(false);
+
+            var (copy, deployed) = await CopySteps.DeployedAsync(context, CopySteps.CloudSource(seed), "connector").ConfigureAwait(false);
+            var marker = $"MC-105 connector edit {context.RunSuffix}";
+            var definition = ConnectorFiles(copy.WorkspaceDirectory, ConnectorDefinitionFile).Order(StringComparer.Ordinal).First();
+            var openApi = JsonNode.Parse(File.ReadAllText(definition)) ?? throw new E2EException($"{definition} holds no OpenAPI definition.");
+            openApi["info"]!["description"] = marker;
+            File.WriteAllText(definition, openApi.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+            var redeployed = await CopySteps.DeployAsync(context, copy).ConfigureAwait(false);
+            await CopySteps.AssertRedeployedAsync(context, copy, deployed, redeployed).ConfigureAwait(false);
+            context.Assert.True(redeployed.PushedComponentCount + redeployed.AuxiliaryChangeCount == 1, $"the redeploy reports the edited custom connector as its one pushed item ({redeployed.PushedComponentCount} component(s), {redeployed.AuxiliaryChangeCount} other item(s))");
+
+            var connectorIds = CopySteps.OwnedIdentities(copy, CopyIdentityKinds.Connector);
+            var edited = ConnectorFiles(await CopySteps.CloneAsync(context, CopySteps.CloudAgentId(deployed), copy.EnvironmentId, "connector-edited").ConfigureAwait(false), ConnectorDefinitionFile).Where(path => File.ReadAllText(path).Contains(marker, StringComparison.Ordinal)).ToArray();
+            context.Assert.True(edited.Length == 1 && connectorIds.Any(connectorId => edited[0].Contains(connectorId, StringComparison.OrdinalIgnoreCase)), "the redeploy updated the copy's own custom connector in place with the edit");
+            await CopySteps.AssertSourceIntactAsync(context, seed).ConfigureAwait(false);
+        });
+
         yield return Builder.Make("MC-42", "--publish on the first deploy publishes the agent or workflow copy and leaves the source alone", CliAndWorkflow, SafetyTier.Creating, timeout: Long, run: async context =>
         {
             var seed = await CopySteps.FixtureSeedAsync(context, SessionAgentKind.FixtureCli).ConfigureAwait(false);
@@ -1147,7 +1173,9 @@ public static partial class McsCopyScenarios
         return (copy, CopySteps.SeedOf(label, copy, deployed));
     }
 
-    private static IReadOnlyList<string> ConnectorProperties(string directory, string property) => [.. Directory.EnumerateFiles(directory, "metadata.yml", SearchOption.AllDirectories).Where(path => string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))), "connectors", StringComparison.OrdinalIgnoreCase)).Select(path => ConnectorProperty(path, property))];
+    private static IReadOnlyList<string> ConnectorProperties(string directory, string property) => [.. ConnectorFiles(directory, ConnectorMetadataFile).Select(path => ConnectorProperty(path, property))];
+
+    private static IEnumerable<string> ConnectorFiles(string directory, string fileName) => Directory.EnumerateFiles(directory, fileName, SearchOption.AllDirectories).Where(path => string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))), ConnectorsFolder, StringComparison.OrdinalIgnoreCase));
 
     private static string ConnectorProperty(string metadataPath, string property)
     {

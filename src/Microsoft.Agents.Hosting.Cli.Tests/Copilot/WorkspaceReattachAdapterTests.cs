@@ -268,7 +268,7 @@ connectionReferences:
     }
 
     [Fact]
-    public async Task Attach_UploadsTheLocalConnectorsAndWarnsAboutAnyNotSaved()
+    public async Task Attach_UploadsTheLocalConnectorsAndLeavesAnyNotSavedToThePushThatFollows()
     {
         const string reason = "Failed to push custom connector 'Weather': denied";
         var synchronizer = Unconnected();
@@ -277,7 +277,7 @@ connectionReferences:
         var outcome = await Create(synchronizer, new RecordingRetargetService()).AttachAsync(Command(), CancellationToken.None);
 
         Assert.True(synchronizer.LastConnectorPushOverwroteRemoteChanges);
-        Assert.Contains(reason, outcome.Warnings);
+        Assert.DoesNotContain(reason, outcome.Warnings);
     }
 
     [Fact]

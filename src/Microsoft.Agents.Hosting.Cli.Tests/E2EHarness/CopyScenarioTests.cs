@@ -65,6 +65,7 @@ public sealed class CopyScenarioTests : IDisposable
     [Theory]
     [InlineData("MC-33")]
     [InlineData("MC-104")]
+    [InlineData("MC-105")]
     public void AScenarioThatDeploysTheSessionSeedCountsAsCreatingWhenItRunsAlone(string scenarioId)
     {
         Assert.Equal(SafetyTier.Creating, Assert.Single(ScenarioCatalogue.Select(new RunFilters { Packs = ["copy"], Only = [scenarioId] })).Tier);

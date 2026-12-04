@@ -138,7 +138,7 @@ public sealed record CopilotPushOutcome
     /// <summary>How many of the sent component changes the service stored, excluding the agent's settings and icon.</summary>
     public int ComponentCount { get; init; }
 
-    /// <summary>How many workflows the service was asked to store that <see cref="Changes"/> does not already report.</summary>
+    /// <summary>How many items besides components the service stored, such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
     public int AuxiliaryChangeCount { get; init; }
 
     /// <summary>
@@ -155,6 +155,9 @@ public sealed record CopilotPushOutcome
 
     /// <summary>Resources the service declined, described for the operator.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>Why each custom connector the push sent did not reach the environment.</summary>
+    public IReadOnlyList<CopilotConnectorFailure> ConnectorFailures { get; init; } = [];
 }
 
 /// <summary>Input for scaffolding a local workspace.</summary>
@@ -349,7 +352,7 @@ public sealed record CopilotAttachOutcome
     /// <summary>Whether the workspace was rebound from another environment.</summary>
     public bool Retargeted { get; init; }
 
-    /// <summary>Resources the attach did not leave running, which block a publish.</summary>
+    /// <summary>Workflows and prompts the attach did not leave running, which block a publish; custom connectors are reported by the push that follows.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
     /// <summary>Advisories worth reporting that do not block a publish.</summary>

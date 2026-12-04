@@ -69,6 +69,14 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
     }
 
     [Fact]
+    public async Task Push_WhenAWorkflowIsRejected_DoesNotCountIt()
+    {
+        var outcome = await Create(SynchronizerWithWorkflow(errorMessage: "this is not a valid connection")).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
+
+        Assert.Equal(0, outcome.AuxiliaryChangeCount);
+    }
+
+    [Fact]
     public async Task Push_WhenAWorkflowIsRejected_StillUpsertsPrompts()
     {
         var synchronizer = SynchronizerWithWorkflow(errorMessage: "this is not a valid connection");
@@ -92,7 +100,7 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
     }
 
     [Fact]
-    public async Task Push_ReportsAPushedConnectorOnceAsAChange()
+    public async Task Push_ReportsAndCountsAPushedConnectorOnce()
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
         synchronizer.LocalChanges.Add(ConnectorChange());
@@ -101,11 +109,12 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
         var outcome = await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Equal(CustomConnectorLayout.ChangeKind, Assert.Single(outcome.Changes).ComponentType);
-        Assert.Equal(0, outcome.AuxiliaryChangeCount);
+        Assert.Equal(0, outcome.ComponentCount);
+        Assert.Equal(1, outcome.AuxiliaryChangeCount);
     }
 
     [Fact]
-    public async Task Push_DoesNotReportAnyFileOfAConnectorThatFailedToSave()
+    public async Task Push_DoesNotReportOrCountAnyFileOfAConnectorThatFailedToSave()
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
         synchronizer.LocalChanges.Add(ConnectorChange());
@@ -116,10 +125,11 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
         var outcome = await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Equal("cre98_agent.topic.Greeting", Assert.Single(outcome.Changes).SchemaName);
+        Assert.Equal(0, outcome.AuxiliaryChangeCount);
     }
 
     [Fact]
-    public async Task Push_ReportsANewConnectorOnceHoweverManyOfItsFilesChanged()
+    public async Task Push_ReportsAndCountsANewConnectorOnceHoweverManyOfItsFilesChanged()
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
         synchronizer.LocalChanges.Add(ConnectorChange());
@@ -131,6 +141,7 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
         var change = Assert.Single(outcome.Changes);
         Assert.Equal(CustomConnectorLayout.SchemaNamePrefix + ConnectorId, change.SchemaName);
         Assert.Equal(CopilotChangeKinds.Created, change.Kind);
+        Assert.Equal(1, outcome.AuxiliaryChangeCount);
     }
 
     [Fact]
@@ -159,7 +170,7 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
     }
 
     [Fact]
-    public async Task Push_WhenAConnectorIsNotSaved_WarnsWithTheReason()
+    public async Task Push_WhenAConnectorIsNotSaved_ReportsTheReasonAsAFailure()
     {
         const string reason = "Failed to push custom connector 'Weather': it changed in the cloud since it was last synced. Get the latest changes, or overwrite the cloud copy.";
         var synchronizer = new RecordingWorkspaceSynchronizer();
@@ -168,7 +179,8 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
 
         var outcome = await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
-        Assert.Equal(reason, Assert.Single(outcome.Warnings));
+        Assert.Equal(new CopilotConnectorFailure { SchemaName = CustomConnectorLayout.SchemaNamePrefix + ConnectorId, Reason = reason }, Assert.Single(outcome.ConnectorFailures));
+        Assert.Empty(outcome.Warnings);
     }
 
     [Fact]
@@ -267,6 +279,20 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
         Assert.DoesNotContain("Escalate", failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("new_sharedteams", failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Does Not Exist", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Does Not Exist", failure.InnerException!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Push_WhenAComponentFailsAfterAConnectorWasNotSaved_ReportsTheConnectorAsTheCause()
+    {
+        var synchronizer = Failing("Entity 'connector' With Id = 588a3ca3-076c-1b1e-7bee-5e4a397a639d Does Not Exist");
+        synchronizer.ConnectorFailureReasons.Add("Failed to push custom connector 'Weather': Dataverse request failed (400).");
+
+        var failure = await Assert.ThrowsAsync<CopilotStudioException>(
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
+
+        Assert.Equal(CopilotErrorKinds.PushFailedAfterRefusedComponents, failure.ErrorKind);
+        Assert.Contains("1 component", failure.Message, StringComparison.Ordinal);
         Assert.Contains("Does Not Exist", failure.InnerException!.Message, StringComparison.Ordinal);
     }
 

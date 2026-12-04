@@ -350,7 +350,6 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
         var promptResponses = ImmutableArray<SyncDataverseClient.AIPromptResponse>.Empty;
         var warnings = new List<string>();
         var pushedConnectors = await _synchronizer.PushCustomConnectorsAsync(workspaceFolder, _dataverseClient, cancellationToken, overwrite).ConfigureAwait(false);
-        warnings.AddRange(pushedConnectors.FailureReasons);
 
         var provisionedReferences = await DeclaredConnectionReferences.ProvisionAsync(
             workspace.WorkspacePath, _synchronizer, _dataverseClient,
@@ -365,7 +364,7 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
             warnings.AddRange(SyncResponseGuards.DescribeRefusedPrompts(promptResponses));
         }
 
-        await PushComponentsAsync(workspaceFolder, operationContext, localDefinition, syncInfo, DeclaredConnectionReferences.WithProvisioned(cloudFlowMetadata, provisionedReferences), aiPrompts, workspace.EnvironmentId, overwrite, overwriteSharedEnvironmentVariables, warnings, cancellationToken).ConfigureAwait(false);
+        await PushComponentsAsync(workspaceFolder, operationContext, localDefinition, syncInfo, DeclaredConnectionReferences.WithProvisioned(cloudFlowMetadata, provisionedReferences), aiPrompts, workspace.EnvironmentId, overwrite, overwriteSharedEnvironmentVariables, [.. pushedConnectors.FailureReasons, .. warnings], cancellationToken).ConfigureAwait(false);
 
         var accepted = localChanges.WithoutFailedAssets(pushedConnectors, workflowResponses, promptResponses);
         var componentCount = accepted.Count(change => IsComponentChange(change.ChangeKind));
@@ -386,9 +385,10 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
         {
             Changes = changes,
             ComponentCount = componentCount,
-            AuxiliaryChangeCount = workflowResponses.Count(response => !changes.Any(change => string.Equals(change.SchemaName, WorkflowLayout.SchemaNamePrefix + response.WorkflowId, StringComparison.OrdinalIgnoreCase))),
+            AuxiliaryChangeCount = changes.Count - componentCount + workflowResponses.Count(response => string.IsNullOrEmpty(response.ErrorMessage) && !changes.Any(change => string.Equals(change.SchemaName, WorkflowLayout.SchemaNamePrefix + response.WorkflowId, StringComparison.OrdinalIgnoreCase))),
             UploadedFileNames = uploadedFiles,
             Warnings = warnings,
+            ConnectorFailures = [.. pushedConnectors.Failed.Zip(pushedConnectors.FailureReasons, (connector, reason) => new CopilotConnectorFailure { SchemaName = connector.SchemaName, Reason = reason })],
         };
     }
 

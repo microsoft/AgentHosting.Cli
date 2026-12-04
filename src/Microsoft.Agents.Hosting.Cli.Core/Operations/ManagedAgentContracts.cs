@@ -884,7 +884,7 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
     /// <summary>How many knowledge and attachment files the push sent.</summary>
     public int UploadedFileCount { get; init; }
 
-    /// <summary>Workflows sent alongside the authored components.</summary>
+    /// <summary>How many items besides components the push stored, such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
     public int AuxiliaryChangeCount { get; init; }
 
     /// <summary>When the deploy completed.</summary>

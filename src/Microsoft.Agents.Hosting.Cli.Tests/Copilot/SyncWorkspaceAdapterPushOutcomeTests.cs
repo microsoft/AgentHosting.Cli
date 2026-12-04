@@ -53,7 +53,7 @@ public sealed class SyncWorkspaceAdapterPushOutcomeTests
     }
 
     [Fact]
-    public async Task Push_DoesNotCountAWorkflowTwiceWhenItIsAlsoAReportedChange()
+    public async Task Push_CountsAWorkflowOnceWhenItIsAlsoAReportedChange()
     {
         var workflowId = Guid.NewGuid();
         var synchronizer = new RecordingWorkspaceSynchronizer();
@@ -64,7 +64,7 @@ public sealed class SyncWorkspaceAdapterPushOutcomeTests
         var outcome = await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Equal($"{WorkflowLayout.SchemaNamePrefix}{workflowId}", Assert.Single(outcome.Changes).SchemaName);
-        Assert.Equal(0, outcome.AuxiliaryChangeCount);
+        Assert.Equal(1, outcome.AuxiliaryChangeCount);
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public sealed class SyncWorkspaceAdapterPushOutcomeTests
     private static Change Created(string changeKind, string schemaName) => new() { ChangeType = ChangeType.Create, Name = schemaName, SchemaName = schemaName, ChangeKind = changeKind };
 
     [Fact]
-    public async Task Push_ReportsTheComponentCountExcludingTheAgentSettingsAndIcon()
+    public async Task Push_CountsTheComponentsApartFromEveryOtherChangeItSaved()
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
         synchronizer.LocalChanges.AddRange(
@@ -98,6 +98,7 @@ public sealed class SyncWorkspaceAdapterPushOutcomeTests
         var outcome = await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Equal(4, outcome.ComponentCount);
+        Assert.Equal(6, outcome.AuxiliaryChangeCount);
         Assert.Equal(10, outcome.Changes.Count);
     }
 

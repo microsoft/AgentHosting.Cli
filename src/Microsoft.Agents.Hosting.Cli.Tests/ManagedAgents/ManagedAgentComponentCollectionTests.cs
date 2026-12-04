@@ -106,6 +106,41 @@ public sealed class ManagedAgentComponentCollectionTests
         Assert.Contains(result.Warnings, warning => warning.Contains(CollectionFolderName, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("Mcs.Connector.Weather", 1)]
+    [InlineData("Mcs.Connector.AnotherWeather", 2)]
+    public async Task Deploy_WhenTheCollectionAndTheAgentFailCustomConnectors_CountsEachConnectorOnce(string agentConnectorSchemaName, int expectedConnectors)
+    {
+        var (workspace, store) = NestedProject();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        workspaces.PushConnectorFailuresByDirectory[Path.Combine(workspace.Root, CollectionFolderName)] = [CopilotTestFixtures.ConnectorFailure("Weather")];
+        workspaces.PushConnectorFailuresByDirectory[Path.Combine(workspace.Root, AgentFolderName)] = [CopilotTestFixtures.ConnectorFailure("Weather", agentConnectorSchemaName)];
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => CreateDeploy(store, workspaces).DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" }, CancellationToken.None));
+
+        Assert.Equal("custom-connector-push-failed", failure.ErrorKind);
+        Assert.StartsWith($"The agent was deployed, but {expectedConnectors} custom connector(s) did not reach the environment:", failure.Message, StringComparison.Ordinal);
+        Assert.NotNull(store.Read(workspace.Root).AgentDeployments.Single().LastDeployedTime);
+    }
+
+    [Fact]
+    public async Task Deploy_WhenACustomConnectorFailsAndACollectionIsSkipped_ReportsTheSkippedCollectionInThePartialResult()
+    {
+        var (workspace, store) = NestedProject();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        workspaces.EnvironmentIdByDirectory[CollectionFolderName] = "env-other";
+        workspaces.PushConnectorFailuresByDirectory[Path.Combine(workspace.Root, AgentFolderName)] = [CopilotTestFixtures.ConnectorFailure("Weather")];
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => CreateDeploy(store, workspaces).DeployAsync(new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" }, CancellationToken.None));
+
+        Assert.Equal("custom-connector-push-failed", failure.ErrorKind);
+        Assert.Contains(failure.PartialResult!.Warnings, warning => warning.Contains(CollectionFolderName, StringComparison.Ordinal) && warning.Contains("was not pushed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Deploy_InAFlatProject_PushesOnlyTheProject()
     {
