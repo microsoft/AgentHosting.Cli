@@ -513,7 +513,7 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
 | `--deployment-name` | `-dn` | String | All routes | The deployment to target, by name. |
 | `--schema-name` | `-sn` | String | **MCS-specific** | Overrides the project's schema name for this deploy. Valid only for a classic-layout agent: a CLI agent always deploys under the schema name in its `settings.mcs.yml`. A workflow is addressed by its workflow id, so a workflow deploy rejects this option before anything is uploaded. |
 | `--publish` | `-pub` | Flag | **MCS-specific** | Publish an agent after a push that fully landed, or request activation of a standalone workflow. Off by default. |
-| `--overwrite` | `-ow` | Flag | **MCS-specific** | Overwrite cloud content that changed since the last sync, update custom connectors that already exist in the environment, and accept replacing an existing agent this project cannot show is its own. Only a dev deployment refuses drift without it. A workflow deploy always replaces the cloud copy, so the flag is accepted there and changes nothing. |
+| `--overwrite` | `-ow` | Flag | **MCS-specific** | Overwrite cloud content that changed since the last sync, and accept replacing an existing agent this project cannot show is its own. Only a dev deployment refuses drift without it. A workflow deploy always replaces the cloud copy, so the flag is accepted there and changes nothing. |
 | `--retarget` | `-rt` | Flag | **MCS-specific** | Move this workspace's connection and `.mcs` to the deployment's environment, as earlier builds did. Without it, a deploy to another environment leaves the workspace as it is. It changes nothing when the workspace is already connected to that environment or when the deployment is in the agent's home environment. A standalone workflow deploy rejects it: a workflow folder connects to no environment. |
 | `--commit-id` | `-cid` | 40 hexadecimal characters | AMS route (**Gated**) | The commit of one of the code agent's uploads to deploy to a Dev or Test deployment; a Dev dev endpoint deployment switches to that package. When omitted, the deployment's requested or deployed dev endpoint, else the newest upload. On the MCS route this build has no Git Repository Service, so deploy always uploads the current working tree and supplying it is a usage error. |
 | `--async` | `-as` | Flag | Not supported | The deploy is synchronous and returns when the push completes. Supplying it is a usage error. |
@@ -541,9 +541,12 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
   differently connected or skipped collections produce warnings.
 - `--overwrite` doesn't replace cloud changes that would delete or replace knowledge files changed
   locally; the deploy stops with [17025](ErrorCodes/17025.md) so you can pull first.
-- Without `--overwrite`, a dev deploy doesn't update a custom connector that already exists in the
-  environment, since Copilot Studio can't refuse a connector update made from an outdated copy. The
-  deploy is recorded and fails with [14052](ErrorCodes/14052.md), naming each such connector.
+- Without `--overwrite`, a dev deploy doesn't update a custom connector that changed in the
+  environment since the project last synced. When the project changed it too, the deploy stops with
+  [17009](ErrorCodes/17009.md) before pushing anything, as for any conflicting change. A deploy that
+  creates, reattaches, or retargets the agent has no sync record for the connectors the environment
+  already holds, so it treats each one whose content differs as changed: the deploy is recorded and
+  fails with [14052](ErrorCodes/14052.md), naming each such connector.
 - For an MCSAgent, deployment records are updated even when content or workflow-activation warnings remain.
   With `--publish`, content/activation blockers withhold publication and fail the command after
   recording the deploy; informational notices alone do not prevent publication.
@@ -571,7 +574,9 @@ service stored. It leaves out changes to the agent's settings and icon, its comp
 links, connection references, and environment variables. Earlier builds also counted the settings and
 icon changes, so the same push can now report a lower number. `auxiliaryChangeCount` counts the
 workflows sent that the reported changes do not already include, and `uploadedFileCount` the knowledge
-and attachment files.
+and attachment files. `pushedItemCount` counts every item the push stored, counting each component,
+custom connector, AI prompt, workflow, connection reference, and settings change once; it is the
+number the text output reports as `pushed`.
 
 For an MCSAgent, `action` is `push`, `reattach`, `retarget`, or `promote`. `workspaceEnvironmentId`
 names the environment the workspace is connected to after the deploy: the deployment's environment,

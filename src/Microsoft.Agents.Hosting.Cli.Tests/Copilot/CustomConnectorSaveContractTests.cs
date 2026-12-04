@@ -14,17 +14,20 @@ public sealed class CustomConnectorSaveContractTests : IDisposable
 
     private static readonly Guid ConnectorId = Guid.Parse("6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b");
 
-    private readonly CapturingPackageHandler _handler = new(Respond);
+    private readonly CapturingPackageHandler _handler;
 
     private readonly AgentHostDataverseHttpClientAccessor _accessor;
 
-    private readonly AgentHostSyncDataverseClient _client;
+    private readonly SyncDataverseClient _client;
+
+    private long _cloudVersion = StoredVersion;
 
     public CustomConnectorSaveContractTests()
     {
+        _handler = new(Respond);
         _accessor = new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider(), () => _handler);
         _accessor.SetDataverseOrganization(new Uri(Organization));
-        _client = new AgentHostSyncDataverseClient(_accessor, "tests");
+        _client = new SyncDataverseClient(_accessor, "tests");
         _client.SetDataverseUrl(Organization);
     }
 
@@ -34,9 +37,11 @@ public sealed class CustomConnectorSaveContractTests : IDisposable
 
     private static HttpResponseMessage Json(HttpStatusCode status, string payload) => new(status) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
 
-    private static HttpResponseMessage Respond(HttpRequestMessage request) => request.Headers.TryGetValues("If-Match", out var conditions) && conditions.Single() != "*"
-        ? Json(HttpStatusCode.BadRequest, "{\"error\":{\"code\":\"0x8006088d\",\"message\":\"Optimistic concurrency isn't enabled for entity type ImageDescriptor.\"}}")
-        : Json(HttpStatusCode.OK, $"{{\"connectorid\":\"{ConnectorId}\",\"versionnumber\":{StoredVersion + 1}}}");
+    private HttpResponseMessage Respond(HttpRequestMessage request) => request.Method == HttpMethod.Get
+        ? Json(HttpStatusCode.OK, $"{{\"value\":[{{\"connectorid\":\"{ConnectorId}\",\"versionnumber\":{_cloudVersion}}}]}}")
+        : request.Headers.TryGetValues("If-Match", out var conditions) && conditions.Single() != "*"
+            ? Json(HttpStatusCode.BadRequest, "{\"error\":{\"code\":\"0x8006088d\",\"message\":\"Optimistic concurrency isn't enabled for entity type ImageDescriptor.\"}}")
+            : Json(HttpStatusCode.OK, $"{{\"connectorid\":\"{ConnectorId}\",\"versionnumber\":{_cloudVersion + 1}}}");
 
     [Fact]
     public async Task UpdatingAConnectorThePushMayOverwrite_SavesItWithoutAVersionCondition()
@@ -50,12 +55,24 @@ public sealed class CustomConnectorSaveContractTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdatingAConnectorThePushMayNotOverwrite_IsRefusedBeforeAnyRequestCouldReplaceAConcurrentEdit()
+    public async Task UpdatingAConnectorWhoseCloudVersionIsUnchanged_ChecksTheVersionAndThenSavesIt()
     {
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: StoredVersion, CancellationToken.None));
+        var stored = await _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: StoredVersion, CancellationToken.None);
 
-        Assert.Equal(AgentHostSyncDataverseClient.UnprotectedConnectorUpdateRefusal, failure.Message);
-        Assert.Empty(_handler.Requests);
+        Assert.Equal(StoredVersion + 1, stored.VersionNumber);
+        Assert.Equal(new[] { HttpMethod.Get, HttpMethod.Patch }, _handler.Requests.Select(request => request.Method));
+        Assert.Equal("*", _handler.Requests[1].IfMatch);
+    }
+
+    [Fact]
+    public async Task UpdatingAConnectorThatChangedInTheCloud_IsRefusedBeforeAnyWrite()
+    {
+        _cloudVersion = StoredVersion + 1;
+
+        var failure = await Assert.ThrowsAsync<DataverseRequestException>(() => _client.SaveConnectorAsync(ConnectorWithIcon(), exists: true, expectedVersion: StoredVersion, CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.PreconditionFailed, failure.StatusCode);
+        Assert.Equal(HttpMethod.Get, Assert.Single(_handler.Requests).Method);
     }
 
     [Fact]

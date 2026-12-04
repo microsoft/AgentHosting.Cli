@@ -28,7 +28,7 @@ line and asserts on exit code, stdout, and — where it matters — the cloud st
 | `identity` | `ID-01`–`ID-05` | 5 | `azure` | `identity create app/blueprint --dry-run` and argument validation |
 | `mcs-eval` | `EV-01`–`EV-28` | 28 | `eval` | `agent eval` conversation test sets, CSV import and export, generated conversations, project-based agent resolution for both workspace shapes, and the scored runs — start, list, show, cancel, delete and `--watch` |
 | `mcs-standaloneworkflow` | `SW-A01`–`SW-X03` | 56 | `swf` | The aggressive standalone-workflow suite: every fixture shape deployed as draft and activated, with full, partial and missing connections; clone/pull round trips against a second operator; listing, delete and slot rules; refusals checked for side effects; every report checked against a read-only Dataverse oracle. See [Standalone-workflow suite](#standalone-workflow-suite-swf) |
-| `mcs-copy` | `MC-01`–`MC-105` | 69 | `copy` | `agent copy` from local and cloud sources, agents and standalone workflows: argument handling, preparation and its refusals, including a schema name or other identity another agent in the environment already holds, the first deploy that creates each copy's own agent or flow and the redeploys into it, including an edited custom connector refused without `--overwrite` and updated in place with it, deleting a copy with `--all-resources`, source and copy isolation, `agent show`/`deployment show`, pull and clone round trips, interrupted copies, bring-up of every real agent in the corpus, messy command orders, and concurrent commands |
+| `mcs-copy` | `MC-01`–`MC-106` | 70 | `copy` | `agent copy` from local and cloud sources, agents and standalone workflows: argument handling, preparation and its refusals, including a schema name or other identity another agent in the environment already holds, the first deploy that creates each copy's own agent or flow and the redeploys into it, including a custom connector edited in a clone and deployed in place without `--overwrite`, then refused until `--overwrite` from the copy's stale workspace and by a deploy that recreates the copy's deleted agent, deleting a copy with `--all-resources`, source and copy isolation, `agent show`/`deployment show`, pull and clone round trips, interrupted copies, bring-up of every real agent in the corpus, messy command orders, and concurrent commands |
 
 Each scenario carries a **safety tier**, which is what the confirmation prompt counts:
 
@@ -263,11 +263,16 @@ Two agent workspaces are bundled under `fixtures/` and used by default:
 | Fixture | Shape |
 |---|---|
 | `MCSCliAgent` | a CLI-shaped agent — `settings.mcs.yml` and `agent.sync.yaml` |
-| `MCSClassicAgent` | a classic agent — topics, knowledge files, prompts, and connection references |
+| `MCSClassicAgent` | a classic agent — topics, knowledge files, prompts, connection references, and a custom connector |
 
 They are checked in and known to deploy cleanly. Point `mcs.workspaces` at your own only when you are
 specifically testing your own content — schema names are rewritten per run, so a fixture is never
 deployed under a name that could collide with another operator's run.
+
+The custom connector in `MCSClassicAgent` keeps its id on every run, so after the first run the
+environment already holds it. A deploy that creates the agent has no sync record for that connector
+and, without `--overwrite`, refuses to update it, so the suite's first deploy of this fixture passes
+`--overwrite` to replace it.
 
 ---
 

@@ -896,8 +896,11 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
     /// <summary>How many knowledge and attachment files the push sent.</summary>
     public int UploadedFileCount { get; init; }
 
-    /// <summary>How many items besides components the push stored, such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
+    /// <summary>Workflows sent alongside the authored components.</summary>
     public int AuxiliaryChangeCount { get; init; }
+
+    /// <summary>How many items the push stored, components and everything else such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
+    public int PushedItemCount { get; init; }
 
     /// <summary>When the deploy completed.</summary>
     public DateTimeOffset DeployedOn { get; init; }
@@ -927,7 +930,7 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
                 $"Deployed {SchemaName} to {DeploymentName} ({DeploymentType}) in {TargetEnvironmentId}.",
                 $"  action     {Action}{(TargetAgentCreated ? " — cloud agent created" : string.Empty)}",
                 $"  agent      {TargetMcsAgentId}",
-                $"  pushed     {PushedComponentCount + AuxiliaryChangeCount}{(UploadedFileCount > 0 ? $"; {UploadedFileCount} file(s) uploaded" : string.Empty)}",
+                $"  pushed     {PushedItemCount}{(UploadedFileCount > 0 ? $"; {UploadedFileCount} file(s) uploaded" : string.Empty)}",
                 Published ? "  published  yes — the content is live" : "  published  no — the content is a draft. Re-run with --publish to make it live.",
             };
 

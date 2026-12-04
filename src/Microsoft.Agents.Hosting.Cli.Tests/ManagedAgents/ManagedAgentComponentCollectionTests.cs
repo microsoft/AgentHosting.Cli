@@ -90,6 +90,22 @@ public sealed class ManagedAgentComponentCollectionTests
     }
 
     [Fact]
+    public async Task Deploy_CountsTheItemsPushedToTheCollectionAndToTheAgent()
+    {
+        var (workspace, store) = NestedProject();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, PushedItemCountReturns = 3 };
+
+        var result = await CreateDeploy(store, workspaces).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Equal(2, workspaces.PushedDirectories.Count);
+        Assert.Equal(6, result.PushedItemCount);
+    }
+
+    [Fact]
     public async Task Deploy_WithACollectionInAnotherEnvironment_WarnsAndSkipsIt()
     {
         var (workspace, store) = NestedProject();
@@ -526,8 +542,8 @@ internal sealed class RecordingPullWorkspacePort : ICopilotWorkspacePort
         return OnPull is null ? _inner.PullAsync(workspace, overwrite, cancellationToken) : OnPull(workspace, cancellationToken);
     }
 
-    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken) =>
-        _inner.PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, cancellationToken);
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken) =>
+        _inner.PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, overwriteCustomConnectors, cancellationToken);
 
     public ICopilotWorkspaceOverlay BeginOverlay() => _inner.BeginOverlay();
 }

@@ -71,16 +71,17 @@ public sealed class CopilotWorkspaceServiceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Push_PassesTheOverwriteDecisionToThePort(bool overwrite)
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Push_PassesTheOverwriteDecisionToThePort(bool overwrite, bool overwriteCustomConnectors)
     {
         var workspaces = new FakeCopilotWorkspacePort();
         workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
 
-        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite }, CancellationToken.None);
+        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = overwriteCustomConnectors }, CancellationToken.None);
 
         Assert.Equal(overwrite, workspaces.LastPushOverwrite);
+        Assert.Equal(overwriteCustomConnectors, workspaces.LastPushOverwriteCustomConnectors);
     }
 
     [Fact]

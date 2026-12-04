@@ -1018,7 +1018,7 @@ public sealed class ManagedAgentException : AgentHostingException
     /// <returns>The typed failure.</returns>
     public static ManagedAgentException CustomConnectorPushFailed(ManagedAgentDeployResult deployed, IReadOnlyList<CopilotConnectorFailure> failures) => new(
         ErrorCodes.Deployment.CustomConnectorPushFailed,
-        $"The agent was deployed, but {failures.Select(failure => failure.SchemaName).Distinct(StringComparer.OrdinalIgnoreCase).Count()} custom connector(s) did not reach the environment: {string.Join(" ", failures.Select(failure => failure.Reason).Distinct(StringComparer.Ordinal))} Agent {deployed.SchemaName} in {deployed.TargetEnvironmentId}, deployment {deployed.DeploymentName}.",
+        $"The agent was deployed, but {failures.Select(failure => failure.SchemaName ?? failure.Reason).Distinct(StringComparer.OrdinalIgnoreCase).Count()} custom connector(s) did not reach the environment: {string.Join(" ", failures.Select(failure => failure.Reason).Distinct(StringComparer.Ordinal))} Agent {deployed.SchemaName} in {deployed.TargetEnvironmentId}, deployment {deployed.DeploymentName}.",
         ExitCodes.Failure,
         "custom-connector-push-failed",
         "The deploy is recorded, but nothing was published. Resolve what is reported for each connector and every warning the deploy listed, then run the same `msagent agent deploy` command again, adding --overwrite only where a reason asks to replace the cloud copy.")

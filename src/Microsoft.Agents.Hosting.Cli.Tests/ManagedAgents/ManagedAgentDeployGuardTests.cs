@@ -401,6 +401,25 @@ public sealed class ManagedAgentDeployGuardTests
     }
 
     [Fact]
+    public async Task Deploy_WithPublishWhenConnectorFailuresNameNoConnector_CountsEachReasonAndFailsWithoutPublishing()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var catalog = new FakeCopilotCatalogPort();
+        var weather = CopilotTestFixtures.ConnectorFailure("Weather") with { SchemaName = null };
+        var traffic = CopilotTestFixtures.ConnectorFailure("Traffic") with { SchemaName = null };
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => Create(store, FailingConnectors(workspace.Root, weather, traffic), catalog).DeployAsync(Request() with { Publish = true }, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.Deployment.CustomConnectorPushFailed, failure.ErrorCode);
+        Assert.StartsWith("The agent was deployed, but 2 custom connector(s) did not reach the environment:", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(weather.Reason, failure.Message, StringComparison.Ordinal);
+        Assert.Contains(traffic.Reason, failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, catalog.PublishCalls);
+    }
+
+    [Fact]
     public async Task Deploy_WhenACustomConnectorIsNotPushed_KeepsEveryOtherWarningInThePartialResult()
     {
         const string refusedPrompt = "AI prompt 'Summarize' was not saved: the service refused it.";
@@ -422,11 +441,12 @@ public sealed class ManagedAgentDeployGuardTests
         var (workspace, store) = Registered();
         using var _ = workspace;
         using var scope = new CurrentDirectoryScope(workspace.Root);
-        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = CopilotTestFixtures.DataverseOrganization, AuxiliaryChangeCountReturns = 2 };
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = CopilotTestFixtures.DataverseOrganization, AuxiliaryChangeCountReturns = 2, PushedItemCountReturns = 5 };
 
         var result = await Create(store, workspaces, new FakeCopilotCatalogPort()).DeployAsync(Request(), CancellationToken.None);
 
         Assert.Equal(2, result.AuxiliaryChangeCount);
+        Assert.Equal(5, result.PushedItemCount);
         Assert.Equal(0, result.PushedComponentCount);
     }
 

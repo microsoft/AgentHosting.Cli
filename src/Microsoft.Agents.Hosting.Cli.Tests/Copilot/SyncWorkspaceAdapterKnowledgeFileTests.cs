@@ -42,7 +42,7 @@ public sealed class SyncWorkspaceAdapterKnowledgeFileTests
             PushLocalChangesThrows = new InvalidOperationException("Unsupported sync operation. A component references a parent agent that could not be created on the cloud."),
         };
 
-        var failure = await Assert.ThrowsAsync<CopilotStudioException>(() => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<CopilotStudioException>(() => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.ConnectedAgentNotInTarget, failure.ErrorKind);
         Assert.Equal(0, synchronizer.UploadKnowledgeFilesCalls);
@@ -62,7 +62,7 @@ public sealed class SyncWorkspaceAdapterKnowledgeFileTests
             new Change { ChangeType = ChangeType.Update, Name = "Icon", SchemaName = "icon", ChangeKind = "update" },
         ]);
 
-        var failure = await Assert.ThrowsAsync<CopilotStudioException>(() => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<CopilotStudioException>(() => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.KnowledgeUploadFailed, failure.ErrorKind);
         Assert.StartsWith("1 component(s) were pushed", failure.Message, StringComparison.Ordinal);
@@ -74,7 +74,7 @@ public sealed class SyncWorkspaceAdapterKnowledgeFileTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
 
         Assert.Equal(1, synchronizer.UploadKnowledgeFilesCalls);
     }
@@ -84,7 +84,7 @@ public sealed class SyncWorkspaceAdapterKnowledgeFileTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
 
         Assert.Equal(1, synchronizer.PushLocalChangesCalls);
         Assert.Equal(0, synchronizer.PushChangesetCalls);
@@ -95,7 +95,7 @@ public sealed class SyncWorkspaceAdapterKnowledgeFileTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
 
         Assert.Equal(
             [nameof(IWorkspaceSynchronizer.PushLocalChangesAsync), nameof(IWorkspaceSynchronizer.UploadKnowledgeFilesAsync)],
@@ -107,7 +107,7 @@ public sealed class SyncWorkspaceAdapterKnowledgeFileTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
 
         Assert.True(synchronizer.LastCheckKnowledgeFiles);
     }

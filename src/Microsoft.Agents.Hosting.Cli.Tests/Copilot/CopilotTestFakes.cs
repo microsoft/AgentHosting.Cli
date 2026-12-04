@@ -163,6 +163,8 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public bool? LastPushOverwriteSharedEnvironmentVariables { get; private set; }
 
+    public bool? LastPushOverwriteCustomConnectors { get; private set; }
+
     public int PullCalls { get; private set; }
 
     public int CloneCalls { get; private set; }
@@ -279,13 +281,15 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public int AuxiliaryChangeCountReturns { get; init; }
 
+    public int PushedItemCountReturns { get; init; }
+
     public int? ComponentCountReturns { get; init; }
 
     public IReadOnlyList<string> UploadedFileNamesReturns { get; init; } = [];
 
     public Dictionary<string, IReadOnlyList<CopilotChange>> PushedChangesByDirectory { get; } = [];
 
-    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken)
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken)
     {
         PushCalls++;
         PushOverlayStates.Add(OverlayActive);
@@ -293,6 +297,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         PushedWorkspaces.Add(workspace);
         LastPushOverwrite = overwrite;
         LastPushOverwriteSharedEnvironmentVariables = overwriteSharedEnvironmentVariables;
+        LastPushOverwriteCustomConnectors = overwriteCustomConnectors;
         PushedDirectories.Add(workspace.WorkspacePath);
 
         if (PushThrows is not null)
@@ -306,7 +311,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         }
 
         var changes = PushedChangesByDirectory.TryGetValue(workspace.WorkspacePath, out var selected) ? selected : LocalChanges;
-        return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings, ConnectorFailures = PushConnectorFailuresByDirectory.TryGetValue(workspace.WorkspacePath, out var connectorFailures) ? connectorFailures : [] });
+        return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, PushedItemCount = PushedItemCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings, ConnectorFailures = PushConnectorFailuresByDirectory.TryGetValue(workspace.WorkspacePath, out var connectorFailures) ? connectorFailures : [] });
     }
 
     public List<RecordingWorkspaceOverlay> Overlays { get; } = [];

@@ -138,8 +138,11 @@ public sealed record CopilotPushOutcome
     /// <summary>How many of the sent component changes the service stored, excluding the agent's settings and icon.</summary>
     public int ComponentCount { get; init; }
 
-    /// <summary>How many items besides components the service stored, such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
+    /// <summary>How many workflows the service was asked to store that <see cref="Changes"/> does not already report.</summary>
     public int AuxiliaryChangeCount { get; init; }
+
+    /// <summary>How many items the service stored, components and everything else such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
+    public int PushedItemCount { get; init; }
 
     /// <summary>
     /// The knowledge and attachment files the service was sent, by file name.
@@ -237,9 +240,10 @@ public interface ICopilotWorkspacePort
     /// changed underneath. The baseline is always taken from the service, never from local content.
     /// </param>
     /// <param name="overwriteSharedEnvironmentVariables">Whether the push may replace the values of shared environment variables the target environment already holds.</param>
+    /// <param name="overwriteCustomConnectors">Whether the push may replace custom connectors the target environment already holds.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
     /// <returns>The changes that were uploaded, and anything the service declined.</returns>
-    Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken);
+    Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken);
 
     /// <summary>Starts holding every workspace write Sync makes in memory, until the overlay is disposed.</summary>
     /// <returns>The overlay, which ends when it is disposed.</returns>
@@ -353,6 +357,9 @@ public sealed record CopilotAttachCommand
 
     /// <summary>Whether the attach may go ahead when the workspace would replace the values of shared environment variables the target environment already holds.</summary>
     public bool OverwriteSharedEnvironmentVariables { get; init; }
+
+    /// <summary>Whether the attach may replace custom connectors the target environment already holds.</summary>
+    public bool OverwriteCustomConnectors { get; init; }
 }
 
 /// <summary>The agent an attach created or adopted.</summary>

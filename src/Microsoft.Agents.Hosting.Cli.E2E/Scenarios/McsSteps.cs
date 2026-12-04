@@ -7,6 +7,8 @@ namespace Microsoft.Agents.Hosting.Cli.E2E.Scenarios;
 /// <summary>Steps every MCS scenario shares, so a deploy is described once rather than fifty times.</summary>
 public static class McsSteps
 {
+    private static readonly string[] OverwriteSharedFixtureConnector = ["--overwrite"];
+
     /// <summary>Reads one property of the connection a workspace's <c>.mcs/conn.json</c> records, or null when it records none.</summary>
     public static string? ConnectionProperty(string workspaceDirectory, string propertyName)
     {
@@ -117,7 +119,7 @@ public static class McsSteps
         await GuardSchemaNameAsync(context, workspace, context.DevEnvironmentId).ConfigureAwait(false);
         await InitAsync(context, workspace).ConfigureAwait(false);
         await CreateSlotAsync(context, workspace, deploymentName, context.DevEnvironmentId).ConfigureAwait(false);
-        var deployed = await DeployAsync(context, workspace, deploymentName).ConfigureAwait(false);
+        var deployed = await DeployAsync(context, workspace, deploymentName, OverwriteSharedFixtureConnector).ConfigureAwait(false);
         return (workspace, deployed);
     }
 
@@ -191,7 +193,7 @@ public static class McsSteps
         }
 
         await CreateSlotAsync(context, workspace, SessionDeploymentName, context.DevEnvironmentId).ConfigureAwait(false);
-        var deployed = await DeployAsync(context, workspace, SessionDeploymentName).ConfigureAwait(false);
+        var deployed = await DeployAsync(context, workspace, SessionDeploymentName, kind == SessionAgentKind.FixtureClassic ? OverwriteSharedFixtureConnector : []).ConfigureAwait(false);
 
         return new SessionAgent(kind, workspace, deployed, SessionDeploymentName);
     }

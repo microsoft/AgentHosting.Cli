@@ -13,7 +13,6 @@ using Microsoft.Agents.ObjectModel;
 using Microsoft.Agents.Platform.Content;
 using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
-using Microsoft.CopilotStudio.Sync.Copy;
 using Microsoft.CopilotStudio.Sync.Dataverse;
 using Microsoft.Extensions.DependencyInjection;
 using CoreCluster = Microsoft.Agents.Hosting.Cli.Core.Environments.CoreServicesClusterCategory;
@@ -191,20 +190,6 @@ public sealed class SyncHttpBoundaryTests
         Assert.Equal(HttpStatusCode.TooManyRequests, failure.StatusCode);
         Assert.Equal(HttpMethod.Post, Assert.Single(transport.Requests).Method);
         Assert.Single(credentials.Requests);
-    }
-
-    [Fact]
-    public async Task TheRegisteredSdkClientRefusesAConnectorUpdateThePushMayNotOverwriteBeforeSendingIt()
-    {
-        var transport = new Transport(HttpStatusCode.OK);
-        using var services = Services(new ProfileSyncResourceTests.Credentials(), new RecordingTokenProvider(), transport, new HostFactory(transport));
-        var sdk = services.GetRequiredService<ISyncDataverseClient>();
-
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => ((ICustomConnectorOperations)sdk).SaveConnectorAsync(new CustomConnectorMetadata { ConnectorId = Guid.NewGuid(), Name = "cr_weather" }, exists: true, expectedVersion: 7, default));
-
-        Assert.Contains("--overwrite", failure.Message, StringComparison.Ordinal);
-        Assert.Empty(transport.Requests);
-        Assert.All(new object[] { services.GetRequiredService<SyncDataverseClient>(), services.GetRequiredService<ISyncComponentCollectionDataverseClient>(), services.GetRequiredService<IStandaloneWorkflowDataverseClient>(), services.GetRequiredService<ICopyDataverseClient>() }, client => Assert.Same(sdk, client));
     }
 
     [Theory]
