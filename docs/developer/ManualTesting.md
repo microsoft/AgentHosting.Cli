@@ -46,7 +46,7 @@ capture; the bounded geography trace is identified by `[telemetry-routing]`.
 |---|---|
 | `captured-context-resolved`, `routing-start`, `lookup-start budgetMs=5000` | The invocation reached eligible production geography routing. |
 | `cache-miss` or `cache-expired` | No reusable decision exists for the selected cloud/ring/tenant/environment; the live lookup follows only for an observed command target. A targetless profile-cache lookup stays EU. |
-| `profile-environment-resolved`, then `profile-cache-lookup` | No command environment was observed. The active profile's bound selected/default environment is used only to read an exact cached decision; no token or geography request follows, including on a miss. |
+| `profile-environment-resolved`, then `profile-cache-lookup` | No command environment was observed. The invocation profile snapshot's bound selected/default environment is used only to read an exact cached decision; no token or geography request follows, including on a miss. |
 | `profile-environment-unavailable` or `profile-environment-failed` | No eligible profile selection was available, or its optional metadata read failed; identifiers and failure details are withheld. Existing cloud/ring routing gates still apply. |
 | `cache-hit collector=EU` or `Global` | A confirmed decision less than 24 hours old was reused; no telemetry token acquisition or cluster request is needed for this environment. |
 | `cache-written collector=EU` or `Global` | The recognized live geography result was persisted for later invocations. |
@@ -67,6 +67,7 @@ capture; the bounded geography trace is identified by `[telemetry-routing]`.
 | `lookup-deadline pendingStage=TokenAcquisitionStarted` | The metadata budget expired while silent token acquisition was pending. |
 | `lookup-deadline pendingStage=RequestStarted` | The metadata budget expired while the cluster HTTP request was pending. |
 | `lookup-skipped` or `routing-skipped` | The fixed reason identifies incomplete targeting, context mismatch or another routing gate. |
+| `routing-skipped reason=profile-context-unknown collector=none` | A profile mutation in this invocation has no known replacement snapshot. Sending is suppressed rather than reusing the previous cloud/ring. |
 | `destination collector=EU` or `Global` | This is the chosen batch destination, not evidence that the collector accepted the batch. |
 
 Elapsed milliseconds are measured from the first trace line, not command start.
@@ -85,12 +86,18 @@ If there is no routing trace, check collection preference, command suppression,
 activation eligibility and whether the command reached telemetry flush. `env list`
 enumerates inventory without selecting a telemetry target, and `agent show` reads
 only local records, so neither demonstrates the environment-geography request.
-They can now reuse an exact valid cache entry for the current active profile's
+They can reuse an exact valid cache entry for the invocation profile snapshot's
 selected/default environment. With an approved local project, `agent show
 --project "<approved-project-path>" --json --debug` can demonstrate
 `profile-cache-lookup` followed by a hit and the matching destination. A miss or
 expired entry must retain EU without `TokenAcquisitionStarted` or `RequestStarted`;
-no resource `environmentId` is added merely by this routing fallback.
+no resource `environmentId` is added merely by this routing fallback. Changing
+the active profile in another process must not change this batch's attribution,
+collector, or production/nonproduction ingestion identity. Profile changes
+within this invocation update attribution and routing together; a sovereign
+selection suppresses sending even if the persisted profile file later becomes
+unreadable. Resource-only environment observations must not use the profile-cache
+fallback, including when mixed with fully resolved environments.
 Do not increase the budget, retry a mutation, or run a different probe to infer
 that the existing path worked.
 

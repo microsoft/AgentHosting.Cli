@@ -350,7 +350,6 @@ internal static class Program
                 sp.GetService<TelemetryRoutingDiagnostics>(),
                 new FileTelemetryCollectorCache(options.ConfigDirectory, TimeProvider.System,
                     sp.GetService<TelemetryRoutingDiagnostics>()),
-                sp.GetRequiredService<IAuthProfileStore>(),
                 sp.GetRequiredService<EnvironmentSelectionService>()));
         services.AddSingleton(sp => new TelemetryControlService(
             sp.GetRequiredService<ITelemetryPreferenceStore>(),
@@ -375,7 +374,9 @@ internal static class Program
             typeof(Program).Assembly,
             sp.GetRequiredService<CommandTelemetryTenantObserver>(),
             sp.GetRequiredService<CommandTelemetryEnvironmentObserver>(),
-            sp.GetRequiredService<ICommandTelemetryProfileContextSource>()));
+            sp.GetRequiredService<ICommandTelemetryProfileContextSource>(),
+            profileSnapshot: CommandTelemetryProfileSnapshot.FromProfile(
+                invocation.Profile, sp.GetRequiredService<AuthSessionContext>())));
 
         await using var provider = services.BuildServiceProvider();
         var operations = provider.GetRequiredService<IAgentHostingOperations>();

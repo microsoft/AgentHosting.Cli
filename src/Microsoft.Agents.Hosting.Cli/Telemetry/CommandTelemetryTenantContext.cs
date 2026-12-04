@@ -61,11 +61,8 @@ internal sealed class CommandTelemetryTenantObserver :
             return;
         }
 
-        _current.Value?.Session?.ObserveActiveProfile(
-            CommandTelemetryProfileContext.FromProfile(
-                profile,
-                _sessionContext),
-            revision);
+        var snapshot = CommandTelemetryProfileSnapshot.FromProfile(profile, _sessionContext);
+        _current.Value?.Session?.ObserveActiveProfile(snapshot.Context, revision, snapshot);
     }
 
     internal IDisposable BeginSession(CommandTelemetrySession session)

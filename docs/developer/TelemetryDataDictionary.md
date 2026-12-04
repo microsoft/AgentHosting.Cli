@@ -107,8 +107,10 @@ not permit collection of raw argument lists or unrelated argument values.
 Known tenant attribution appears in both the direct field and custom dimension,
 independently of principal presence, including on `HostCase`. A valid, nonempty
 active-profile `TenantId` is authoritative, even without optional authenticated
-metadata or when normal authentication reports another tenant. Profile switches
-replace it and logout clears it. Attributed attempts and outcomes use the same
+metadata or when normal authentication reports another tenant. The profile is
+captured for the invocation and shared with routing; changes by another process
+do not replace it. Profile switches within the invocation replace it and logout
+clears it. Attributed attempts and outcomes use the same
 invocation tenant/principal pair, including enrichment and profile changes before
 flush. Principals must be verified for the selected tenant and account; persisted
 principals additionally require matching authenticated-tenant and CLI-context

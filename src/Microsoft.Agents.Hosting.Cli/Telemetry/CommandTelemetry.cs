@@ -658,6 +658,8 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
     private readonly List<CommandTelemetryRecord> _records = [];
     private readonly Dictionary<string, string> _environmentTargets =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _resourceEnvironmentTargets =
+        new(StringComparer.OrdinalIgnoreCase);
     private CommandTelemetryPath? _path;
     private bool _targetsAgent;
     private string? _agentType;
@@ -678,6 +680,7 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
     private Guid? _tenantId;
     private Guid? _principalObjectId;
     private CommandTelemetryProfileContext? _selectedProfile;
+    private CommandTelemetryProfileSnapshot? _profileSnapshot;
     private bool _principalConflict;
     private bool _tenantConflict;
     private bool _hasFreshObservation;
@@ -710,7 +713,8 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
         CommandTelemetryProfileContext? selectedProfile = null,
         TimeSpan? flushTimeout = null,
         ICommandTelemetryTransport? transport = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        CommandTelemetryProfileSnapshot? profileSnapshot = null)
     {
         _destinationResolver = destinationResolver
             ?? throw new ArgumentNullException(nameof(destinationResolver));
@@ -726,7 +730,8 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
         _sessionId = Guid.NewGuid();
         _tenantObserver = tenantObserver;
         _environmentObserver = environmentObserver;
-        ApplySelectedProfile(selectedProfile);
+        _profileSnapshot = profileSnapshot;
+        ApplySelectedProfile(profileSnapshot is not null ? profileSnapshot.Context : selectedProfile);
     }
 
     internal static CommandTelemetrySession Disabled(
@@ -1117,6 +1122,7 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
 
             _lastMutationRevision = revision;
             _selectedProfile = null;
+            _profileSnapshot = CommandTelemetryProfileSnapshot.Unknown;
             if (_latestFreshRevision >= revision)
             {
                 return;
@@ -1129,7 +1135,8 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
 
     internal void ObserveActiveProfile(
         CommandTelemetryProfileContext? profile,
-        long revision)
+        long revision,
+        CommandTelemetryProfileSnapshot? profileSnapshot = null)
     {
         if (_destinationResolver is null)
         {
@@ -1146,6 +1153,7 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
             }
 
             _lastProfileRevision = revision;
+            _profileSnapshot = profileSnapshot ?? CommandTelemetryProfileSnapshot.Unknown;
             ApplySelectedProfile(profile);
             ApplyAttributionToRecords();
         }
@@ -1229,6 +1237,16 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
 
             ObserveAgentType(agentType);
             ObserveEnvironmentId(environmentId);
+            if (environmentId is not null && !_environmentTargetConflict)
+            {
+                var normalized = NormalizeIdentifier(environmentId, isGuid: false);
+                if (normalized is null
+                    || (_resourceEnvironmentTargets.Count >= MaximumEnvironmentTargetCount
+                        && !_resourceEnvironmentTargets.Contains(normalized)))
+                    _environmentTargetConflict = true;
+                else
+                    _resourceEnvironmentTargets.Add(normalized);
+            }
             if (_agentTypeConflict)
             {
                 return;
@@ -1296,20 +1314,7 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
             return;
         }
 
-        string? normalized = null;
-        if (isGuid)
-        {
-            if (Guid.TryParse(candidate, out var guid) && guid != Guid.Empty)
-            {
-                normalized = guid.ToString("D");
-            }
-        }
-        else if (candidate.Length is > 0 and <= 128
-            && candidate.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
-        {
-            normalized = candidate;
-        }
-
+        string? normalized = NormalizeIdentifier(candidate, isGuid);
         if (normalized is null)
         {
             current = null;
@@ -1326,6 +1331,15 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
         }
 
         current ??= normalized;
+    }
+
+    private static string? NormalizeIdentifier(string candidate, bool isGuid)
+    {
+        if (isGuid)
+            return Guid.TryParse(candidate, out var guid) && guid != Guid.Empty ? guid.ToString("D") : null;
+        return candidate.Length is > 0 and <= 128
+            && candidate.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
+                ? candidate : null;
     }
 
     public async ValueTask DisposeAsync()
@@ -1350,14 +1364,17 @@ internal sealed class CommandTelemetrySession : IAsyncDisposable
             deployment = _deployment;
             records = [.. _records];
             target = _environmentTargetConflict
+                || _resourceEnvironmentTargets.Any(environment => !_environmentTargets.ContainsKey(environment))
                 ? TelemetryEnvironmentTarget.Unknown
                 : _environmentTargets.Count == 0
                     ? TelemetryEnvironmentTarget.Absent
                     : TelemetryEnvironmentTarget.Resolved(
                         _environmentTargets.Select(pair =>
                             new ResolvedEnvironmentTarget(pair.Key, pair.Value)));
+            target = target with { ProfileSnapshot = _profileSnapshot };
             _records.Clear();
             _environmentTargets.Clear();
+            _resourceEnvironmentTargets.Clear();
         }
 
         if (_destinationResolver is null || records.Length == 0)
@@ -1676,6 +1693,7 @@ internal sealed class CommandTelemetrySessionFactory
     private readonly CommandTelemetryTenantObserver? _tenantObserver;
     private readonly CommandTelemetryEnvironmentObserver? _environmentObserver;
     private readonly ICommandTelemetryProfileContextSource? _profileSource;
+    private readonly CommandTelemetryProfileSnapshot? _profileSnapshot;
     private readonly TimeSpan _policyTimeout;
     private readonly TimeSpan? _flushTimeout;
     private readonly ICommandTelemetryTransport? _transport;
@@ -1694,7 +1712,8 @@ internal sealed class CommandTelemetrySessionFactory
         ICommandTelemetryProfileContextSource? profileSource = null,
         TimeSpan? policyTimeout = null,
         TimeSpan? flushTimeout = null,
-        ICommandTelemetryTransport? transport = null)
+        ICommandTelemetryTransport? transport = null,
+        CommandTelemetryProfileSnapshot? profileSnapshot = null)
     {
         _controls = controls ?? throw new ArgumentNullException(nameof(controls));
         _destinationResolver = destinationResolver
@@ -1709,6 +1728,7 @@ internal sealed class CommandTelemetrySessionFactory
         _tenantObserver = tenantObserver;
         _environmentObserver = environmentObserver;
         _profileSource = profileSource;
+        _profileSnapshot = profileSnapshot;
         _policyTimeout = policyTimeout ?? DefaultPolicyTimeout;
         ValidatePolicyTimeout(_policyTimeout, nameof(policyTimeout));
         if (flushTimeout is { } timeout)
@@ -1788,12 +1808,14 @@ internal sealed class CommandTelemetrySessionFactory
                 _cliVersion!,
                 _tenantObserver,
                 _environmentObserver,
-                await TryLoadSelectedProfileAsync(
-                    budget,
-                    cancellationToken,
-                    workerCancellation.Token),
+                _profileSnapshot is not null ? _profileSnapshot.Context
+                    : await TryLoadSelectedProfileAsync(
+                        budget,
+                        cancellationToken,
+                        workerCancellation.Token),
                 _flushTimeout,
-                _transport);
+                _transport,
+                profileSnapshot: _profileSnapshot);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

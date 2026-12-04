@@ -122,7 +122,6 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
     CommandTelemetryTenantObserver? tenantObserver,
     TelemetryRoutingDiagnostics? diagnostics = null,
     FileTelemetryCollectorCache? collectorCache = null,
-    IAuthProfileStore? profileStore = null,
     EnvironmentSelectionService? environmentSelections = null) : ITelemetryDestinationResolver
 {
     public bool ActivationAvailable => targetKnown &&
@@ -137,6 +136,19 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
                 diagnostics?.Write("routing-skipped", "reason=target-unclassified collector=none");
                 return null;
             }
+            var snapshot = target.ProfileSnapshot;
+            if (snapshot is { IsKnown: false })
+            {
+                diagnostics?.Write("routing-skipped", "reason=profile-context-unknown collector=none");
+                return null;
+            }
+            var profileTarget = snapshot?.Profile is { } selectedProfile
+                ? PowerPlatformApiTargetSelection.TargetFor(selectedProfile.Cloud, selectedProfile.Ring) : null;
+            if (profileTarget is { Cloud: not CloudInstance.Public })
+            {
+                diagnostics?.Write("routing-skipped", "reason=cloud-no-send collector=none");
+                return null;
+            }
             var captured = target.Environments.Select(contexts.For).ToArray();
             if (captured.Any(context => context is null))
             {
@@ -149,25 +161,20 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
                 return null;
             }
             diagnostics?.Write("captured-context-resolved");
-            var resourceTarget = captured.FirstOrDefault()?.Target ?? contexts.Current?.Target ?? bootstrapTarget;
+            var resourceTarget = captured.FirstOrDefault()?.Target ?? profileTarget
+                ?? (snapshot is not null ? bootstrapTarget : contexts.Current?.Target ?? bootstrapTarget);
             ResolvedEnvironmentTarget? cachedProfileEnvironment = null;
             if (target.IsAbsent && collectorCache is not null
-                && profileStore is not null && environmentSelections is not null && ActivationAvailable)
+                && snapshot?.Profile is { } profile && environmentSelections is not null
+                && resourceTarget.Cloud == CloudInstance.Public && resourceTarget.Ring == PowerPlatformApiRing.Production
+                && new TelemetryDestinationResolver(resourceTarget, geography).ActivationAvailable)
             {
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var profile = await profileStore.GetActiveProfileAsync(cancellationToken).ConfigureAwait(false);
-                    if (profile is not null)
-                    {
-                        resourceTarget = PowerPlatformApiTargetSelection.TargetFor(profile.Cloud, profile.Ring);
-                        if (resourceTarget.Cloud == CloudInstance.Public && resourceTarget.Ring == PowerPlatformApiRing.Production)
-                        {
-                            var binding = await environmentSelections.GetActiveBindingAsync(profile, cancellationToken).ConfigureAwait(false);
-                            if (binding is { IsBound: true, IsSignedIn: true })
-                                cachedProfileEnvironment = new(binding.Environment.EnvironmentId, binding.Environment.TenantId);
-                        }
-                    }
+                    var binding = await environmentSelections.GetActiveBindingAsync(profile, cancellationToken).ConfigureAwait(false);
+                    if (binding is { IsBound: true, IsSignedIn: true })
+                        cachedProfileEnvironment = new(binding.Environment.EnvironmentId, binding.Environment.TenantId);
                     diagnostics?.Write(cachedProfileEnvironment is null
                         ? "profile-environment-unavailable" : "profile-environment-resolved");
                 }

@@ -1188,12 +1188,39 @@ public sealed class CommandTelemetryAccountTests
         return Assert.IsType<string>(transport.Payload);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvocationSnapshotPreventsASecondProfileReadFromChangingAttribution(bool signedOut)
+    {
+        var source = new RecordingProfileSource(new("other-account", TenantB, UserB));
+        var transport = new CapturingTransport();
+        var snapshot = CommandTelemetryProfileSnapshot.FromProfile(
+            signedOut ? null : Profile("account-a", TenantA, UserA), SessionContext());
+        await using var session = await Factory(source, new CommandTelemetryTenantObserver(), transport,
+            profileSnapshot: snapshot).CreateAsync(false, default);
+        session.RecordAttempt(Path());
+        session.RecordOutcome(CommandTelemetryOutcome.Success);
+
+        await session.DisposeAsync();
+
+        Assert.Equal(0, source.ReadCalls);
+        Assert.All(Parse(Assert.IsType<string>(transport.Payload)), item =>
+        {
+            if (signedOut)
+                Assert.False(Data(item).TryGetProperty("tenantId", out _));
+            else
+                Assert.Equal(TenantA.ToString("D"), Data(item).GetProperty("tenantId").GetString());
+        });
+    }
+
     private static CommandTelemetrySessionFactory Factory(
         ICommandTelemetryProfileContextSource source,
         CommandTelemetryTenantObserver observer,
         CapturingTransport transport,
         TelemetryControlService? controls = null,
-        TimeSpan? policyTimeout = null) =>
+        TimeSpan? policyTimeout = null,
+        CommandTelemetryProfileSnapshot? profileSnapshot = null) =>
         new(
             controls ?? EnabledControls(),
             new FixedDestinationResolver(Destination()),
@@ -1204,7 +1231,8 @@ public sealed class CommandTelemetryAccountTests
             // Attribution assertions must not race production deadlines under CI coverage.
             policyTimeout: policyTimeout ?? TimeSpan.FromSeconds(10),
             flushTimeout: TimeSpan.FromSeconds(10),
-            transport: transport);
+            transport: transport,
+            profileSnapshot: profileSnapshot);
 
     private static TelemetryControlService EnabledControls() =>
         new(

@@ -4,6 +4,29 @@ using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Telemetry;
 
+internal sealed record CommandTelemetryProfileSnapshot
+{
+    private readonly AuthSessionContext? _sessionContext;
+
+    private CommandTelemetryProfileSnapshot(AuthProfile? profile, AuthSessionContext? sessionContext, bool isKnown)
+    {
+        Profile = profile;
+        _sessionContext = sessionContext;
+        IsKnown = isKnown;
+    }
+
+    internal AuthProfile? Profile { get; }
+    internal bool IsKnown { get; }
+    internal CommandTelemetryProfileContext? Context =>
+        CommandTelemetryProfileContext.FromProfile(Profile, _sessionContext);
+
+    internal static CommandTelemetryProfileSnapshot Unknown { get; } = new(null, null, false);
+
+    internal static CommandTelemetryProfileSnapshot FromProfile(
+        AuthProfile? profile, AuthSessionContext? sessionContext = null) =>
+        new(profile, sessionContext, true);
+}
+
 internal readonly record struct CommandTelemetryProfileContext(
     string AccountKey,
     Guid TenantId,

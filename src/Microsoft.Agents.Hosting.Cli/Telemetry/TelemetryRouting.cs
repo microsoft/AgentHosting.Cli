@@ -44,6 +44,8 @@ internal sealed record TelemetryEnvironmentTarget
 
     internal bool IsAbsent { get; }
 
+    internal CommandTelemetryProfileSnapshot? ProfileSnapshot { get; init; }
+
     internal static TelemetryEnvironmentTarget Resolved(
         IEnumerable<ResolvedEnvironmentTarget> environments)
     {
