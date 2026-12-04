@@ -271,7 +271,7 @@ public sealed class CommandTelemetryStateTests
         session.RecordOutcome(CommandTelemetryOutcome.Success);
         await session.DisposeAsync();
 
-        Assert.Equal(TelemetryEnvironmentTarget.Unknown, resolver.LastTarget);
+        Assert.Equal(TelemetryEnvironmentTarget.Absent, resolver.LastTarget);
         Assert.Equal(1, transport.CallCount);
         string payload = Assert.IsType<string>(transport.Payload);
         Assert.Equal(["CommandAttempt"], EventNames(payload));

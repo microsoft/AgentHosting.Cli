@@ -293,13 +293,7 @@ public sealed class FileAuthProfileStore : IAuthProfileManagementStore, IAuthPro
     public async ValueTask<AuthProfileTelemetryContext?> GetActiveTelemetryContextAsync(CancellationToken cancellationToken)
     {
         var active = Active(await ReadDocumentAsync(cancellationToken).ConfigureAwait(false));
-        if (active is null || !TryParseNonemptyGuid(active.AuthenticatedTenantId, out Guid tenantId))
-        {
-            return null;
-        }
-
-        Guid? principal = TryParseNonemptyGuid(active.PrincipalObjectId, out Guid parsed) ? parsed : null;
-        return new(active.AccountKey, active.ClientId, active.Authority, active.Cloud, tenantId, principal);
+        return AuthProfileTelemetryContext.FromProfile(active);
     }
 
     private async Task<T> MutateAsync<T>(Func<AuthProfilesDocument, T> mutate, CancellationToken cancellationToken)
@@ -751,7 +745,4 @@ public sealed class FileAuthProfileStore : IAuthProfileManagementStore, IAuthPro
             // Optional observation must not change product semantics.
         }
     }
-
-    private static bool TryParseNonemptyGuid(string? value, out Guid parsed) =>
-        Guid.TryParse(value, out parsed) && parsed != Guid.Empty;
 }
