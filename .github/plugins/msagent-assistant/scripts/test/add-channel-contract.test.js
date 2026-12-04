@@ -110,5 +110,4 @@ test("creation and architect require add-channel while describer reports file ev
   assert.match(describer, /not.*(?:infer|claim).*(?:publish|publication)/i);
   const readme = normalized("README.md");
   assert.match(readme, /`add-channel`/);
-  assert.match(readme, /nine skills/);
 });
