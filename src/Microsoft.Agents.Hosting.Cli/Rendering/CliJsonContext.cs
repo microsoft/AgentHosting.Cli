@@ -20,6 +20,7 @@ namespace Microsoft.Agents.Hosting.Cli.Rendering;
 [JsonSerializable(typeof(AuthPartialResult))]
 [JsonSerializable(typeof(EnvironmentListResult))]
 [JsonSerializable(typeof(EnvironmentSelectionResult))]
+[JsonSerializable(typeof(ModelListResult))]
 [JsonSerializable(typeof(AgentCreateResult))]
 [JsonSerializable(typeof(AgentDeployResult))]
 [JsonSerializable(typeof(AgentDeploymentAmsDeleteResult))]
