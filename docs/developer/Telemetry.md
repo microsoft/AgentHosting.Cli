@@ -166,6 +166,15 @@ Captured-profile/context validation, public-cloud/ingestion-key gates and
 collection policy remain ahead of cache use; cached data cannot enable sending
 for an otherwise suppressed invocation.
 
+A captured sovereign product context vetoes sending for the whole invocation,
+including inventory work during staged profile creation that fails before a
+profile or environment is committed. A later Public context cannot clear this
+veto. Each resolved environment's captured profile must also agree with the
+attribution snapshot's profile ID, account, tenant, cloud, and ring. Disagreement
+suppresses the batch before cache or geography work; it never replaces the
+snapshot's identifiers with the other profile's identity. Metadata-only revision
+changes do not create a mismatch when those coordinates remain unchanged.
+
 When no environment target was observed, the host may instead reuse only the
 exact cached decision for the invocation profile snapshot's selected/default
 environment. Only selection metadata is read at flush; the active profile is
@@ -297,7 +306,10 @@ no eligible bound selection;
 details (local diagnostic category 5). A miss on this path never starts a live
 geography lookup. `routing-skipped reason=profile-context-unknown collector=none`
 indicates an in-invocation profile mutation without a known replacement snapshot;
-the batch is not sent.
+the batch is not sent. `routing-skipped reason=captured-profile-mismatch collector=none`
+indicates disagreement between a resolved product profile and the attribution
+snapshot. `routing-skipped reason=cloud-no-send collector=none` also covers a
+captured sovereign product context, even when profile creation never commits.
 
 The `geography-result` stage contains only a recognized normalized routing value,
 `missing`, or `unrecognized`; arbitrary `geoLongName` strings are not printed.

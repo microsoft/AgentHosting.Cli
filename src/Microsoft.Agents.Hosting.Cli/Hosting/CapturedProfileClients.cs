@@ -39,8 +39,10 @@ internal sealed class CapturedProfileClients(
         ConcurrentDictionary<ContextKey, EnvironmentResolutionContext>> _contexts = new();
     private EnvironmentResolutionContext? _current = bootstrapProfile is null ? null
         : new(bootstrapProfile, PowerPlatformApiTargetSelection.TargetFor(bootstrapProfile.Cloud, bootstrapProfile.Ring));
+    private int _sovereignContextObserved;
 
     internal EnvironmentResolutionContext? Current => Volatile.Read(ref _current);
+    internal bool HasSovereignContext => Volatile.Read(ref _sovereignContextObserved) != 0;
     internal EnvironmentResolutionContext? For(ResolvedEnvironmentTarget target)
     {
         if (_contexts.TryGetValue((target.EnvironmentId.ToUpperInvariant(), target.TenantId.ToUpperInvariant()), out var matches))
@@ -53,15 +55,22 @@ internal sealed class CapturedProfileClients(
 
     internal void Capture(ResolvedEnvironmentTarget target, EnvironmentResolutionContext context)
     {
-        Volatile.Write(ref _current, context);
+        CaptureCurrent(context);
         _contexts.GetOrAdd((target.EnvironmentId.ToUpperInvariant(), target.TenantId.ToUpperInvariant()),
             _ => new())[new(context.Profile.ProfileId, context.Profile.Revision, context.Target)] = context;
     }
 
     public IEnvironmentClient CreateClient(EnvironmentResolutionContext context)
     {
-        Volatile.Write(ref _current, context);
+        CaptureCurrent(context);
         return new CapturedInventory(_factory.CreateClient(context), context, _contexts);
+    }
+
+    private void CaptureCurrent(EnvironmentResolutionContext context)
+    {
+        if (context.Target.Cloud != CloudInstance.Public || context.Profile.Cloud != CloudInstance.Public)
+            Interlocked.Exchange(ref _sovereignContextObserved, 1);
+        Volatile.Write(ref _current, context);
     }
 
     private sealed class CapturedInventory(IEnvironmentClient inner, EnvironmentResolutionContext context,
@@ -124,7 +133,7 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
     FileTelemetryCollectorCache? collectorCache = null,
     EnvironmentSelectionService? environmentSelections = null) : ITelemetryDestinationResolver
 {
-    public bool ActivationAvailable => targetKnown &&
+    public bool ActivationAvailable => targetKnown && !contexts.HasSovereignContext &&
         new TelemetryDestinationResolver(contexts.Current?.Target ?? bootstrapTarget, geography).ActivationAvailable;
 
     public async ValueTask<TelemetryDestination?> ResolveAsync(TelemetryEnvironmentTarget target, CancellationToken cancellationToken)
@@ -144,7 +153,7 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
             }
             var profileTarget = snapshot?.Profile is { } selectedProfile
                 ? PowerPlatformApiTargetSelection.TargetFor(selectedProfile.Cloud, selectedProfile.Ring) : null;
-            if (profileTarget is { Cloud: not CloudInstance.Public })
+            if (profileTarget is { Cloud: not CloudInstance.Public } || contexts.HasSovereignContext)
             {
                 diagnostics?.Write("routing-skipped", "reason=cloud-no-send collector=none");
                 return null;
@@ -158,6 +167,15 @@ internal sealed class CapturedProfileTelemetryDestinationResolver(
             if (captured.Select(context => (context!.Profile.ProfileId, context.Profile.Revision, context.Target)).Distinct().Skip(1).Any())
             {
                 diagnostics?.Write("routing-skipped", "reason=captured-context-conflict collector=none");
+                return null;
+            }
+            if (snapshot is not null && captured.Any(context => snapshot.Profile is not { } profile
+                || context!.Profile.ProfileId != profile.ProfileId
+                || context.Profile.AccountKey != profile.AccountKey
+                || !string.Equals(context.Profile.TenantId, profile.TenantId, StringComparison.OrdinalIgnoreCase)
+                || context.Target != profileTarget))
+            {
+                diagnostics?.Write("routing-skipped", "reason=captured-profile-mismatch collector=none");
                 return null;
             }
             diagnostics?.Write("captured-context-resolved");

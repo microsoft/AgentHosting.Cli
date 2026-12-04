@@ -68,6 +68,8 @@ capture; the bounded geography trace is identified by `[telemetry-routing]`.
 | `lookup-deadline pendingStage=RequestStarted` | The metadata budget expired while the cluster HTTP request was pending. |
 | `lookup-skipped` or `routing-skipped` | The fixed reason identifies incomplete targeting, context mismatch or another routing gate. |
 | `routing-skipped reason=profile-context-unknown collector=none` | A profile mutation in this invocation has no known replacement snapshot. Sending is suppressed rather than reusing the previous cloud/ring. |
+| `routing-skipped reason=captured-profile-mismatch collector=none` | A resolved product target used a different profile identity, cloud, or ring than the attribution snapshot. The batch is suppressed before cache or geography work. |
+| `routing-skipped reason=cloud-no-send collector=none` | The selected profile or a captured product context is sovereign. Captured sovereign work vetoes sending even if staged profile creation fails or a later product context is Public. |
 | `destination collector=EU` or `Global` | This is the chosen batch destination, not evidence that the collector accepted the batch. |
 
 Elapsed milliseconds are measured from the first trace line, not command start.

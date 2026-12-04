@@ -731,6 +731,69 @@ public sealed class HostProfileCompositionTests : IDisposable
     }
 
     [Theory]
+    [InlineData("account", false)]
+    [InlineData("tenant", false)]
+    [InlineData("ring", false)]
+    [InlineData("same", true)]
+    [InlineData("metadata", true)]
+    public async Task ResolvedProductContextMustMatchTheAttributionProfile(string change, bool matches)
+    {
+        var services = Configure(false);
+        services.AddSingleton<IResolvedEnvironmentObserver>(sp => new Hosting.CapturedProfileEnvironmentObserver(
+            sp.GetRequiredService<Hosting.CapturedProfileClients>(), new CapturedObserver()));
+        using var provider = services.BuildServiceProvider();
+        var profile = await CreateTelemetryProfileAsync(provider);
+        var output = new StringWriter();
+        var geography = new CountingGeography();
+        var cache = new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output));
+        var resolver = CreateProfileCacheResolver(provider, profile, cache, geography, output);
+        var store = provider.GetRequiredService<IAuthProfileManagementStore>();
+        var target = change == "ring" ? PowerPlatformApiTargetConfig.Test : PowerPlatformApiTargetConfig.Public;
+        var environment = profile.DefaultEnvironment! with
+        {
+            EnvironmentId = "env-product", ApiAudience = target.Audience,
+            ApiEndpoint = new UriBuilder(target.GlobalEndpoint) { Host = "advertised." + target.GlobalEndpoint.Host }.Uri,
+            TenantId = change == "tenant" ? EnvironmentFixtures.FabrikamTenant : profile.TenantId!,
+        };
+        var productProfile = change switch
+        {
+            "same" => profile,
+            "metadata" => await store.SetDefaultEnvironmentAsync(profile.ProfileId, profile.Revision, environment, default),
+            _ => await store.CreateAsync(profile with
+            {
+                ProfileId = "", AccountKey = change == "account" ? "other-account" : profile.AccountKey,
+                TenantId = environment.TenantId, Ring = target.Ring, DefaultEnvironment = environment,
+            }, default),
+        };
+        await cache.WriteAsync(target,
+            new(productProfile.DefaultEnvironment!.EnvironmentId, productProfile.TenantId!), TelemetryLocation.Global, default);
+        output.GetStringBuilder().Clear();
+
+        var transport = await FlushProfileCacheSessionAsync(resolver, profile: profile, mutate: async session =>
+        {
+            var resolved = await provider.GetRequiredService<EnvironmentSelectionService>().ResolveForCommandAsync(null, default);
+            session.ObserveResolvedEnvironment(new(resolved.EnvironmentId, resolved.TenantId));
+        });
+
+        if (matches)
+        {
+            Assert.Equal(TelemetryLocation.Global, transport.Destination?.Location);
+            Assert.Equal("powerappsclient", transport.Destination?.AppName);
+            Assert.Contains(profile.TenantId!, Assert.IsType<string>(transport.Payload));
+        }
+        else
+        {
+            Assert.Null(transport.Destination);
+            Assert.Null(transport.Payload);
+            Assert.Contains("reason=captured-profile-mismatch", output.ToString());
+            Assert.DoesNotContain("stage=cache-", output.ToString());
+        }
+        Assert.Equal(0, geography.Calls);
+        Assert.DoesNotContain(profile.AccountKey, output.ToString());
+        Assert.DoesNotContain(profile.TenantId!, output.ToString());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task InInvocationSovereignSwitchNeverSendsEvenWhenProfileReadsFail(bool corruptProfileFile)
@@ -993,6 +1056,80 @@ public sealed class HostProfileCompositionTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedSovereignProfileCreationNeverSendsToPublicIngestion()
+    {
+        var target = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov);
+        var staged = new AuthProfile
+        {
+            ProfileId = Guid.NewGuid().ToString("N"), AccountKey = "gov-account", Username = "",
+            ClientId = PowerPlatformApiPermissions.AgentHostCliApplicationId, TenantId = EnvironmentFixtures.ContosoTenant,
+            Cloud = target.Cloud, Authority = target.Authority.AuthorityUrl.AbsoluteUri,
+            PrincipalType = AuthPrincipalType.ServicePrincipal, CredentialMethod = AuthCredentialMethod.ClientSecret,
+        };
+        var observer = new CommandTelemetryTenantObserver();
+        var services = Configure(false);
+        services.AddSingleton<IProfileCredentialProvider>(new CapturedCredentials(staged, target, observer, allowCleanup: true));
+        using var http = new HttpClient(new InventoryHandler(target));
+        services.AddKeyedSingleton<HttpClient>("profile-environments", http);
+        using var provider = services.BuildServiceProvider();
+        var output = new StringWriter();
+        var geography = new CountingGeography();
+        var resolver = new Hosting.CapturedProfileTelemetryDestinationResolver(
+            provider.GetRequiredService<Hosting.CapturedProfileClients>(), geography,
+            PowerPlatformApiTargetConfig.Public, true, observer, new(output),
+            new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output)));
+        var transport = new ProfileCacheTransport();
+        await using var session = new CommandTelemetrySession(resolver,
+            new FixedClock(DateTimeOffset.UnixEpoch), "1.2.3-test", tenantObserver: observer,
+            transport: transport, profileSnapshot: CommandTelemetryProfileSnapshot.FromProfile(null));
+        using var scope = session.EnterObservationScope();
+        session.RecordAttempt(CommandTelemetryPath.FromMetadata(["auth", "create"]));
+
+        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() =>
+            provider.GetRequiredService<IAuthProfileOperations>().CreateAsync(new()
+            {
+                Target = target, Tenant = staged.TenantId, ApplicationId = staged.ClientId,
+                ClientSecret = "synthetic-create-secret", Environment = "missing-environment", NonInteractive = true,
+            }, default));
+        session.RecordOutcome(CommandTelemetryOutcome.Failure);
+        await session.DisposeAsync();
+
+        Assert.Null(await provider.GetRequiredService<IAuthProfileStore>().GetActiveProfileAsync(default));
+        Assert.Null(transport.Destination);
+        Assert.Equal(0, geography.Calls);
+        Assert.Contains("reason=cloud-no-send", output.ToString());
+        Assert.DoesNotContain("stage=cache-", output.ToString());
+        Assert.DoesNotContain(staged.TenantId!, output.ToString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SovereignProductContextCannotBeHiddenByALaterPublicContext(bool inventory)
+    {
+        using var provider = Configure(false).BuildServiceProvider();
+        var profile = await CreateTelemetryProfileAsync(provider);
+        var contexts = provider.GetRequiredService<Hosting.CapturedProfileClients>();
+        var sovereign = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.UsGov);
+        var context = new EnvironmentResolutionContext(profile with { Cloud = sovereign.Cloud }, sovereign);
+        if (inventory)
+            contexts.CreateClient(context);
+        else
+            contexts.Capture(new("env-gov", profile.TenantId!), context);
+        var output = new StringWriter();
+        var geography = new CountingGeography();
+        var cache = new FileTelemetryCollectorCache(_directory, TimeProvider.System, new(output));
+        var resolver = CreateProfileCacheResolver(provider, profile, cache, geography, output);
+
+        var transport = await FlushProfileCacheSessionAsync(resolver, profile: profile);
+
+        Assert.Null(transport.Destination);
+        Assert.Equal(0, geography.Calls);
+        Assert.Contains("reason=cloud-no-send", output.ToString());
+        Assert.DoesNotContain("stage=cache-", output.ToString());
+    }
+
+    [Fact]
     public async Task StagedEnvironmentValidationRetainsItsCapturedSovereignProfile()
     {
         var services = Configure(false);
@@ -1067,13 +1204,18 @@ public sealed class HostProfileCompositionTests : IDisposable
             Assert.Null(clients.For(new("env-china", profile.TenantId!)));
         }
 
-    private sealed class CapturedCredentials(AuthProfile staged, PowerPlatformApiTargetConfig target) : IProfileCredentialProvider
+    private sealed class CapturedCredentials(AuthProfile staged, PowerPlatformApiTargetConfig target,
+        IAuthenticationResultObserver? observer = null, bool allowCleanup = false) : IProfileCredentialProvider
     {
         public AuthProfile? Acquired { get; private set; }
         public AuthProfile? Completed { get; private set; }
         public string? Tenant { get; private set; }
         public IReadOnlyList<string>? Scopes { get; private set; }
-        public Task<AuthProfile> AuthenticateAsync(AuthCreateRequest request, CancellationToken ct) => Task.FromResult(staged);
+        public Task<AuthProfile> AuthenticateAsync(AuthCreateRequest request, CancellationToken ct)
+        {
+            observer?.Observe(new(Guid.Parse(staged.TenantId!), null, staged.AccountKey, staged.ClientId));
+            return Task.FromResult(staged);
+        }
         public Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, IReadOnlyList<string> scopes, string? tenant, CancellationToken ct)
         {
             Acquired = profile; Scopes = scopes; Tenant = tenant;
@@ -1087,7 +1229,8 @@ public sealed class HostProfileCompositionTests : IDisposable
 
         public Task CompleteCreationAsync(AuthProfile profile, CancellationToken ct)
         { Completed = profile; return Task.CompletedTask; }
-        public Task RemoveOwnedCredentialAsync(AuthProfile profile, CancellationToken ct) => throw new InvalidOperationException("Cleanup was not expected.");
+        public Task RemoveOwnedCredentialAsync(AuthProfile profile, CancellationToken ct) =>
+            allowCleanup ? Task.CompletedTask : throw new InvalidOperationException("Cleanup was not expected.");
     }
 
     [Fact]
