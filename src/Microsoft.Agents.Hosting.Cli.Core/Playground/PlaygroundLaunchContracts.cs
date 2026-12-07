@@ -77,7 +77,8 @@ public abstract record PlaygroundConnection
     /// <summary>A hosted Direct Line conversation token bound to one user; its credential is never printed.</summary>
     public sealed record Conversation(
         Operations.DeploymentChannelToken Session,
-        string UserId) : PlaygroundConnection
+        string UserId,
+        DateTimeOffset IssuedAtUtc) : PlaygroundConnection
     {
         public override string ToString() => "Conversation { Session = <redacted>, UserId = <redacted> }";
     }

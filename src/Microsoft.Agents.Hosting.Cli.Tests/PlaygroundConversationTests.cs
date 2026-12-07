@@ -28,7 +28,7 @@ public sealed class PlaygroundConversationTests
                 Payload = Session(),
                 TargetName = "Token",
             });
-        });
+        }, () => DateTimeOffset.UtcNow);
 
         var connection = await provider.CreateAsync(new PlaygroundRequest
         {
@@ -47,8 +47,9 @@ public sealed class PlaygroundConversationTests
         Assert.Equal("web", captured.SiteName);
         Assert.Equal("directline", captured.ChannelName);
         Assert.Matches("^dl_[A-Za-z0-9._-]{1,128}$", captured.UserId!);
-        Assert.Equal(captured.UserId, connection.UserId);
-        Assert.Equal(Session(), connection.Session);
+        var conversation = Assert.IsType<PlaygroundConnection.Conversation>(connection);
+        Assert.Equal(captured.UserId, conversation.UserId);
+        Assert.Equal(Session(), conversation.Session);
         Assert.DoesNotContain("CANARY", connection.ToString(), StringComparison.Ordinal);
     }
 
@@ -72,7 +73,7 @@ public sealed class PlaygroundConversationTests
                 Status = DeploymentOperationStatus.Created,
                 Payload = session,
                 TargetName = "Token",
-            }));
+            }), () => DateTimeOffset.UtcNow);
 
         var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
             provider.CreateAsync(new PlaygroundRequest(), CancellationToken.None));
@@ -107,7 +108,10 @@ public sealed class PlaygroundConversationTests
         Assert.Equal(Session().ConversationId, root.GetProperty("conversationId").GetString());
         Assert.Equal("dl_test", root.GetProperty("userId").GetString());
         Assert.Equal(Session().Endpoint, root.GetProperty("endpoint").GetString());
-        Assert.Equal(3600, root.GetProperty("expiresInSeconds").GetInt32());
+        Assert.InRange(
+            root.GetProperty("expiresInSeconds").GetInt32(),
+            PlaygroundConversationHandoff.MinExpiresInSeconds,
+            3600);
         Assert.NotNull(factory.Info);
         Assert.DoesNotContain("CANARY", string.Join(" ", factory.Info.ArgumentList), StringComparison.Ordinal);
         Assert.DoesNotContain(factory.Info.Environment.Values, value => value?.Contains("CANARY", StringComparison.Ordinal) == true);
@@ -117,19 +121,85 @@ public sealed class PlaygroundConversationTests
     }
 
     [Fact]
+    public async Task HandoffExpiryAccountsForTimeSpentIssuingAndDeliveringConversation()
+    {
+        var factory = new ConnectingFactory(TimeSpan.FromMilliseconds(1100));
+        var provider = new AmsPlaygroundConversationProvider(async (_, cancellationToken) =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1100), cancellationToken);
+            return new DeploymentResult<DeploymentChannelToken>
+            {
+                Status = DeploymentOperationStatus.Created,
+                Payload = Session(),
+                TargetName = "Token",
+            };
+        }, () => DateTimeOffset.UtcNow);
+
+        var connection = await provider.CreateAsync(new PlaygroundRequest(), CancellationToken.None);
+        var launcher = new PlaygroundLauncher(factory);
+        Assert.Equal(
+            0,
+            await launcher.RunAsync(
+                Tool(),
+                connection,
+                () => { },
+                CancellationToken.None));
+        var json = await factory.Payload.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        using var document = JsonDocument.Parse(json);
+
+        Assert.InRange(
+            document.RootElement.GetProperty("expiresInSeconds").GetInt32(),
+            PlaygroundConversationHandoff.MinExpiresInSeconds,
+            3597);
+    }
+
+    [Fact]
     public async Task TerminalRoundtripPreservesConversationAndUserPrivately()
     {
         Task<int>? child = null;
         PlaygroundConnection? received = null;
+        var expected = Connection();
         var terminal = new PlaygroundTerminalSession(
             pipe => child = PlaygroundTerminalSession.RunChildAsync(
                 pipe, new CapturingLauncher(connection => received = connection), CancellationToken.None),
             TimeSpan.FromSeconds(10));
 
-        Assert.Equal(0, await terminal.RunAsync(Tool(), Connection(), () => { }, CancellationToken.None));
+        Assert.Equal(0, await terminal.RunAsync(Tool(), expected, () => { }, CancellationToken.None));
         Assert.NotNull(child);
         Assert.Equal(0, await child.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal(Connection(), Assert.IsType<PlaygroundConnection.Conversation>(received));
+        Assert.Equal(expected, Assert.IsType<PlaygroundConnection.Conversation>(received));
+    }
+
+    [Fact]
+    public async Task TerminalStartupTimeoutStopsAnUnresponsiveChild()
+    {
+        var stops = 0;
+        var terminal = new PlaygroundTerminalSession(
+            _ => { },
+            TimeSpan.FromMilliseconds(10),
+            stopTerminal: () => stops++);
+
+        var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
+            terminal.RunAsync(Tool(), Connection(), () => { }, CancellationToken.None));
+
+        Assert.Equal(PlaygroundLaunchFailureKind.StartFailed, failure.Kind);
+        Assert.Equal(1, stops);
+    }
+
+    [Fact]
+    public async Task HostedChildFailureIsReportedAsHandoffFailure()
+    {
+        Task? child = null;
+        var terminal = new PlaygroundTerminalSession(
+            pipe => child = RejectHostedHandoffAsync(pipe),
+            TimeSpan.FromSeconds(5));
+
+        var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
+            terminal.RunAsync(Tool(), Connection(), () => { }, CancellationToken.None));
+
+        Assert.Contains("hosted conversation", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(child);
+        await child.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     private static DeploymentChannelToken Session() => new()
@@ -141,13 +211,25 @@ public sealed class PlaygroundConversationTests
         Endpoint = "https://directline.botframework.com",
     };
 
-    private static PlaygroundConnection.Conversation Connection() => new(Session(), "dl_test");
+    private static PlaygroundConnection.Conversation Connection() =>
+        new(Session(), "dl_test", DateTimeOffset.UtcNow);
 
     private static PlaygroundTool Tool() => new(
         Path.Combine(AppContext.BaseDirectory, "node.exe"),
         [Path.Combine(AppContext.BaseDirectory, "cli.js")],
         Path.Combine(AppContext.BaseDirectory, "cli.js"),
         PlaygroundVersion.Parse("0.2.30"));
+
+    private static async Task RejectHostedHandoffAsync(string pipeName)
+    {
+        await using var pipe = new NamedPipeClientStream(
+            ".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await pipe.ConnectAsync(CancellationToken.None);
+        using var reader = new StreamReader(pipe, leaveOpen: true);
+        Assert.NotNull(await reader.ReadLineAsync());
+        await pipe.WriteAsync(new byte[] { 0 });
+        await pipe.FlushAsync();
+    }
 
     private sealed class CapturingLauncher(Action<PlaygroundConnection> capture) : IPlaygroundLauncher
     {
@@ -159,7 +241,7 @@ public sealed class PlaygroundConversationTests
         }
     }
 
-    private sealed class ConnectingFactory : IPlaygroundProcessFactory
+    private sealed class ConnectingFactory(TimeSpan? connectDelay = null) : IPlaygroundProcessFactory
     {
         public ProcessStartInfo? Info { get; private set; }
         public string? Locator { get; private set; }
@@ -181,6 +263,11 @@ public sealed class PlaygroundConversationTests
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                if (connectDelay is { } delay && delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, timeout.Token);
+                }
+
                 string payload;
                 if (OperatingSystem.IsWindows())
                 {

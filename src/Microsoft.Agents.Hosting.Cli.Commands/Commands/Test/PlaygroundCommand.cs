@@ -21,11 +21,11 @@ public sealed class PlaygroundCommand : CommandBase<PlaygroundRequest, ILiveTest
         OptionCatalog.Value("--schema-name", "MCS schema name, not a managed-agent id."),
         OptionCatalog.Value("--deployment-id", "Deployment record id."),
         OptionCatalog.Value("--deployment-name", "Deployment name."),
-        OptionCatalog.Value("--environment-id", "Destination environment id, asserted against configured targets."),
+        OptionCatalog.Value("--environment-id", "Destination environment id asserted against configured targets, or the AMS home environment for hosted Direct Line."),
         OptionCatalog.Value("--tenant", "Destination tenant id, asserted against configured targets."),
         OptionCatalog.Switch("--plain", "Final-only output, without transient progress."),
         OptionCatalog.Switch("--install-playground", "Allow a global npm install when the playground is missing or below the minimum version; may execute package lifecycle scripts."),
-        OptionCatalog.Value("--site", "Direct Line site that issues the hosted conversation token; valid only with AMS selectors.") with { RequiredFeatures = [FeatureName.AmsFeatures] },
+        OptionCatalog.Value("--site", "Direct Line site that issues the hosted conversation token; valid only with hosted agent and deployment selectors.") with { RequiredFeatures = [FeatureName.AmsFeatures] },
     ];
 
     /// <inheritdoc />
@@ -33,7 +33,7 @@ public sealed class PlaygroundCommand : CommandBase<PlaygroundRequest, ILiveTest
     {
         ArgumentNullException.ThrowIfNull(input);
 
-        if (!input.Json && IsHostedSelection(input))
+        if (!input.Json && Bind(input).IsHostedDirectLine)
         {
             FeatureGate.RequireEnabled(
                 services,
@@ -42,12 +42,6 @@ public sealed class PlaygroundCommand : CommandBase<PlaygroundRequest, ILiveTest
                 "Remove these selectors to use the MCS Direct Line prompt.");
         }
     }
-
-    private static bool IsHostedSelection(ICommandInput input) =>
-        string.Equals(input.GetString("--target"), "directline", StringComparison.OrdinalIgnoreCase) &&
-        HostedSelectors.Any(option => input.GetString(option) is not null);
-
-    private static readonly string[] HostedSelectors = ["--agent-id", "--agent-name", "--deployment-id", "--deployment-name"];
 
     /// <inheritdoc />
     protected override PlaygroundRequest Bind(ICommandInput input) => new()

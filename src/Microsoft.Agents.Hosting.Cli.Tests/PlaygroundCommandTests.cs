@@ -63,6 +63,8 @@ public sealed class PlaygroundCommandTests
             StringComparison.Ordinal);
         Assert.Contains("--plain", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("--target", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("AMS home environment", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("configured targets", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("--query", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("--file", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("--start-conversation", stdout.ToString(), StringComparison.Ordinal);

@@ -5,6 +5,16 @@ namespace Microsoft.Agents.Hosting.Cli.Tests;
 
 public sealed class PlaygroundConversationCleanupTests
 {
+    [Fact]
+    public void UnixSocketPathLimitUsesUtf8ByteCount()
+    {
+        var unicodePath = new string('\u4e00', 34);
+        var shortAsciiPath = new string('a', 100);
+
+        Assert.False(ConversationHandoffChannel.IsUnixSocketPathWithinLimit(unicodePath));
+        Assert.True(ConversationHandoffChannel.IsUnixSocketPathWithinLimit(shortAsciiPath));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -21,7 +31,7 @@ public sealed class PlaygroundConversationCleanupTests
             typeof(ConversationHandoffChannel),
             BindingFlags.Instance | BindingFlags.NonPublic,
             binder: null,
-            args: [socketPath, null, null, directory, socketPath],
+            args: [socketPath, null, null, directory],
             culture: null));
 
         try

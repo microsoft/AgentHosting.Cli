@@ -41,7 +41,7 @@ public sealed class PlaygroundConversationNodeTests
         var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
-            await channel.DeliverAsync(payload, timeout.Token);
+            await channel.DeliverAsync(() => payload, timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
 
             Assert.True(process.ExitCode == 0, await stderr);

@@ -880,7 +880,9 @@ public sealed class PlaygroundExecutionTests
 
         Assert.Equal(0, await RenderAsync(CreateExecution(request, doubles)));
         Assert.Equal(1, doubles.ConversationCalls);
-        Assert.Equal(Conversation(), Assert.IsType<PlaygroundConnection.Conversation>(doubles.LaunchedConnection));
+        var launched = Assert.IsType<PlaygroundConnection.Conversation>(doubles.LaunchedConnection);
+        Assert.Equal(Conversation().Session, launched.Session);
+        Assert.Equal("dl_test", launched.UserId);
         Assert.DoesNotContain("CANARY", doubles.Output.ToString() + doubles.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("masked terminal prompt", doubles.Output.ToString(), StringComparison.Ordinal);
     }
@@ -894,6 +896,9 @@ public sealed class PlaygroundExecutionTests
     [InlineData("project")]
     [InlineData("schema")]
     [InlineData("tenant")]
+    [InlineData("missing-agent")]
+    [InlineData("missing-deployment")]
+    [InlineData("site-only")]
     public async Task HostedDirectLineDoesNotMintTokensForRejectedInvocations(string reason)
     {
         var doubles = new Doubles();
@@ -906,6 +911,9 @@ public sealed class PlaygroundExecutionTests
             "project" => request with { Project = "private-project" },
             "schema" => request with { SchemaName = "private-schema" },
             "tenant" => request with { Tenant = "private-tenant" },
+            "missing-agent" => request with { AgentId = null },
+            "missing-deployment" => request with { DeploymentId = null },
+            "site-only" => new PlaygroundRequest { Target = "directline", SiteName = "web" },
             _ => request,
         };
         if (reason == "prerequisite")
@@ -964,7 +972,8 @@ public sealed class PlaygroundExecutionTests
             ExpiresInSeconds = 3600,
             SiteName = "default",
         },
-        "dl_test");
+        "dl_test",
+        DateTimeOffset.UtcNow);
 
     private static PlaygroundExecution CreateExecution(PlaygroundRequest request, Doubles doubles) =>
         new(

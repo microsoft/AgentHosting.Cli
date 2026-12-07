@@ -6,6 +6,11 @@ public sealed record PlaygroundRequest
     /// <summary>The connection transport: directengine (default) or directline.</summary>
     public string Target { get; init; } = "directengine";
 
+    /// <summary>Whether agent or deployment selectors select the hosted Direct Line route.</summary>
+    public bool IsHostedDirectLine =>
+        string.Equals(Target, "directline", StringComparison.OrdinalIgnoreCase) &&
+        (AgentId is not null || AgentName is not null || DeploymentId is not null || DeploymentName is not null);
+
     /// <summary>The local project directory holding agent.config.json.</summary>
     public string? Project { get; init; }
 

@@ -15,8 +15,11 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
     private static readonly TimeSpan HandoffCancelSignalTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan HandoffCancellationCleanupTimeout = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ConversationStartupTimeout =
+        StartupTimeout + PlaygroundLauncher.ConversationHandoffTimeout + TimeSpan.FromSeconds(5);
     private readonly Action<string> _openTerminal;
     private readonly TimeSpan _startupTimeout;
+    private readonly TimeSpan _conversationStartupTimeout;
     private readonly IReadOnlyDictionary<string, string>? _inheritedEnvironment;
     private readonly Action? _stopTerminal;
     private Process? _terminalProcess;
@@ -26,16 +29,19 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
     {
         _openTerminal = OpenTerminal;
         _startupTimeout = StartupTimeout;
+        _conversationStartupTimeout = ConversationStartupTimeout;
     }
 
     internal PlaygroundTerminalSession(
         Action<string> openTerminal,
         TimeSpan startupTimeout,
         IReadOnlyDictionary<string, string>? inheritedEnvironment = null,
-        Action? stopTerminal = null)
+        Action? stopTerminal = null,
+        TimeSpan? conversationStartupTimeout = null)
     {
         _openTerminal = openTerminal;
         _startupTimeout = startupTimeout;
+        _conversationStartupTimeout = conversationStartupTimeout ?? startupTimeout;
         _inheritedEnvironment = inheritedEnvironment;
         _stopTerminal = stopTerminal;
     }
@@ -54,7 +60,9 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
             pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        startup.CancelAfter(_startupTimeout);
+        startup.CancelAfter(connection is PlaygroundConnection.Conversation
+            ? _conversationStartupTimeout
+            : _startupTimeout);
 
         try
         {
@@ -75,7 +83,9 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
             await pipe.ReadExactlyAsync(response, startup.Token).ConfigureAwait(false);
             if (response[0] != 1)
             {
-                throw StartFailure();
+                throw connection is PlaygroundConnection.Conversation
+                    ? HostedHandoffFailure()
+                    : StartFailure();
             }
 
             startup.Token.ThrowIfCancellationRequested();
@@ -92,6 +102,13 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
             }
 
             throw;
+        }
+        catch (OperationCanceledException) when (startup.IsCancellationRequested)
+        {
+            StopTerminal();
+            throw connection is PlaygroundConnection.Conversation
+                ? HostedHandoffFailure()
+                : StartFailure();
         }
         catch (Exception failure) when (
             failure is not PlaygroundLaunchException)
@@ -523,6 +540,11 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
         PlaygroundLaunchFailureKind.StartFailed,
         "The playground could not be started in a separate terminal.",
         "Use a local desktop session with a terminal application available. On Linux, install GNOME Terminal, Konsole, Xfce Terminal, or xterm; on macOS, allow Terminal automation.");
+
+    private static PlaygroundLaunchException HostedHandoffFailure() => new(
+        PlaygroundLaunchFailureKind.StartFailed,
+        "The hosted conversation was not handed to the playground.",
+        "Review the new terminal for the startup error, verify the playground installation, and try again.");
 
     private sealed class HandoffCancelledException : Exception;
 

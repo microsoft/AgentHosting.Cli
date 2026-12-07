@@ -19,19 +19,24 @@ public static class PlaygroundConversationHandoff
     private static readonly Regex UserIdPattern = new(@"^dl_[A-Za-z0-9._-]{1,128}\z", RegexOptions.CultureInvariant);
 
     /// <summary>Throws the safe launch failure when the conversation cannot be handed off exactly.</summary>
-    public static void Validate(PlaygroundConnection.Conversation conversation) => _ = Encode(conversation);
+    public static void Validate(PlaygroundConnection.Conversation conversation, DateTimeOffset nowUtc) =>
+        _ = Encode(conversation, nowUtc);
 
     /// <summary>Returns the exact UTF-8 JSON object and terminating newline for one handoff.</summary>
-    public static byte[] Encode(PlaygroundConnection.Conversation conversation)
+    public static byte[] Encode(PlaygroundConnection.Conversation conversation, DateTimeOffset nowUtc)
     {
         ArgumentNullException.ThrowIfNull(conversation);
         var session = conversation.Session;
         var userId = conversation.UserId ?? string.Empty;
+        var expiresInSeconds = session is null
+            ? 0
+            : RemainingExpiresInSeconds(session.ExpiresInSeconds, conversation.IssuedAtUtc, nowUtc);
         if (session is null ||
             !IsSafeText(session.Token, MaxTokenLength) ||
             !IsSafeText(session.ConversationId, MaxConversationIdLength) ||
             !UserIdPattern.IsMatch(userId) ||
             session.ExpiresInSeconds is < MinExpiresInSeconds or > MaxExpiresInSeconds ||
+            expiresInSeconds < MinExpiresInSeconds ||
             !IsDirectLineEndpoint(session.Endpoint))
         {
             throw Invalid();
@@ -44,7 +49,7 @@ public static class PlaygroundConversationHandoff
             session.ConversationId,
             userId,
             session.Endpoint,
-            session.ExpiresInSeconds));
+            expiresInSeconds));
         var line = new byte[json.Length + 1];
         json.CopyTo(line, 0);
         line[^1] = (byte)'\n';
@@ -60,6 +65,20 @@ public static class PlaygroundConversationHandoff
         !string.IsNullOrEmpty(value) &&
         value.Length <= maxLength &&
         !value.Any(character => char.IsWhiteSpace(character) || char.IsControl(character));
+
+    private static int RemainingExpiresInSeconds(
+        int expiresInSeconds,
+        DateTimeOffset issuedAtUtc,
+        DateTimeOffset nowUtc)
+    {
+        var elapsedSeconds = Math.Ceiling(Math.Max(0, (nowUtc - issuedAtUtc).TotalSeconds));
+        if (elapsedSeconds > expiresInSeconds - MinExpiresInSeconds)
+        {
+            return 0;
+        }
+
+        return expiresInSeconds - (int)elapsedSeconds;
+    }
 
     private static bool IsDirectLineEndpoint(string? endpoint) =>
         endpoint is not null &&

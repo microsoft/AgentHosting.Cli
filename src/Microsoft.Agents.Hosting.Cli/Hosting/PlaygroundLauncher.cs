@@ -80,6 +80,8 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
     private readonly Action<string> _deleteDirectory;
     private readonly Func<TimeSpan, Task> _delay;
     private readonly IReadOnlyDictionary<string, string>? _inheritedEnvironment;
+    private readonly TimeSpan _conversationHandoffTimeout;
+    private readonly Func<ConversationHandoffChannel, Func<byte[]>, CancellationToken, Task> _conversationDelivery;
 
     public PlaygroundLauncher(
         IPlaygroundProcessFactory? processFactory = null,
@@ -90,7 +92,9 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
             shutdownGracePeriod,
             deleteDirectory: null,
             delay: null,
-            inheritedEnvironment)
+            inheritedEnvironment,
+            conversationHandoffTimeout: null,
+            conversationDelivery: null)
     {
     }
 
@@ -99,17 +103,28 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         TimeSpan? shutdownGracePeriod,
         Action<string>? deleteDirectory,
         Func<TimeSpan, Task>? delay,
-        IReadOnlyDictionary<string, string>? inheritedEnvironment = null)
+        IReadOnlyDictionary<string, string>? inheritedEnvironment = null,
+        TimeSpan? conversationHandoffTimeout = null,
+        Func<ConversationHandoffChannel, Func<byte[]>, CancellationToken, Task>? conversationDelivery = null)
     {
         _processFactory = processFactory ?? new ProcessPlaygroundProcessFactory();
         _shutdownGracePeriod = shutdownGracePeriod ?? ShutdownGracePeriod;
         _deleteDirectory = deleteDirectory ?? DeleteDirectoryIfPresent;
         _delay = delay ?? (static timeout => Task.Delay(timeout));
         _inheritedEnvironment = inheritedEnvironment;
+        _conversationHandoffTimeout = conversationHandoffTimeout ?? ConversationHandoffTimeout;
+        _conversationDelivery = conversationDelivery ?? (static (handoff, payload, token) =>
+            handoff.DeliverAsync(payload, token));
         if (_shutdownGracePeriod < TimeSpan.Zero ||
             _shutdownGracePeriod == Timeout.InfiniteTimeSpan)
         {
             throw new ArgumentOutOfRangeException(nameof(shutdownGracePeriod));
+        }
+
+        if (_conversationHandoffTimeout <= TimeSpan.Zero ||
+            _conversationHandoffTimeout == Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(conversationHandoffTimeout));
         }
     }
 
@@ -150,7 +165,7 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
         else if (connection is PlaygroundConnection.Conversation conversation)
         {
-            PlaygroundConversationHandoff.Validate(conversation);
+            PlaygroundConversationHandoff.Validate(conversation, DateTimeOffset.UtcNow);
         }
         else if (connection is not PlaygroundConnection.DirectLine)
         {
@@ -356,10 +371,8 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                 inheritedEnvironment: _inheritedEnvironment,
                 workingDirectory: invocationDirectory,
                 configPath: configPath);
-            byte[]? handoffPayload = null;
-            if (connection is PlaygroundConnection.Conversation conversation)
+            if (connection is PlaygroundConnection.Conversation)
             {
-                handoffPayload = PlaygroundConversationHandoff.Encode(conversation);
                 handoff = ConversationHandoffChannel.Create();
                 plan = plan with
                 {
@@ -385,15 +398,14 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                     "Verify the selected playground installation and try again.");
             }
 
-            if (handoff is not null && handoffPayload is not null)
+            if (handoff is not null && connection is PlaygroundConnection.Conversation conversation)
             {
-                await DeliverConversationAsync(process, handoff, handoffPayload, cancellationToken).ConfigureAwait(false);
+                await DeliverConversationAsync(process, handoff, conversation, cancellationToken).ConfigureAwait(false);
                 var delivered = handoff;
                 handoff = null;
                 delivered.Close();
             }
 
-            // Readiness is a successful Process.Start, and for hosted conversations also a completed one-use handoff; no browser/local-ready signal is claimed.
             started();
             try
             {
@@ -437,15 +449,18 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         return exitCode ?? 0;
     }
 
-    private static async Task DeliverConversationAsync(
+    private async Task DeliverConversationAsync(
         IPlaygroundProcess process,
         ConversationHandoffChannel handoff,
-        byte[] payload,
+        PlaygroundConnection.Conversation conversation,
         CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(ConversationHandoffTimeout);
-        var delivery = handoff.DeliverAsync(payload, deadline.Token);
+        deadline.CancelAfter(_conversationHandoffTimeout);
+        var delivery = _conversationDelivery(
+            handoff,
+            () => PlaygroundConversationHandoff.Encode(conversation, DateTimeOffset.UtcNow),
+            deadline.Token);
         var exit = process.WaitForExitAsync(CancellationToken.None);
         var first = await Task.WhenAny(delivery, exit).ConfigureAwait(false);
         if (first == exit && !delivery.IsCompleted)
@@ -458,22 +473,42 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
             return;
         }
 
+        var timedOut = first != exit &&
+                       deadline.IsCancellationRequested &&
+                       !cancellationToken.IsCancellationRequested;
         deadline.Cancel();
+        Exception? deliveryFailure = null;
         try
         {
             await delivery.ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception failure)
         {
+            deliveryFailure = failure;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (deliveryFailure is PlaygroundLaunchException launchFailure)
+        {
+            throw launchFailure;
+        }
+
+        if (first != exit && deliveryFailure is not null && !timedOut)
+        {
+            throw Failure(
+                PlaygroundLaunchFailureKind.StartFailed,
+                "The playground conversation handoff failed.",
+                "Verify the selected playground installation and try again.",
+                deliveryFailure);
+        }
+
         throw Failure(
             PlaygroundLaunchFailureKind.StartFailed,
             first == exit
                 ? "The playground process exited before it received the conversation handoff."
                 : "The playground did not complete the conversation handoff before the startup deadline.",
-            "Review the playground output, verify the installation, and try again.");
+            "Review the playground output, verify the installation, and try again.",
+            first == exit ? deliveryFailure : null);
     }
 
     private static void ValidateTool(PlaygroundTool tool)

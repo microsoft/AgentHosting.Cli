@@ -257,7 +257,9 @@ internal static class Program
                 () => Console.IsInputRedirected,
                 () => Console.IsOutputRedirected,
                 details => sp.GetRequiredService<CommandTelemetrySessionAccessor>().Current.RecordPlaygroundDetails(details),
-                HostedConversations(sp.GetRequiredService<AmsChannelService>())));
+                new AmsPlaygroundConversationProvider(
+                    sp.GetRequiredService<AmsChannelService>().CreateTokenAsync,
+                    () => sp.GetRequiredService<IClock>().UtcNow).CreateAsync));
         services.AddSingleton<ManagedAgentCloneMaterialiser>();
         services.AddSingleton<HomeDeploymentRegistrar>();
         services.AddSingleton<ManagedAgentCreateService>();
@@ -485,12 +487,6 @@ internal static class Program
         Console.Error.WriteLine($"The command tree is misconfigured: {message}");
 
         return ExitCodes.Usage;
-    }
-
-    private static Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> HostedConversations(AmsChannelService channels)
-    {
-        var provider = new AmsPlaygroundConversationProvider(channels.CreateTokenAsync);
-        return async (request, token) => await provider.CreateAsync(request, token).ConfigureAwait(false);
     }
 
     private static int ReportConfigurationFailure(string message)

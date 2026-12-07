@@ -41,7 +41,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         "--site applies only to hosted Direct Line, which needs --agent-id or --agent-name with --deployment-id or --deployment-name.";
 
     private readonly PlaygroundRequest _request;
-    private readonly Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>>? _createConversation;
+    private readonly Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> _createConversation;
     private readonly Func<LiveTestRequest, LiveTestDestination> _resolve;
     private readonly Func<LiveTestDestination, bool, CancellationToken, Task<LiveTestDestination>> _discover;
     private readonly IPlaygroundToolLocator _locator;
@@ -69,7 +69,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         Func<bool> isInputRedirected,
         Func<bool> isOutputRedirected,
         Action<PlaygroundTelemetryDetails> recordTelemetry,
-        Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>>? createConversation = null)
+        Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> createConversation)
     {
         _request = request ?? throw new ArgumentNullException(nameof(request));
         _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
@@ -82,7 +82,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         _isInputRedirected = isInputRedirected ?? throw new ArgumentNullException(nameof(isInputRedirected));
         _isOutputRedirected = isOutputRedirected ?? throw new ArgumentNullException(nameof(isOutputRedirected));
         _recordTelemetry = recordTelemetry ?? throw new ArgumentNullException(nameof(recordTelemetry));
-        _createConversation = createConversation;
+        _createConversation = createConversation ?? throw new ArgumentNullException(nameof(createConversation));
     }
 
     public PlaygroundSemanticOutcome SemanticOutcome => _semanticOutcome;
@@ -124,14 +124,11 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
                 return ExitCodes.Usage;
             }
 
-            var isHosted = isDirectLine && IsHostedRequest();
-            PlaygroundConnection? connection = null;
+            var isHosted = isDirectLine && _request.IsHostedDirectLine;
+            PlaygroundConnection connection;
             if (isDirectLine)
             {
-                if (!isHosted)
-                {
-                    connection = new PlaygroundConnection.DirectLine();
-                }
+                connection = new PlaygroundConnection.DirectLine();
             }
             else
             {
@@ -310,12 +307,11 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             }
 
             version = tool.Version.ToString();
-            if (connection is null)
+            if (isHosted)
             {
                 try
                 {
-                    connection = await (_createConversation ?? throw new InvalidOperationException("Hosted Direct Line is not configured."))
-                        (_request, cancellationToken).ConfigureAwait(false);
+                    connection = await _createConversation(_request, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception) when (cancellationToken.IsCancellationRequested)
                 {
@@ -476,7 +472,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             return _request.SiteName is null ? null : SiteRequiresHostedMessage;
         }
 
-        if (IsHostedRequest())
+        if (_request.IsHostedDirectLine)
         {
             return ValidateHostedRequest();
         }
@@ -487,15 +483,11 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         }
 
         if (_request.Project is not null ||
-            _request.AgentId is not null ||
-            _request.AgentName is not null ||
             _request.SchemaName is not null ||
-            _request.DeploymentId is not null ||
-            _request.DeploymentName is not null ||
             _request.EnvironmentId is not null ||
             _request.Tenant is not null)
         {
-            return "Direct Line does not accept --project, --agent-id, --agent-name, --schema-name, --deployment-id, --deployment-name, --environment-id, or --tenant. Remove these options or select --target directengine.";
+            return "Direct Line without hosted agent/deployment selectors does not accept --project, --schema-name, --environment-id, or --tenant. Use --agent-id or --agent-name with --deployment-id or --deployment-name for hosted Direct Line.";
         }
 
         if (_request.NonInteractive)
@@ -507,12 +499,6 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             ? "Direct Line requires an interactive terminal for both input and output. Run without input/output redirection and enter the credential at the native masked prompt."
             : null;
     }
-
-    private bool IsHostedRequest() =>
-        _request.AgentId is not null ||
-        _request.AgentName is not null ||
-        _request.DeploymentId is not null ||
-        _request.DeploymentName is not null;
 
     private string? ValidateHostedRequest()
     {

@@ -29,7 +29,10 @@ public sealed class PlaygroundConversationLifecycleTests
             "expiry" => session with { ExpiresInSeconds = 86401 },
             _ => session,
         };
-        var connection = new PlaygroundConnection.Conversation(session, invalid == "user" ? "dl_invalid user" : "dl_test");
+        var connection = new PlaygroundConnection.Conversation(
+            session,
+            invalid == "user" ? "dl_invalid user" : "dl_test",
+            DateTimeOffset.UtcNow);
 
         var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
             new PlaygroundLauncher(factory).RunAsync(Tool(), connection, () => { }, CancellationToken.None));
@@ -47,7 +50,7 @@ public sealed class PlaygroundConversationLifecycleTests
 
         await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
             new PlaygroundLauncher(factory).RunAsync(
-                Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test"),
+                Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
                 () => acknowledged = true, CancellationToken.None));
 
         Assert.Equal(1, factory.Starts);
@@ -62,7 +65,7 @@ public sealed class PlaygroundConversationLifecycleTests
         var factory = new LifecycleFactory();
         var acknowledged = false;
         var launch = new PlaygroundLauncher(factory, TimeSpan.FromMilliseconds(1)).RunAsync(
-            Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test"),
+            Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
             () => acknowledged = true, cancellation.Token);
 
         try
@@ -97,12 +100,64 @@ public sealed class PlaygroundConversationLifecycleTests
 
         var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
             new PlaygroundLauncher(factory).RunAsync(
-                Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test"),
+                Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
                 () => acknowledged = true, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
 
         Assert.Equal(PlaygroundLaunchFailureKind.StartFailed, failure.Kind);
         Assert.Equal(1, factory.Starts);
         Assert.False(acknowledged);
+        AssertCleaned(factory);
+    }
+
+    [Fact]
+    public async Task HandoffTimeoutIsReportedSeparatelyFromDeliveryFailure()
+    {
+        var factory = new LifecycleFactory();
+        var launcher = new PlaygroundLauncher(
+            factory,
+            TimeSpan.FromMilliseconds(1),
+            deleteDirectory: null,
+            delay: null,
+            inheritedEnvironment: null,
+            conversationHandoffTimeout: TimeSpan.FromMilliseconds(10));
+
+        var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
+            launcher.RunAsync(
+                Tool(),
+                new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
+                () => { },
+                CancellationToken.None));
+
+        Assert.Contains("startup deadline", failure.Message, StringComparison.Ordinal);
+        Assert.Null(failure.InnerException);
+        Assert.True(factory.Process.Stopped);
+        AssertCleaned(factory);
+    }
+
+    [Fact]
+    public async Task HandoffDeliveryFaultIsReportedWithoutLeakingItsDetails()
+    {
+        var factory = new LifecycleFactory();
+        var launcher = new PlaygroundLauncher(
+            factory,
+            TimeSpan.FromMilliseconds(1),
+            deleteDirectory: null,
+            delay: null,
+            inheritedEnvironment: null,
+            conversationHandoffTimeout: TimeSpan.FromSeconds(1),
+            conversationDelivery: (_, _, _) => Task.FromException(new IOException("CANARY-delivery-fault")));
+
+        var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
+            launcher.RunAsync(
+                Tool(),
+                new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
+                () => { },
+                CancellationToken.None));
+
+        Assert.Contains("handoff failed", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.IsType<IOException>(failure.InnerException);
+        Assert.DoesNotContain("CANARY", failure.Message + failure.Remediation, StringComparison.Ordinal);
+        Assert.True(factory.Process.Stopped);
         AssertCleaned(factory);
     }
 

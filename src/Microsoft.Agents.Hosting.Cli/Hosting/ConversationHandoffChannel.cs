@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.IO.Pipes;
 using System.Runtime.Versioning;
+using System.Text;
 using Microsoft.Agents.Hosting.Cli.Core.Playground;
 
 namespace Microsoft.Agents.Hosting.Cli.Hosting;
@@ -14,20 +15,17 @@ internal sealed class ConversationHandoffChannel : IDisposable
     private readonly NamedPipeServerStream? _pipe;
     private readonly Socket? _listener;
     private readonly string? _directory;
-    private readonly string? _socketPath;
 
     private ConversationHandoffChannel(
         string locator,
         NamedPipeServerStream? pipe,
         Socket? listener,
-        string? directory,
-        string? socketPath)
+        string? directory)
     {
         Locator = locator;
         _pipe = pipe;
         _listener = listener;
         _directory = directory;
-        _socketPath = socketPath;
     }
 
     public string Locator { get; }
@@ -35,17 +33,17 @@ internal sealed class ConversationHandoffChannel : IDisposable
     public static ConversationHandoffChannel Create() =>
         OperatingSystem.IsWindows() ? CreatePipe() : CreateUnixSocket();
 
-    public async Task DeliverAsync(byte[] payload, CancellationToken cancellationToken)
+    public async Task DeliverAsync(Func<byte[]> createPayload, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(createPayload);
 
         if (OperatingSystem.IsWindows())
         {
-            await DeliverPipeAsync(_pipe!, payload, cancellationToken).ConfigureAwait(false);
+            await DeliverPipeAsync(_pipe!, createPayload, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        await DeliverSocketAsync(_listener!, payload, cancellationToken).ConfigureAwait(false);
+        await DeliverSocketAsync(_listener!, createPayload, cancellationToken).ConfigureAwait(false);
     }
 
     public void Dispose() => Close();
@@ -62,10 +60,6 @@ internal sealed class ConversationHandoffChannel : IDisposable
                 {
                     Directory.Delete(_directory, recursive: true);
                 }
-            }
-            else if (_socketPath is not null)
-            {
-                File.Delete(_socketPath);
             }
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
@@ -84,7 +78,7 @@ internal sealed class ConversationHandoffChannel : IDisposable
         var pipe = new NamedPipeServerStream(
             name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        return new ConversationHandoffChannel(name, pipe, null, null, null);
+        return new ConversationHandoffChannel(name, pipe, null, null);
     }
 
     [UnsupportedOSPlatform("windows")]
@@ -92,13 +86,13 @@ internal sealed class ConversationHandoffChannel : IDisposable
     {
         var name = $"msagent-handoff-{Guid.NewGuid():N}";
         var directory = Path.Combine(Path.GetTempPath(), name);
-        if (Path.Combine(directory, SocketFileName).Length > MaxUnixSocketPathLength)
+        if (!IsUnixSocketPathWithinLimit(Path.Combine(directory, SocketFileName)))
         {
             directory = Path.Combine("/tmp", name);
         }
 
         var socketPath = Path.Combine(directory, SocketFileName);
-        if (socketPath.Length > MaxUnixSocketPathLength)
+        if (!IsUnixSocketPathWithinLimit(socketPath))
         {
             throw StartFailure(null);
         }
@@ -112,28 +106,60 @@ internal sealed class ConversationHandoffChannel : IDisposable
             listener.Bind(new UnixDomainSocketEndPoint(socketPath));
             File.SetUnixFileMode(socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             listener.Listen(1);
-            return new ConversationHandoffChannel(socketPath, null, listener, directory, socketPath);
+            return new ConversationHandoffChannel(socketPath, null, listener, directory);
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or SocketException or ArgumentException)
         {
-            new ConversationHandoffChannel(socketPath, null, listener, directory, socketPath).Close();
-            throw StartFailure(failure);
+            Exception cleanupFailure = failure;
+            try
+            {
+                listener?.Dispose();
+            }
+            catch (Exception closeFailure)
+            {
+                cleanupFailure = new AggregateException(failure, closeFailure);
+            }
+
+            try
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch (Exception directoryFailure)
+            {
+                cleanupFailure = new AggregateException(cleanupFailure, directoryFailure);
+            }
+
+            throw StartFailure(cleanupFailure);
         }
     }
 
+    internal static bool IsUnixSocketPathWithinLimit(string path) =>
+        Encoding.UTF8.GetByteCount(path) <= MaxUnixSocketPathLength;
+
     [SupportedOSPlatform("windows")]
-    private static async Task DeliverPipeAsync(NamedPipeServerStream pipe, byte[] payload, CancellationToken cancellationToken)
+    private static async Task DeliverPipeAsync(
+        NamedPipeServerStream pipe,
+        Func<byte[]> createPayload,
+        CancellationToken cancellationToken)
     {
         await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var payload = createPayload();
         await pipe.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
         await pipe.FlushAsync(cancellationToken).ConfigureAwait(false);
         await Task.Run(pipe.WaitForPipeDrain, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
         pipe.Dispose();
     }
 
-    private static async Task DeliverSocketAsync(Socket listener, byte[] payload, CancellationToken cancellationToken)
+    private static async Task DeliverSocketAsync(
+        Socket listener,
+        Func<byte[]> createPayload,
+        CancellationToken cancellationToken)
     {
         using var client = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
+        var payload = createPayload();
         var sent = 0;
         while (sent < payload.Length)
         {

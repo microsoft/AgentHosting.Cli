@@ -110,11 +110,13 @@ Launch the M365 Agents Playground in a new terminal window. This command rejects
 msagent test playground --project <project> --agent-name <agent> --deployment-name <deployment>
 msagent test playground --schema-name <schema> --environment-id <environment> --tenant <tenant-guid> --deployment-name <label>
 msagent test playground --target directline
+msagent test playground --target directline --agent-name <agent> --deployment-name <deployment> --site <directline-site>
 ```
 
 | Option | Alias | Default | Description |
 | --- | --- | --- | --- |
 | `--target` | `-tgt` | `directengine` | Transport: `directengine` or `directline`. |
+| `--site` | - | - | Direct Line site that issues the hosted conversation token; valid only with hosted agent and deployment selectors. |
 | `--plain` | `-pl` | `false` | Suppress CLI transient progress; the playground's own console output is still inherited. |
 | `--install-playground` | `-ipg` | `false` | Authorize global npm installation when needed in non-interactive/redirected-input use. Interactive use still asks for confirmation. Installation may execute package lifecycle scripts. |
 
