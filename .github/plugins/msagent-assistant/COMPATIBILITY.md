@@ -85,6 +85,7 @@ Local staging packages may be generated outside a marketplace for review.
 | Skills | Required execution not established in Cowork |
 |---|---|
 | create, clone, pull, push, publish, delete | Local MSAGENT, project/deployment records and exact cloud-target operations |
+| available-models | Local MSAGENT, existing registration, explicit deployment selection and authenticated environment catalog reads |
 | add-channel | Local authored-workspace reads/edits and YAML parsing |
 | add-knowledge | Local workspace/file authoring; optional local Node/MSAL Graph verifier |
 | add-skill | Local skill payload acquisition, Node importer and generated workspace companions |
