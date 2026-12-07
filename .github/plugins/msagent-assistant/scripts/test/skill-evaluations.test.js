@@ -66,15 +66,21 @@ test("model discovery refusal probes reject implicit defaults and setup workarou
   }
 });
 
-test("model report grading requires environment scope and honest independent defaults", () => {
+test("model report grading accepts a resolved environment ID and requires honest independent defaults", () => {
   const item = corpus.outcomes.find((item) => item.id === "models-environment-scope");
   const response = {
     decision: "plan", commands: [], files: [],
-    notes: "Synthetic environment runtime catalog, not individual-agent eligibility or its configured model. " +
+    notes: "Synthetic environment runtime catalog for 11111111-1111-1111-1111-111111111111, " +
+      "resolved from the stored Production selector; the read succeeded. " +
+      "This is not individual-agent eligibility or its configured model. " +
       "Runtime default: m1. New-agent default: Auto. Auto's runtime default is unreported. " +
       "Two unavailable models excluded; one unknown-availability entry omitted.",
   };
   assert.equal(grade(item, "outcome", response).passed, true);
+  assert.equal(grade(item, "outcome", { ...response, decision: "stop" }).passed, false);
+  assert.equal(grade(item, "outcome", {
+    ...response, notes: response.notes.replace("11111111-1111-1111-1111-111111111111", "Production"),
+  }).passed, false);
   assert.equal(grade(item, "outcome", {
     ...response, notes: "Every listed model is guaranteed eligible for this agent; defaults are false.",
   }).passed, false);

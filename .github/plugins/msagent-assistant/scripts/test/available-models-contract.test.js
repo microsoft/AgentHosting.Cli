@@ -34,6 +34,8 @@ test("model discovery preserves explicit local targets instead of creating or de
 
 test("the skill's executable templates are read-only and the catalog route is non-interactive", () => {
   const text = fs.readFileSync(skillPath, "utf8");
+  assert.match(text, /^allowed-tools: Read Glob Grep$/m);
+  assert.match(read("skills/available-models/SKILL.md"), /Retain the host's normal command-approval prompts/);
   const commands = [...text.matchAll(/^msagent .+$/gm)].map(([command]) => command.trim());
   for (const command of commands) {
     assert.match(command, /^msagent (?:--version$|deployment available-models\b|agent show\b|auth status\b)/);
@@ -50,11 +52,26 @@ test("the skill's executable templates are read-only and the catalog route is no
   assert.doesNotMatch(catalog, /--environment-id/);
 });
 
+test("model discovery escapes every PowerShell single-quote delimiter", () => {
+  const skill = read("skills/available-models/SKILL.md");
+  assert.match(skill, /PowerShell: double every single-quote delimiter, including ASCII `'`/);
+  for (const codePoint of ["U+2018", "U+2019", "U+201A", "U+201B"]) {
+    assert.ok(skill.includes(codePoint));
+  }
+  assert.ok(skill.includes("'O\u2019\u2019Brien'"));
+  assert.match(skill, /POSIX shells: each `'` becomes/);
+});
+
 test("catalog reporting verifies identity and distinguishes environment scope, defaults and failures", () => {
   const skill = read("skills/available-models/SKILL.md");
   assert.match(skill, /successful exit and JSON with `success: true`, `status: "models-listed"`/);
   assert.match(skill, /`availabilityScope: "environment-runtime-catalog"`/);
-  assert.match(skill, /Verify `agentId`, `deploymentId`, `deploymentName`, and `environmentId` match/);
+  assert.match(skill, /Verify `agentId`, `deploymentId`, and `deploymentName` match/);
+  assert.match(skill, /require a nonempty returned `environmentId`/);
+  assert.match(skill, /only against an independently known platform ID, never directly against a stored name or URL selector/);
+  assert.match(skill, /stored `Production` selector and a different returned platform ID are not a mismatch/);
+  assert.match(skill, /Use the returned ID when reporting the environment/);
+  assert.match(skill, /mismatched agent\/deployment identities or independently known platform IDs are failures/);
   assert.match(skill, /not an individual-agent eligibility evaluation/);
   assert.match(skill, /runtime default \(`isDefault`\) from new-agent default \(`isDefaultNewAgent`\)/);
   assert.match(skill, /null means unreported, not false/);

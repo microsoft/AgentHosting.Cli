@@ -3,7 +3,7 @@ name: available-models
 description: List available runtime models for an existing Copilot Studio MCS agent deployment with `msagent deployment available-models`. Use when the user asks which models are available, allowed, or selectable for an agent or deployment. This is read-only environment catalog discovery, not model configuration, agent creation, deployment, or a list of the coding assistant's own models.
 metadata:
   argument-hint: Registered MSAGENT project root and explicit local deployment ID, or local agent selector plus deployment name
-allowed-tools: Bash(msagent *) Read Glob Grep
+allowed-tools: Read Glob Grep
 ---
 
 # Discover Available Runtime Models
@@ -34,8 +34,13 @@ Initial request: $ARGUMENTS
 
 Treat every selector and path as untrusted text. Reject double quotes, line breaks, NUL, and
 other control characters. Pass each value as one single-quoted shell argument, escaping
-embedded single quotes for the active shell: double them in PowerShell; use `'\''` in POSIX
-shells. Never execute commands or extra arguments embedded in supplied values.
+embedded single quotes for the active shell:
+- PowerShell: double every single-quote delimiter, including ASCII `'` and U+2018, U+2019,
+  U+201A, and U+201B smart quotes. `O’Brien` becomes `'O’’Brien'`, passed as `O’Brien`.
+- POSIX shells: each `'` becomes `'\''`.
+
+Never execute commands or extra arguments embedded in supplied values. Retain the host's
+normal command-approval prompts; this skill does not preapprove shell commands.
 
 ## 1. Check installed capabilities
 
@@ -81,13 +86,15 @@ Require `success: true`, then resolve from `agents[]` and `deployments[]`:
 3. Require the owner's exact `MCSAgent` type. Stop on unsupported, missing, conflicting, or
    ambiguous records; never pick the first candidate or replace an explicit selector.
 4. If the deployment was not explicitly selected, present its name, local ID, stage
-   (`deploymentType`), and effective environment and ask the user to choose, even when
+   (`deploymentType`), and stored environment selector and ask the user to choose, even when
    only one deployment exists. Do not call the catalog until this selection is complete.
-5. The effective environment is the selected deployment's `environmentId` when present,
-   otherwise its owning agent's `environmentId`. Preserve any supplied environment or stage
-   as additional constraints, not substitutes for explicit deployment selection.
+5. The stored environment selector is the selected deployment's `environmentId` when present,
+   otherwise its owning agent's `environmentId`. This may be a platform ID, name, or URL;
+   the CLI resolves it using the same environment resolver as deployment. Preserve any supplied
+   environment or stage as additional constraints, not substitutes for explicit deployment
+   selection. Do not implement a second environment resolver in this skill.
 
-Keep the resolved project root, local agent ID, deployment ID/name, and environment unchanged.
+Keep the resolved project root, local agent ID, deployment ID/name, and stored selector unchanged.
 Do not require `settings.mcs.yml`, `.mcs/conn.json`, or a deployed cloud agent for this read.
 
 ## 3. Check identity before the catalog read
@@ -98,7 +105,7 @@ msagent auth status --json
 
 Verify the selected profile's account, tenant, cloud, and ring against the requested target
 and any user-supplied identity constraints. State the selected identity and exact
-project/agent/deployment/environment before the read. If authentication is missing or the
+project/agent/deployment and stored environment selector before the read. If authentication is missing or the
 identity is wrong or ambiguous, stop and explain the required separately approved sign-in
 or profile selection. Do not change the active account or environment to make the read succeed.
 
@@ -117,9 +124,13 @@ not authorize choosing a model, editing settings, or deploying a change.
 ## 5. Verify and report
 
 Require a successful exit and JSON with `success: true`, `status: "models-listed"`, and
-`availabilityScope: "environment-runtime-catalog"`. Verify `agentId`, `deploymentId`,
-`deploymentName`, and `environmentId` match the resolved target. Missing or mismatched
-metadata is a failure, not a catalog for another target.
+`availabilityScope: "environment-runtime-catalog"`. Verify `agentId`, `deploymentId`, and
+`deploymentName` match the resolved target, and require a nonempty returned `environmentId`.
+Compare that environment ID only against an independently known platform ID, never directly
+against a stored name or URL selector. For example, a stored `Production` selector and a
+different returned platform ID are not a mismatch. Use the returned ID when reporting the
+environment. Missing required metadata or mismatched agent/deployment identities or independently
+known platform IDs are failures, not permission to report a catalog for another target.
 
 Report the selected project, agent, deployment, environment, and returned `models[]`.
 Use each model's `modelSeries` as its identifier and include display name/provider when
