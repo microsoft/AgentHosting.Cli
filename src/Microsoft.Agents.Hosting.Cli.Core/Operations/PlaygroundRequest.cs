@@ -27,6 +27,9 @@ public sealed record PlaygroundRequest
     /// <summary>The destination environment id.</summary>
     public string? EnvironmentId { get; init; }
 
+    /// <summary>The Direct Line site that issues the conversation token, or null for the default site.</summary>
+    public string? SiteName { get; init; }
+
     /// <summary>The destination tenant id.</summary>
     public string? Tenant { get; init; }
 

@@ -147,7 +147,8 @@ public sealed class PlaygroundCommandTests
             .Select(symbol => symbol.Name)
             .Where(name => name is not "--query" and not "--file" and not "--start-conversation" and not "--conversation-id")
             .Prepend("--target")
-            .Append("--install-playground");
+            .Append("--install-playground")
+            .Append("--site");
 
         Assert.Equal(expected, playground.Implementation.Symbols.Select(symbol => symbol.Name));
         Assert.DoesNotContain(playground.Implementation.Symbols, symbol => symbol.Name == "--agent-harness");

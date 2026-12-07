@@ -15,6 +15,9 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
     public static readonly TimeSpan ShutdownGracePeriod = TimeSpan.FromSeconds(10);
     public const string ModernConfigPathEnvironmentVariable = "M365_AGENTS_PLAYGROUND_CONFIG_PATH";
     public const string LegacyConfigPathEnvironmentVariable = "TEAMS_APP_TEST_TOOL_CONFIG_PATH";
+    internal const string DirectLineSessionPipeOption = "--directline-session-pipe";
+    internal static readonly TimeSpan ConversationHandoffTimeout = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan EarlyExitHandoffGrace = TimeSpan.FromSeconds(1);
 
     private static readonly HashSet<string> ScrubbedEnvironmentNames =
         new(StringComparer.OrdinalIgnoreCase)
@@ -30,6 +33,8 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
             "CLIENT_SECRET",
             "CONVERSATION_ID",
             "DEFAULT_CHANNEL_ID",
+            "DIRECTLINE_SESSION_PIPE",
+            "M365_AGENTS_PLAYGROUND_DIRECTLINE_SESSION_PIPE",
             "DELIVERY_MODE",
             "ENABLE_EVENTS_RECORDING",
             "ENVIRONMENT_ID",
@@ -142,6 +147,10 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                     "The playground client id is not configured.",
                     "Configure a non-zero AgentHost public-client application id.");
             }
+        }
+        else if (connection is PlaygroundConnection.Conversation conversation)
+        {
+            PlaygroundConversationHandoff.Validate(conversation);
         }
         else if (connection is not PlaygroundConnection.DirectLine)
         {
@@ -335,18 +344,30 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         IPlaygroundProcess? process = null;
+        ConversationHandoffChannel? handoff = null;
         int? exitCode = null;
         Exception? operationFailure = null;
         try
         {
             var configPath = Path.Combine(invocationDirectory, "absent-playground-config");
-            var startInfo = BuildStartInfo(
-                BuildLaunchPlan(
-                    tool,
-                    connection,
-                    inheritedEnvironment: _inheritedEnvironment,
-                    workingDirectory: invocationDirectory,
-                    configPath: configPath));
+            var plan = BuildLaunchPlan(
+                tool,
+                connection,
+                inheritedEnvironment: _inheritedEnvironment,
+                workingDirectory: invocationDirectory,
+                configPath: configPath);
+            byte[]? handoffPayload = null;
+            if (connection is PlaygroundConnection.Conversation conversation)
+            {
+                handoffPayload = PlaygroundConversationHandoff.Encode(conversation);
+                handoff = ConversationHandoffChannel.Create();
+                plan = plan with
+                {
+                    Arguments = [.. plan.Arguments, DirectLineSessionPipeOption, handoff.Locator],
+                };
+            }
+
+            var startInfo = BuildStartInfo(plan);
             try
             {
                 process = _processFactory.Start(startInfo)
@@ -364,7 +385,15 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                     "Verify the selected playground installation and try again.");
             }
 
-            // MVP readiness is successful Process.Start only; no browser/local-ready signal is claimed.
+            if (handoff is not null && handoffPayload is not null)
+            {
+                await DeliverConversationAsync(process, handoff, handoffPayload, cancellationToken).ConfigureAwait(false);
+                var delivered = handoff;
+                handoff = null;
+                delivered.Close();
+            }
+
+            // Readiness is a successful Process.Start, and for hosted conversations also a completed one-use handoff; no browser/local-ready signal is claimed.
             started();
             try
             {
@@ -382,11 +411,17 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         var processCleanupFailure = await CleanupProcessAsync(process).ConfigureAwait(false);
+        var handoffCleanupFailure = TryCloseHandoff(handoff);
         var directoryCleanupFailure = await TryCleanupInvocationDirectoryAsync(invocationDirectory)
             .ConfigureAwait(false);
         if (processCleanupFailure is not null)
         {
             throw processCleanupFailure;
+        }
+
+        if (handoffCleanupFailure is not null)
+        {
+            throw handoffCleanupFailure;
         }
 
         if (directoryCleanupFailure is not null)
@@ -400,6 +435,45 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         return exitCode ?? 0;
+    }
+
+    private static async Task DeliverConversationAsync(
+        IPlaygroundProcess process,
+        ConversationHandoffChannel handoff,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(ConversationHandoffTimeout);
+        var delivery = handoff.DeliverAsync(payload, deadline.Token);
+        var exit = process.WaitForExitAsync(CancellationToken.None);
+        var first = await Task.WhenAny(delivery, exit).ConfigureAwait(false);
+        if (first == exit && !delivery.IsCompleted)
+        {
+            await Task.WhenAny(delivery, Task.Delay(EarlyExitHandoffGrace, cancellationToken)).ConfigureAwait(false);
+        }
+
+        if (delivery.IsCompletedSuccessfully)
+        {
+            return;
+        }
+
+        deadline.Cancel();
+        try
+        {
+            await delivery.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        throw Failure(
+            PlaygroundLaunchFailureKind.StartFailed,
+            first == exit
+                ? "The playground process exited before it received the conversation handoff."
+                : "The playground did not complete the conversation handoff before the startup deadline.",
+            "Review the playground output, verify the installation, and try again.");
     }
 
     private static void ValidateTool(PlaygroundTool tool)
@@ -635,6 +709,24 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         return InvocationDirectoryCleanupFailure(lastFailure);
+    }
+
+    private static PlaygroundLaunchException? TryCloseHandoff(ConversationHandoffChannel? handoff)
+    {
+        if (handoff is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            handoff.Close();
+            return null;
+        }
+        catch (PlaygroundLaunchException failure)
+        {
+            return failure;
+        }
     }
 
     private static PlaygroundLaunchException InvocationDirectoryCleanupFailure(

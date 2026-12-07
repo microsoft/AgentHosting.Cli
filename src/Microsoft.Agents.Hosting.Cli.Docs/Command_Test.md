@@ -9,7 +9,8 @@ The removed `--agent-harness` option is not accepted; endpoint discovery selects
 ## Target selection
 
 `test ask` and the default CopilotStudio Client playground use the same selection rules.
-Only public-cloud MCS targets are supported, not CodeAgent/AHRG targets.
+These selection rules support only public-cloud MCS targets. The feature-controlled
+AMS Playground route is described in the [developer reference](../Microsoft.Agents.Hosting.Cli/agent.md#hosted-code-agents-in-playground).
 
 | Option | Alias | Description |
 | --- | --- | --- |
@@ -128,7 +129,7 @@ Process start is not proof of successful authentication or a connected conversat
 
 ### Direct Line
 
-`--target directline` requires an interactive terminal with both input and output attached.
+Without AMS agent/deployment selectors, `--target directline` requires an interactive terminal with both input and output attached.
 It rejects `--non-interactive` and all target selectors, including `--project`, even when
 `--install-playground` is supplied. It does not resolve a project, sign the CLI into Entra,
 or load the CLI's public-client configuration.
@@ -148,6 +149,11 @@ Use Node.js 22.17.1+ LTS for Direct Line. Regional/custom/sovereign Direct Line 
 OAuth-card sign-in, file upload, headless interaction, and saved connections are unsupported.
 Use CopilotStudio Client for agents requiring Microsoft sign-in. Wait for Connected and an enabled
 composer in the browser rather than assuming process start means a connection is ready.
+
+The feature-controlled AMS route instead obtains a conversation token from AMS
+and hands it privately to a compatible Playground build; it does not use this
+masked prompt. See the [developer reference](../Microsoft.Agents.Hosting.Cli/agent.md#hosted-code-agents-in-playground)
+for its separate selectors, prerequisites, and interim-build requirement.
 
 ### Installation and lifetime
 

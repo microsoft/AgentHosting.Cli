@@ -147,7 +147,7 @@ The source of truth is [featureflags.json](featureflags.json):
 
 | Feature | Default | Controlled surface |
 |---|---|---|
-| `AmsFeatures` | `off` | CodeAgent creation and listing, `agent update`, `agent commit list`, AMS package upload, the AMS routes of `agent show`, `agent delete`, `agent deploy`, `deployment create`, `list`, `show`, `update`, and `delete`, and of the `deployment channel` and `deployment oauth` commands, and `deployment channel types`, `token`, and `webhook`. With it off, every command routes as it does without AMS. |
+| `AmsFeatures` | `off` | CodeAgent creation and listing, `agent update`, `agent commit list`, AMS package upload, the AMS routes of `agent show`, `agent delete`, `agent deploy`, `deployment create`, `list`, `show`, `update`, and `delete`, and of the `deployment channel` and `deployment oauth` commands, `deployment channel types`, `token`, and `webhook`, and the explicitly addressed AMS Direct Line route of `test playground`. |
 | `AzureBotServiceFeatures` | `off` | `abs` and resolved CodeAgent deployment routes backed by Azure Bot Service. |
 | `IdentityFeatures` | `off` | The user-facing `identity` command group. |
 | `LegacyAuth` | `off` | Only `auth login` and `auth logout`; profile commands and `auth status` remain available. |
@@ -204,6 +204,56 @@ Public documentation and maintenance requirements are defined in
 
 These routes require `AmsFeatures`. Package upload, deployment records, and
 deploys are separate effects; none is a local CodeAgent build command.
+
+### Hosted code agents in Playground
+
+With `AmsFeatures` enabled, `test playground --target directline` accepts an
+explicit AMS agent and deployment. This is separate from DirectEngine's MCS
+project resolution; it never falls back to local project records.
+
+```powershell
+msagent test playground --target directline --agent-id <agent-id> --deployment-id <deployment-id> --environment-id <home-environment-id>
+msagent test playground --target directline --agent-name <agent-name> --deployment-name <deployment-name> --site <direct-line-site-name> --non-interactive
+```
+
+Supply exactly one agent selector and one deployment selector. The environment
+is the AMS agent's home environment and defaults to the active CLI environment.
+`--site` selects an existing Direct Line site when AMS cannot select one
+unambiguously. This route rejects `--project`, `--schema-name`, and `--tenant`;
+the selected CLI account, cloud, and AMS environment resolution own the target.
+The deployment must already have a usable Direct Line channel/site. No channel
+is created and no site key is retrieved.
+
+After tool discovery and any authorized installation, the CLI requests one
+conversation token from AMS through the existing channel-token operation,
+binding it to a generated `dl_` user ID. The token, conversation ID, expiry,
+endpoint, and same user ID travel only through private local IPC to Playground.
+They are not written to arguments, environment variables, files, CLI output,
+or telemetry. The Windows pipe is restricted to the current user; Unix uses a
+`0600` socket in a `0700` directory. The one-use UTF-8 JSON handoff is bounded
+to 8 KiB and its endpoint is removed after use or failure.
+
+This requires a Playground build containing
+[OfficeDev/microsoft-365-agents-playground#1007](https://github.com/OfficeDev/microsoft-365-agents-playground/pull/1007),
+using the protocol at revision `dd3ed319dc9a78c164f9a357e74fa4999ba97144`.
+The existing minimum version check does not prove that the interim protocol
+is present; put a compatible build on `PATH`. Installing `@latest` does not
+guarantee support until that change is released.
+
+Only the global public-cloud origin `https://directline.botframework.com` is
+supported. Incompatible AMS responses fail closed rather than changing the
+endpoint or account. Playground resumes the issued conversation, owns token
+refresh, and enforces the bound user identity. Relaunch from the CLI for an
+expired session. Startup acknowledgement confirms handoff, not a connected
+browser or a successful agent exchange.
+
+The AMS route accepts `--non-interactive` and redirected parent streams because
+there is no masked credential prompt. It still opens a terminal/browser; this
+is not headless chat. Missing CLI credentials must be resolved with `auth login`.
+`--json`, `--query`, and `--conversation-id` remain unsupported. Without AMS
+selectors, `--target directline` retains its interactive MCS credential prompt.
+
+### AMS lifecycle routing
 
 A command that names an agent (`--agent-id` or `--agent-name`) takes its AMS
 route when the local msagent project (the current folder or `--project`) holds

@@ -35,8 +35,13 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         "Endpoint discovery uses the selected CLI account; the native playground owns its session sign-in. If it asks for a device code, follow its instructions in the new terminal window.";
     private const string DirectLineDisclosure =
         "Enter the MCS token endpoint or Direct Line secret only in the native playground's masked terminal prompt in the new terminal window. Do not put credentials in command arguments or chat.";
+    private const string HostedDisclosure =
+        "The hosted conversation token is issued for this deployment and handed to the native playground over a private single-use channel. It is not printed, placed in command arguments, or written to the environment.";
+    private const string SiteRequiresHostedMessage =
+        "--site applies only to hosted Direct Line, which needs --agent-id or --agent-name with --deployment-id or --deployment-name.";
 
     private readonly PlaygroundRequest _request;
+    private readonly Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>>? _createConversation;
     private readonly Func<LiveTestRequest, LiveTestDestination> _resolve;
     private readonly Func<LiveTestDestination, bool, CancellationToken, Task<LiveTestDestination>> _discover;
     private readonly IPlaygroundToolLocator _locator;
@@ -63,7 +68,8 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         Func<AgentHostClientAppConfiguration> clientConfiguration,
         Func<bool> isInputRedirected,
         Func<bool> isOutputRedirected,
-        Action<PlaygroundTelemetryDetails> recordTelemetry)
+        Action<PlaygroundTelemetryDetails> recordTelemetry,
+        Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>>? createConversation = null)
     {
         _request = request ?? throw new ArgumentNullException(nameof(request));
         _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
@@ -76,6 +82,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         _isInputRedirected = isInputRedirected ?? throw new ArgumentNullException(nameof(isInputRedirected));
         _isOutputRedirected = isOutputRedirected ?? throw new ArgumentNullException(nameof(isOutputRedirected));
         _recordTelemetry = recordTelemetry ?? throw new ArgumentNullException(nameof(recordTelemetry));
+        _createConversation = createConversation;
     }
 
     public PlaygroundSemanticOutcome SemanticOutcome => _semanticOutcome;
@@ -117,10 +124,14 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
                 return ExitCodes.Usage;
             }
 
-            PlaygroundConnection connection;
+            var isHosted = isDirectLine && IsHostedRequest();
+            PlaygroundConnection? connection = null;
             if (isDirectLine)
             {
-                connection = new PlaygroundConnection.DirectLine();
+                if (!isHosted)
+                {
+                    connection = new PlaygroundConnection.DirectLine();
+                }
             }
             else
             {
@@ -299,6 +310,39 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             }
 
             version = tool.Version.ToString();
+            if (connection is null)
+            {
+                try
+                {
+                    connection = await (_createConversation ?? throw new InvalidOperationException("Hosted Direct Line is not configured."))
+                        (_request, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    _semanticOutcome = PlaygroundSemanticOutcome.Cancellation;
+                    await WriteErrorAsync(stderr, "Playground conversation creation was cancelled.").ConfigureAwait(false);
+                    return 130;
+                }
+                catch (PlaygroundLaunchException failure)
+                {
+                    _errorCode = failure.ErrorCode;
+                    await WriteErrorAsync(stderr, $"{failure.Message} {failure.Remediation}").ConfigureAwait(false);
+                    return ExitCodes.Failure;
+                }
+                catch (AgentHostingException failure)
+                {
+                    return await WriteKnownFailureAsync(stderr, failure, ExitCodes.Failure).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    _errorCode = ErrorCodes.Playground.InvocationFailed;
+                    await WriteErrorAsync(stderr,
+                        "The hosted playground conversation could not be created safely. Check the selected deployment and try again.")
+                        .ConfigureAwait(false);
+                    return ExitCodes.Failure;
+                }
+            }
+
             if (connection is PlaygroundConnection.DirectEngine directEngine)
             {
                 try
@@ -329,7 +373,11 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             }
 
             await WriteLineAsync(stdout, LiveEffectsWarning).ConfigureAwait(false);
-            await WriteLineAsync(stdout, isDirectLine ? DirectLineDisclosure : DeviceCodeDisclosure).ConfigureAwait(false);
+            await WriteLineAsync(stdout,
+                connection is PlaygroundConnection.Conversation
+                    ? HostedDisclosure
+                    : isDirectLine ? DirectLineDisclosure : DeviceCodeDisclosure)
+                .ConfigureAwait(false);
             await WriteLineAsync(stdout, $"Playground tool: {SafeValue(tool.SelectedPath)} (version {SafeValue(version)}).")
                 .ConfigureAwait(false);
 
@@ -425,7 +473,17 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
 
         if (!isDirectLine)
         {
-            return null;
+            return _request.SiteName is null ? null : SiteRequiresHostedMessage;
+        }
+
+        if (IsHostedRequest())
+        {
+            return ValidateHostedRequest();
+        }
+
+        if (_request.SiteName is not null)
+        {
+            return SiteRequiresHostedMessage;
         }
 
         if (_request.Project is not null ||
@@ -447,6 +505,39 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
 
         return _isInputRedirected() || _isOutputRedirected()
             ? "Direct Line requires an interactive terminal for both input and output. Run without input/output redirection and enter the credential at the native masked prompt."
+            : null;
+    }
+
+    private bool IsHostedRequest() =>
+        _request.AgentId is not null ||
+        _request.AgentName is not null ||
+        _request.DeploymentId is not null ||
+        _request.DeploymentName is not null;
+
+    private string? ValidateHostedRequest()
+    {
+        if (_request.Project is not null || _request.SchemaName is not null || _request.Tenant is not null)
+        {
+            return "Hosted Direct Line does not accept --project, --schema-name, or --tenant. Use --agent-id or --agent-name, --deployment-id or --deployment-name, and optionally --environment-id and --site.";
+        }
+
+        if (_request.AgentId is not null && _request.AgentName is not null)
+        {
+            return "Choose one of --agent-id or --agent-name for hosted Direct Line.";
+        }
+
+        if (_request.AgentId is null && _request.AgentName is null)
+        {
+            return "Hosted Direct Line requires --agent-id or --agent-name.";
+        }
+
+        if (_request.DeploymentId is not null && _request.DeploymentName is not null)
+        {
+            return "Choose one of --deployment-id or --deployment-name for hosted Direct Line.";
+        }
+
+        return _request.DeploymentId is null && _request.DeploymentName is null
+            ? "Hosted Direct Line requires --deployment-id or --deployment-name."
             : null;
     }
 

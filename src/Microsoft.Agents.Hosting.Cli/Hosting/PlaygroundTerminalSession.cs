@@ -66,7 +66,8 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
                 new SessionRequest(
                     tool.ExecutablePath, tool.ArgumentPrefix.ToArray(), tool.SelectedPath,
                     tool.Version.ToString(), engine?.Target, engine?.ClientId,
-                    new Dictionary<string, string>(launchPlan.Environment, StringComparer.Ordinal)),
+                    new Dictionary<string, string>(launchPlan.Environment, StringComparer.Ordinal),
+                    connection as PlaygroundConnection.Conversation),
                 cancellationToken: startup.Token).ConfigureAwait(false);
             await pipe.WriteAsync(new byte[] { (byte)'\n' }, startup.Token).ConfigureAwait(false);
             await pipe.FlushAsync(startup.Token).ConfigureAwait(false);
@@ -279,10 +280,12 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
             var tool = new PlaygroundTool(
                 request.ExecutablePath, request.ArgumentPrefix, request.SelectedPath,
                 PlaygroundVersion.Parse(request.Version));
-            PlaygroundConnection connection = request.Target is null
-                ? new PlaygroundConnection.DirectLine()
-                : new PlaygroundConnection.DirectEngine(
-                    request.Target, request.ClientId ?? Guid.Empty);
+            PlaygroundConnection connection = request.Conversation is not null
+                ? request.Conversation
+                : request.Target is null
+                    ? new PlaygroundConnection.DirectLine()
+                    : new PlaygroundConnection.DirectEngine(
+                        request.Target, request.ClientId ?? Guid.Empty);
 
             var exitCode = await launcher.RunAsync(tool, connection, () =>
             {
@@ -530,5 +533,6 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
         string Version,
         LiveTestDestination? Target,
         Guid? ClientId,
-        Dictionary<string, string> Environment);
+        Dictionary<string, string> Environment,
+        PlaygroundConnection.Conversation? Conversation = null);
 }

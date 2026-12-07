@@ -852,6 +852,120 @@ public sealed class PlaygroundExecutionTests
         Tenant = "11111111-1111-1111-1111-111111111111",
     };
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostedDirectLineUsesAmsAfterPrerequisitesWithoutMcsAuthentication(bool byName)
+    {
+        var doubles = new Doubles { IsInputRedirected = true, IsOutputRedirected = true };
+        var request = new PlaygroundRequest
+        {
+            Target = "directline",
+            AgentId = byName ? null : "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            AgentName = byName ? "hosted-agent" : null,
+            DeploymentId = byName ? null : "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            DeploymentName = byName ? "dev" : null,
+            EnvironmentId = "home",
+            NonInteractive = true,
+        };
+        doubles.CreateConversation = (actual, token) =>
+        {
+            Assert.Equal(request, actual);
+            Assert.Equal(1, doubles.DetectNodeCalls);
+            Assert.Equal(0, doubles.ResolveCalls);
+            Assert.Equal(0, doubles.ClientConfigurationCalls);
+            Assert.Equal(0, doubles.DiscoverCalls);
+            return Task.FromResult<PlaygroundConnection>(Conversation());
+        };
+
+        Assert.Equal(0, await RenderAsync(CreateExecution(request, doubles)));
+        Assert.Equal(1, doubles.ConversationCalls);
+        Assert.Equal(Conversation(), Assert.IsType<PlaygroundConnection.Conversation>(doubles.LaunchedConnection));
+        Assert.DoesNotContain("CANARY", doubles.Output.ToString() + doubles.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("masked terminal prompt", doubles.Output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("prerequisite")]
+    [InlineData("install-declined")]
+    [InlineData("conflicting-agent")]
+    [InlineData("conflicting-deployment")]
+    [InlineData("project")]
+    [InlineData("schema")]
+    [InlineData("tenant")]
+    public async Task HostedDirectLineDoesNotMintTokensForRejectedInvocations(string reason)
+    {
+        var doubles = new Doubles();
+        var request = HostedRequest();
+        request = reason switch
+        {
+            "json" => request with { Json = true },
+            "conflicting-agent" => request with { AgentName = "conflicting" },
+            "conflicting-deployment" => request with { DeploymentName = "conflicting" },
+            "project" => request with { Project = "private-project" },
+            "schema" => request with { SchemaName = "private-schema" },
+            "tenant" => request with { Tenant = "private-tenant" },
+            _ => request,
+        };
+        if (reason == "prerequisite")
+        {
+            doubles.DetectNode = (_, _) => Task.FromResult(Discovery(null));
+        }
+        if (reason == "install-declined")
+        {
+            doubles.Tool = null;
+            doubles.PromptOutcome = ConfirmationOutcome.Declined;
+        }
+
+        Assert.NotEqual(0, await RenderAsync(CreateExecution(request, doubles)));
+        Assert.Equal(0, doubles.ConversationCalls);
+        Assert.Equal(0, doubles.LaunchCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostedDirectLineProviderFailuresDoNotLaunchOrExposeCredentials(bool cancel)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var doubles = new Doubles();
+        doubles.CreateConversation = (_, token) =>
+        {
+            if (cancel)
+            {
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
+            throw new InvalidOperationException("CANARY-token-and-response");
+        };
+
+        var exitCode = await RenderAsync(CreateExecution(HostedRequest(), doubles), cancellation.Token);
+
+        Assert.Equal(cancel ? 130 : ExitCodes.Failure, exitCode);
+        Assert.Equal(1, doubles.ConversationCalls);
+        Assert.Equal(0, doubles.LaunchCalls);
+        Assert.DoesNotContain("CANARY", doubles.Output.ToString() + doubles.Error, StringComparison.Ordinal);
+    }
+
+    private static PlaygroundRequest HostedRequest() => new()
+    {
+        Target = "directline",
+        AgentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        DeploymentId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    };
+
+    private static PlaygroundConnection.Conversation Conversation() => new(
+        new DeploymentChannelToken
+        {
+            Token = "CANARY-token",
+            ConversationId = "CANARY-conversation",
+            Endpoint = "https://directline.botframework.com",
+            ExpiresInSeconds = 3600,
+            SiteName = "default",
+        },
+        "dl_test");
+
     private static PlaygroundExecution CreateExecution(PlaygroundRequest request, Doubles doubles) =>
         new(
             request,
@@ -868,7 +982,12 @@ public sealed class PlaygroundExecutionTests
             },
             () => doubles.IsInputRedirected,
             () => doubles.IsOutputRedirected,
-            details => doubles.Telemetry.Add(details));
+            details => doubles.Telemetry.Add(details),
+            (actual, token) =>
+            {
+                doubles.ConversationCalls++;
+                return doubles.CreateConversation(actual, token);
+            });
 
     private static async Task<int> RenderAsync(
         PlaygroundExecution execution,
@@ -973,6 +1092,9 @@ public sealed class PlaygroundExecutionTests
         }
 
         public Func<LiveTestRequest, LiveTestDestination> Resolve { get; set; }
+        public int ConversationCalls { get; set; }
+        public Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> CreateConversation { get; set; } =
+            (_, _) => Task.FromResult<PlaygroundConnection>(Conversation());
         public Func<LiveTestDestination, bool, CancellationToken, Task<LiveTestDestination>> Discover { get; set; }
         public Func<AgentHostClientAppConfiguration> ClientConfiguration { get; set; }
         public Func<CancellationToken, Task<PlaygroundToolDiscoveryResult>> Locate { get; set; }
