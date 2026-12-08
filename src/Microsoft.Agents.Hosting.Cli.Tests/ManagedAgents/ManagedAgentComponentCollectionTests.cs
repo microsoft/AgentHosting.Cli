@@ -510,8 +510,10 @@ public sealed class ManagedAgentComponentCollectionTests
 
 internal sealed class RecordingPullWorkspacePort : ICopilotWorkspacePort
 {
-    private readonly FakeCopilotWorkspacePort _inner = new();
+    private readonly FakeCopilotWorkspacePort _inner;
     private readonly Dictionary<string, int> _reads = new(StringComparer.OrdinalIgnoreCase);
+
+    public RecordingPullWorkspacePort(FakeCopilotWorkspacePort? inner = null) => _inner = inner ?? new();
 
     public FakeCopilotWorkspacePort Inner => _inner;
 

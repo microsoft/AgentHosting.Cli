@@ -141,8 +141,8 @@ public sealed record CopilotPushOutcome
     /// <summary>How many workflows the service was asked to store that <see cref="Changes"/> does not already report.</summary>
     public int AuxiliaryChangeCount { get; init; }
 
-    /// <summary>How many items the service stored, components and everything else such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
-    public int PushedItemCount { get; init; }
+    /// <summary>How many items the service stored, components and everything else such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once, or null when the port doesn't report it.</summary>
+    public int? PushedItemCount { get; init; }
 
     /// <summary>
     /// The knowledge and attachment files the service was sent, by file name.

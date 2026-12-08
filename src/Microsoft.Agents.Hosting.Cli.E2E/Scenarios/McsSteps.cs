@@ -52,7 +52,7 @@ public static class McsSteps
         {
             foreach (var connectorId in workspace.ConnectorIds)
             {
-                context.Ledger.RecordFixtureConnector(connectorId, environmentId, context.ScenarioId);
+                context.Ledger.RecordFixtureConnector(connectorId, environmentId, workspace.SchemaName, context.ScenarioId);
             }
         }
 

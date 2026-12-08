@@ -276,16 +276,18 @@ public sealed class Ledger
             ConnectorId = connectorId,
         });
 
-    /// <summary>Records a custom connector a fixture copy may create in an environment, which cleanup deletes through a carrier project.</summary>
+    /// <summary>Records a custom connector a fixture copy may create in an environment, which cleanup deletes by id once the fixture agent that uses it is gone.</summary>
     /// <param name="connectorId">The connector id the fixture copy was given.</param>
     /// <param name="environmentId">The environment the copy may deploy it to.</param>
+    /// <param name="schemaName">The schema name of the fixture agent that uses the connector.</param>
     /// <param name="scenarioId">The scenario that prepared the deploy.</param>
-    public LedgerEntry RecordFixtureConnector(string connectorId, string environmentId, string scenarioId) =>
+    public LedgerEntry RecordFixtureConnector(string connectorId, string environmentId, string schemaName, string scenarioId) =>
         Record(ResourceKind.McsFixtureConnector, $"{connectorId}@{environmentId}", "custom connector of a fixture copy", scenarioId, new CleanupPlan
         {
-            Via = "agent delete --all-resources through a carrier project",
+            Via = "a Dataverse delete of the connector by id, once its fixture agent is gone",
             EnvironmentId = environmentId,
             ConnectorId = connectorId,
+            SchemaName = schemaName,
         });
 
     /// <summary>Records an Azure bot, with the subscription it was created in.</summary>

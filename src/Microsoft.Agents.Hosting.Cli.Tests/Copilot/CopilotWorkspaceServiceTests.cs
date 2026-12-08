@@ -123,6 +123,20 @@ public sealed class CopilotWorkspaceServiceTests
         Assert.Equal(0, workspaces.Inner.PushCalls);
     }
 
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(0, 0)]
+    [InlineData(5, 5)]
+    public async Task Push_ThroughAPortWithoutTheConnectorOverload_ReportsItsPushedCountOrElseTheComponentsAndWorkflowsItSent(int? reported, int expected)
+    {
+        var workspaces = new RecordingPullWorkspacePort(new FakeCopilotWorkspacePort { PushedItemCountReturns = reported, AuxiliaryChangeCountReturns = 1 });
+        workspaces.Inner.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
+
+        var result = await Create(workspaces).PushAsync(new CopilotPushRequest(), CancellationToken.None);
+
+        Assert.Equal((1, 1, expected), (result.ComponentCount, result.AuxiliaryChangeCount, result.PushedItemCount));
+    }
+
     [Fact]
     public async Task Push_WithoutOverwrite_SurfacesARemoteChangeAsAFailure()
     {

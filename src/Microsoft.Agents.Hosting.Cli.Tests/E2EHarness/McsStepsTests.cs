@@ -30,7 +30,7 @@ public sealed class McsStepsTests : IDisposable
 
         await McsSteps.CreateSlotAsync(Context(ledger, new FakeMsagent(Path.Combine(_directory, "msagent"), [("{}", exitCode)])), workspace, "e2e", EnvironmentId);
 
-        Assert.Equal(recorded ? [(ResourceKind.McsFixtureConnector, ConnectorId, EnvironmentId, "MA-22")] : Array.Empty<(ResourceKind, string?, string?, string)>(), ledger.Outstanding.Select(entry => (entry.Kind, entry.Cleanup.ConnectorId, entry.Cleanup.EnvironmentId, entry.CreatedBy)));
+        Assert.Equal(recorded ? [(ResourceKind.McsFixtureConnector, ConnectorId, EnvironmentId, "ahe2e_agent", "MA-22")] : Array.Empty<(ResourceKind, string?, string?, string?, string)>(), ledger.Outstanding.Select(entry => (entry.Kind, entry.Cleanup.ConnectorId, entry.Cleanup.EnvironmentId, entry.Cleanup.SchemaName, entry.CreatedBy)));
     }
 
     private ScenarioContext Context(Ledger ledger, FakeMsagent fake)

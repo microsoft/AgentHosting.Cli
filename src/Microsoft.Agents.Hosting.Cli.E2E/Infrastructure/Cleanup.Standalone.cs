@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
 
 namespace Microsoft.Agents.Hosting.Cli.E2E.Infrastructure;
 
@@ -221,13 +220,8 @@ public sealed partial class Cleanup
         File.WriteAllText(Path.Combine(folder, "metadata.yml"), CarrierMetadata(workflowId, name));
         File.WriteAllText(Path.Combine(folder, "workflow.json"), CarrierDefinition);
 
-        return await RegisterCarrierAsync(directory, AgentTypes.McsWorkflow, name, environmentId, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<Carrier> RegisterCarrierAsync(string directory, string agentType, string name, string environmentId, CancellationToken cancellationToken)
-    {
         var initialised = await _msagent.RunAsync(
-            ["agent", "init", "--agent-type", agentType, "--agent-name", name, "--json", "--non-interactive"],
+            ["agent", "init", "--agent-type", "MCSWorkflow", "--agent-name", name, "--json", "--non-interactive"],
             directory,
             timeout: TimeSpan.FromMinutes(2),
             cancellationToken: cancellationToken).ConfigureAwait(false);

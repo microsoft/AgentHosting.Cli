@@ -56,7 +56,7 @@ authoritative index, and it never executes anything.
 | Copilot Credits in that environment | the `eval` pack | `agent eval run` and `agent eval generate` are billed against them |
 | A corpus of real agent workspaces | the `mcs-copy` corpus rows | `mcs.copy.corpusRoot`; read-only, only copies of it are copied, and a run fails with `DATA LOSS` if a file under it changes |
 | The environments to protect | the `mcs-copy` corpus rows | `mcs.forbiddenEnvironmentIds`; any command naming one is stopped before it starts, and so is a corpus copy that still names one |
-| Azure CLI (`az`) on `PATH` | the `azure` pack | cleanup shells out to it, because `msagent` cannot delete a bot |
+| Azure CLI (`az`) on `PATH`, signed in to the tenant | the `azure` pack, and deleting the classic fixture's custom connectors | cleanup shells out to it, because `msagent` can delete neither a bot nor a custom connector on its own |
 | An Azure subscription and resource group | the `azure` pack | bots are created here when `allowCreate` is true |
 
 **Interactive consent comes first.** ARM consent is granted through a separate client and cannot be
@@ -256,9 +256,10 @@ workflows under. Cleanup deletes each copy with `agent delete --all-resources`, 
 agent and every workflow, prompt, connection reference, and custom connector its workspace names.
 
 A fixture copy's custom connectors are recorded for each environment a deployment slot of the copy
-targets. Deleting a fixture agent leaves its connectors behind, so once the agents are gone cleanup
-registers a scratch carrier project per environment that names only those connectors, and deletes
-them with `agent delete --all-resources`.
+targets. Deleting a fixture agent leaves its connectors behind, so once the agent is deleted cleanup
+deletes each connector by id from that environment's Dataverse, with an `az` token, and sends no
+agent command. A connector whose fixture agent was not deleted is kept, and a later
+`cleanup --run-id` retries it after retrying the agent.
 ---
 
 ## Fixtures

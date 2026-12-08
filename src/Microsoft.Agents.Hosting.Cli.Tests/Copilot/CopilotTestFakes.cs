@@ -281,7 +281,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public int AuxiliaryChangeCountReturns { get; init; }
 
-    public int PushedItemCountReturns { get; init; }
+    public int? PushedItemCountReturns { get; init; } = 0;
 
     public int? ComponentCountReturns { get; init; }
 

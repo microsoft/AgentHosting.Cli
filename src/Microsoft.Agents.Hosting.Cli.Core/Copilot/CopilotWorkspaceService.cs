@@ -103,7 +103,7 @@ public sealed class CopilotWorkspaceService
             ComponentCount = pushed.ComponentCount,
             UploadedFileCount = pushed.UploadedFileNames.Count,
             AuxiliaryChangeCount = pushed.AuxiliaryChangeCount,
-            PushedItemCount = pushed.PushedItemCount,
+            PushedItemCount = pushed.PushedItemCount ?? pushed.ComponentCount + pushed.AuxiliaryChangeCount,
             Warnings = pushed.Warnings,
             ConnectorFailures = pushed.ConnectorFailures,
         };

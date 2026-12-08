@@ -284,9 +284,9 @@ public sealed class LedgerDeployIntentTests
 
         try
         {
-            ledger.RecordFixtureConnector(ConnectorId, EnvironmentId, "MA-22");
-            ledger.RecordFixtureConnector(ConnectorId, EnvironmentId, "MA-34");
-            ledger.RecordFixtureConnector(ConnectorId, OtherEnvironmentId, "MA-40");
+            ledger.RecordFixtureConnector(ConnectorId, EnvironmentId, SchemaName, "MA-22");
+            ledger.RecordFixtureConnector(ConnectorId, EnvironmentId, SchemaName, "MA-34");
+            ledger.RecordFixtureConnector(ConnectorId, OtherEnvironmentId, SchemaName, "MA-40");
 
             Assert.Collection(
                 Ledger.Open(directory, "20260914-165017-322f").Outstanding,
@@ -313,6 +313,7 @@ public sealed class LedgerDeployIntentTests
         Assert.Equal(ResourceKind.McsFixtureConnector, entry.Kind);
         Assert.Equal(ConnectorId, entry.Cleanup.ConnectorId);
         Assert.Equal(environmentId, entry.Cleanup.EnvironmentId);
+        Assert.Equal(SchemaName, entry.Cleanup.SchemaName);
     }
 
     private static void AssertCopyWorkflow(LedgerEntry entry, string workflowId)
