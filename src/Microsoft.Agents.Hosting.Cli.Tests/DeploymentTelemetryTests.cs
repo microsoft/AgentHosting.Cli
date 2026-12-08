@@ -285,7 +285,7 @@ public sealed class DeploymentTelemetryTests
         var states = ManagedAgentFixtures.WorkflowStates(mode == "cache-write"
             ? new FailingActivationCacheFileSystem() : new FakeCopilotFileSystem());
         IManagedAgentRegistry agents = mode == "persistence" ? new RefusingAgentRegistry(store) : store;
-        var service = new WorkflowDeployService(targetResolver, agents, store, workflows,
+        var service = new WorkflowDeployService(targetResolver, agents, store, workflows, new FakeWorkflowValidationPort(),
             ManagedAgentFixtures.ActivationPass(connections, states), states,
             ManagedAgentFixtures.Principals(), new FixedClock(ManagedAgentFixtures.Now));
         session.RecordAttempt(CommandTelemetryPath.FromMetadata(["agent", "deploy"]), targetsAgent: true);

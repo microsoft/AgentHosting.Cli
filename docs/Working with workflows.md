@@ -100,6 +100,75 @@ deployment checks do not authorize connector execution or agent publication.
 
 A standalone workflow is a cloud flow registered on its own, not as a component of an agent.
 
+### Mandatory pre-deployment validation
+
+Every standalone workflow deploy first calls the target environment's FlowRP
+`checkFlowAlerts?agentValidations=true&api-version=2024-10-01` endpoint.
+Validation happens before connection-reference provisioning, workflow upload,
+activation, state-cache invalidation, and deployment-history updates, including
+draft deploys and deploys using `--overwrite`. There is no bypass flag. Regular
+agent deployments and their attached workflows are unchanged.
+
+The request contains the complete `properties.definition`, including trigger
+designer graphs and `nodeActionMapping`, rather than the enclosing client-data
+document. Source-environment connection IDs are removed using the same Sync
+normalization as upload. The checker reads the intended local definition, not the
+last saved remote definition. A first deployment uses the `flows/new` validation
+route without creating a placeholder workflow. Existing flows use their workflow ID.
+The CLI never applies returned repairs, provisions connections during validation,
+or strips designer metadata to pass a check.
+
+The adapter supports public-cloud Production, PreProd, and Test routing using the
+deployment's captured user profile, tenant, ring, and environment. Validation uses
+the tested Azure CLI public application (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`),
+resource `https://service.powerapps.com`, and exact scope
+`https://service.powerapps.com/.default`. The CLI's main application and other
+resource scopes are unchanged.
+
+Explicitly prepare an owned user profile before deploying:
+
+```powershell
+msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation
+```
+
+Sign in as the same intended user for both application prompts. Validation
+credentials stay in that profile's private cache; the CLI does not use Azure CLI's
+account or cache. Legacy profiles must be recreated with this setup.
+Password and workload profiles are not supported for workflow validation.
+Token acquisition during deploy is always silent, even in an interactive terminal;
+missing consent requires repeating explicit setup, not an automatic sign-in.
+
+An HTTP success status is not a validity verdict. Nonempty `errors` stop deployment
+with error `14053`; backend warnings appear in the deployment result. Unavailable
+validation, non-success HTTP responses, timeouts, or missing/malformed `errors`
+and `warnings` arrays stop deployment with error `14052`. Authentication failures
+retain their normal authentication errors. This check does not execute the
+workflow or its connectors, and it does not establish runtime correctness.
+
+Local workflow files are rechecked after validation; edits made while it is
+pending require a retry. Validation and upload are separate operations, not an
+atomic transaction. Avoid editing project files or target bindings during deploy.
+
+**Studio graph compilation is a separate boundary.** A shallow executable definition
+can accompany a designer graph whose terminating guards and later loops compile
+to deeper nesting. The checker response does not attest that Studio recompiled
+that graph. For graph-bearing definitions, deployment output therefore explicitly
+warns that Studio designer-graph recompilation was not verified, even if FlowRP
+accepted the executable definition and activation succeeded. The CLI does not
+silently flatten the graph or remove validation guards.
+
+A validation-only service experiment caught a nesting violation with
+`checkFlowAlerts` using `api-version=2024-10-01`: HTTP 200 contained a
+`DefinitionValidation` error naming an action at level 9, above the limit of 8.
+Controlled validation-only experiments used this authentication contract with both
+an existing flow and `flows/new`, including a newly authored nested definition.
+They establish the service contract, not live verification of the revised CLI
+integration or rejection of a shallow-definition/deep-graph mismatch.
+The CLI has no local workflow compiler or nesting-limit heuristic; FlowRP alone
+decides executable-definition validity.
+
+### Creating and deploying
+
 ```text
 msagent agent create --agent-type MCSWorkflow --agent-name <name> --project <project>
 msagent deployment create --project <project> --deployment-name develop --deployment-type dev

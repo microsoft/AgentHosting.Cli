@@ -13,6 +13,7 @@ public sealed record AuthCreateRequest
     public string? Resource { get; init; }
     public IReadOnlyList<string> Scopes { get; init; } = [];
     public bool DeviceCode { get; init; }
+    public bool WorkflowValidation { get; init; }
     public string? Username { get; init; }
     [JsonIgnore] public string? Password { get; init; }
     public string? ApplicationId { get; init; }

@@ -111,6 +111,31 @@ public sealed record WorkflowDownloadOutcome
     public IReadOnlyList<string> Warnings { get; init; } = [];
 }
 
+/// <summary>Non-blocking findings from the workflow's pre-upload definition validation.</summary>
+public sealed record WorkflowValidationOutcome
+{
+    /// <summary>Backend warnings and validation-scope limitations to include in deployment output.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
+
+/// <summary>Acquires validation-specific credentials for an explicit captured user profile.</summary>
+public interface IWorkflowValidationTokenProvider
+{
+    /// <summary>Only explicit authentication setup may allow interaction; deployment must pass false.</summary>
+    Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, string tenantId,
+        bool allowInteraction, CancellationToken cancellationToken);
+}
+
+/// <summary>Checks a standalone workflow against its deployment environment without saving or executing it.</summary>
+public interface IWorkflowValidationPort
+{
+    /// <summary>Completes only after the backend accepts the intended executable definition.</summary>
+    /// <param name="environment">The same captured environment and authentication context the upload uses.</param>
+    /// <param name="workspaceRoot">The workspace holding the complete workflow, including designer metadata.</param>
+    /// <param name="cancellationToken">Cancels validation.</param>
+    Task<WorkflowValidationOutcome> ValidateAsync(CopilotEnvironmentContext environment, string workspaceRoot, CancellationToken cancellationToken);
+}
+
 /// <summary>Reads and writes standalone workflows, in Dataverse and on disk.</summary>
 public interface IWorkflowStorePort
 {

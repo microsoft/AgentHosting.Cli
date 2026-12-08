@@ -27,6 +27,7 @@ public sealed class WorkflowSafetyFixTests : IDisposable
         _config,
         _config,
         _store,
+        new FakeWorkflowValidationPort(),
         ManagedAgentFixtures.ActivationPass(_connections, States()),
         States(),
         ManagedAgentFixtures.Principals(),
