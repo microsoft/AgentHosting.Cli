@@ -219,9 +219,16 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
         string pipeName,
         Func<IReadOnlyDictionary<string, string>, IPlaygroundLauncher> launcherFactory,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task>? acknowledgeFailure = null)
+        Func<CancellationToken, Task>? acknowledgeFailure = null,
+        TimeSpan? startupTimeout = null,
+        TimeSpan? conversationStartupTimeout = null)
     {
-        var exitCode = await RunChildCoreAsync(pipeName, launcherFactory, cancellationToken)
+        var exitCode = await RunChildCoreAsync(
+                pipeName,
+                launcherFactory,
+                startupTimeout ?? StartupTimeout,
+                conversationStartupTimeout ?? ConversationStartupTimeout,
+                cancellationToken)
             .ConfigureAwait(false);
         if (exitCode != 0 && exitCode != 130 && !cancellationToken.IsCancellationRequested &&
             acknowledgeFailure is not null)
@@ -275,6 +282,8 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
     private static async Task<int> RunChildCoreAsync(
         string pipeName,
         Func<IReadOnlyDictionary<string, string>, IPlaygroundLauncher> launcherFactory,
+        TimeSpan startupTimeout,
+        TimeSpan conversationStartupTimeout,
         CancellationToken cancellationToken)
     {
         using var pipe = new NamedPipeClientStream(
@@ -285,14 +294,19 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
         try
         {
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            startup.CancelAfter(StartupTimeout);
+            startup.CancelAfter(startupTimeout);
             await pipe.ConnectAsync(startup.Token).ConfigureAwait(false);
             using var reader = new StreamReader(pipe, leaveOpen: true);
             var json = await reader.ReadLineAsync(startup.Token).ConfigureAwait(false);
             var request = JsonSerializer.Deserialize<SessionRequest>(
                 json ?? throw new EndOfStreamException()) ?? throw new JsonException();
             requestReceived = true;
-            var handoffResponse = ReadHandoffResponseAsync(reader, startup.Token);
+            using var handoffResponseTimeout =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            handoffResponseTimeout.CancelAfter(request.Conversation is not null
+                ? conversationStartupTimeout
+                : startupTimeout);
+            var handoffResponse = ReadHandoffResponseAsync(reader, handoffResponseTimeout.Token);
             var launcher = launcherFactory(request.Environment);
             var tool = new PlaygroundTool(
                 request.ExecutablePath, request.ArgumentPrefix, request.SelectedPath,

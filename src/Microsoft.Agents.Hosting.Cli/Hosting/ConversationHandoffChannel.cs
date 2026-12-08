@@ -51,24 +51,20 @@ internal sealed class ConversationHandoffChannel : IDisposable
     public void Close()
     {
         _pipe?.Dispose();
-        _listener?.Dispose();
-        try
+        if (_directory is null)
         {
-            if (_directory is not null)
-            {
-                if (Directory.Exists(_directory))
-                {
-                    Directory.Delete(_directory, recursive: true);
-                }
-            }
+            _listener?.Dispose();
+            return;
         }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+
+        var cleanupFailure = TryCleanupUnixEndpoint(_listener, _directory);
+        if (cleanupFailure is not null)
         {
             throw new PlaygroundLaunchException(
                 PlaygroundLaunchFailureKind.CleanupFailed,
                 "The playground conversation handoff endpoint could not be removed.",
                 "Close the playground process and remove the owned handoff endpoint before retrying.",
-                failure);
+                cleanupFailure);
         }
     }
 
@@ -110,30 +106,44 @@ internal sealed class ConversationHandoffChannel : IDisposable
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or SocketException or ArgumentException)
         {
-            Exception cleanupFailure = failure;
-            try
-            {
-                listener?.Dispose();
-            }
-            catch (Exception closeFailure)
-            {
-                cleanupFailure = new AggregateException(failure, closeFailure);
-            }
-
-            try
-            {
-                if (Directory.Exists(directory))
-                {
-                    Directory.Delete(directory, recursive: true);
-                }
-            }
-            catch (Exception directoryFailure)
-            {
-                cleanupFailure = new AggregateException(cleanupFailure, directoryFailure);
-            }
-
-            throw StartFailure(cleanupFailure);
+            var cleanupFailure = TryCleanupUnixEndpoint(listener, directory);
+            throw StartFailure(cleanupFailure is null
+                ? failure
+                : new AggregateException(failure, cleanupFailure));
         }
+    }
+
+    private static Exception? TryCleanupUnixEndpoint(Socket? listener, string directory)
+    {
+        List<Exception>? failures = null;
+        try
+        {
+            listener?.Dispose();
+        }
+        catch (Exception failure)
+        {
+            failures = [failure];
+        }
+
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (Exception failure)
+        {
+            failures ??= [];
+            failures.Add(failure);
+        }
+
+        return failures switch
+        {
+            null => null,
+            { Count: 1 } => failures[0],
+            _ => new AggregateException(failures),
+        };
     }
 
     internal static bool IsUnixSocketPathWithinLimit(string path) =>

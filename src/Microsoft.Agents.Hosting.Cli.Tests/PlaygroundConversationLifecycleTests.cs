@@ -161,6 +161,41 @@ public sealed class PlaygroundConversationLifecycleTests
         AssertCleaned(factory);
     }
 
+    [Fact]
+    public async Task HandoffDeliveryFaultAtDeadlineIsNotReportedAsTimeout()
+    {
+        var factory = new LifecycleFactory();
+        var launcher = new PlaygroundLauncher(
+            factory,
+            TimeSpan.FromMilliseconds(1),
+            deleteDirectory: null,
+            delay: null,
+            inheritedEnvironment: null,
+            conversationHandoffTimeout: TimeSpan.FromMilliseconds(20),
+            conversationDelivery: async (_, _, cancellationToken) =>
+            {
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw new IOException("CANARY-delivery-fault");
+                }
+            });
+
+        var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() =>
+            launcher.RunAsync(
+                Tool(),
+                new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
+                () => { },
+                CancellationToken.None));
+
+        Assert.Contains("handoff failed", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.IsType<IOException>(failure.InnerException);
+        Assert.DoesNotContain("CANARY", failure.Message + failure.Remediation, StringComparison.Ordinal);
+    }
+
     private static void AssertCleaned(LifecycleFactory factory)
     {
         Assert.NotNull(factory.Info);

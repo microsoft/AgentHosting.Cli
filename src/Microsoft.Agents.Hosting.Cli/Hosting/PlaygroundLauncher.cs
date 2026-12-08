@@ -473,9 +473,6 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
             return;
         }
 
-        var timedOut = first != exit &&
-                       deadline.IsCancellationRequested &&
-                       !cancellationToken.IsCancellationRequested;
         deadline.Cancel();
         Exception? deliveryFailure = null;
         try
@@ -488,6 +485,9 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        var timedOut = first != exit &&
+                       deliveryFailure is OperationCanceledException &&
+                       !cancellationToken.IsCancellationRequested;
         if (deliveryFailure is PlaygroundLaunchException launchFailure)
         {
             throw launchFailure;
