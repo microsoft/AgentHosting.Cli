@@ -22,6 +22,7 @@ public enum ResourceKind
     McsCopyWorkflow,
     AmsAgent,
     AmsRuntimeCopy,
+    McsFixtureConnector,
 }
 
 /// <summary>Where a resource stands: created and still present, removed, left behind, or deliberately kept because nothing can delete it.</summary>
@@ -272,6 +273,18 @@ public sealed class Ledger
             Via = "deployment connection remove --connection-reference --force",
             EnvironmentId = environmentId,
             Correlation = logicalName,
+            ConnectorId = connectorId,
+        });
+
+    /// <summary>Records a custom connector a fixture copy may create in an environment, which cleanup deletes through a carrier project.</summary>
+    /// <param name="connectorId">The connector id the fixture copy was given.</param>
+    /// <param name="environmentId">The environment the copy may deploy it to.</param>
+    /// <param name="scenarioId">The scenario that prepared the deploy.</param>
+    public LedgerEntry RecordFixtureConnector(string connectorId, string environmentId, string scenarioId) =>
+        Record(ResourceKind.McsFixtureConnector, $"{connectorId}@{environmentId}", "custom connector of a fixture copy", scenarioId, new CleanupPlan
+        {
+            Via = "agent delete --all-resources through a carrier project",
+            EnvironmentId = environmentId,
             ConnectorId = connectorId,
         });
 

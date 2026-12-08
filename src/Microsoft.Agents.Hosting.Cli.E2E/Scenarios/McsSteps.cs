@@ -7,8 +7,6 @@ namespace Microsoft.Agents.Hosting.Cli.E2E.Scenarios;
 /// <summary>Steps every MCS scenario shares, so a deploy is described once rather than fifty times.</summary>
 public static class McsSteps
 {
-    private static readonly string[] OverwriteSharedFixtureConnector = ["--overwrite"];
-
     /// <summary>Reads one property of the connection a workspace's <c>.mcs/conn.json</c> records, or null when it records none.</summary>
     public static string? ConnectionProperty(string workspaceDirectory, string propertyName)
     {
@@ -45,11 +43,21 @@ public static class McsSteps
         return result;
     }
 
-    /// <summary>Creates a deployment slot pointing at an environment.</summary>
-    public static Task<MsagentResult> CreateSlotAsync(ScenarioContext context, Workspace workspace, string deploymentName, string environmentId, string deploymentType = "dev", params string[] extraArguments) =>
-        context.Msagent.RunAsync(
-            ["deployment", "create", "--deployment-name", deploymentName, "--deployment-type", deploymentType, "--environment-id", environmentId, "--json", "--non-interactive", .. extraArguments],
-            workspace.ProjectDirectory);
+    /// <summary>Creates a deployment slot pointing at an environment, recording the custom connectors the workspace may then deploy there.</summary>
+    public static async Task<MsagentResult> CreateSlotAsync(ScenarioContext context, Workspace workspace, string deploymentName, string environmentId, string deploymentType = "dev", params string[] extraArguments)
+    {
+        var created = await context.Msagent.RunAsync(["deployment", "create", "--deployment-name", deploymentName, "--deployment-type", deploymentType, "--environment-id", environmentId, "--json", "--non-interactive", .. extraArguments], workspace.ProjectDirectory).ConfigureAwait(false);
+
+        if (created.ExitCode == 0)
+        {
+            foreach (var connectorId in workspace.ConnectorIds)
+            {
+                context.Ledger.RecordFixtureConnector(connectorId, environmentId, context.ScenarioId);
+            }
+        }
+
+        return created;
+    }
 
     /// <summary>Deploys, records the created agent, and returns the parsed result.</summary>
     public static async Task<ManagedAgentDeployResult> DeployAsync(ScenarioContext context, Workspace workspace, string deploymentName, params string[] extraArguments)
@@ -119,7 +127,7 @@ public static class McsSteps
         await GuardSchemaNameAsync(context, workspace, context.DevEnvironmentId).ConfigureAwait(false);
         await InitAsync(context, workspace).ConfigureAwait(false);
         await CreateSlotAsync(context, workspace, deploymentName, context.DevEnvironmentId).ConfigureAwait(false);
-        var deployed = await DeployAsync(context, workspace, deploymentName, OverwriteSharedFixtureConnector).ConfigureAwait(false);
+        var deployed = await DeployAsync(context, workspace, deploymentName).ConfigureAwait(false);
         return (workspace, deployed);
     }
 
@@ -193,7 +201,7 @@ public static class McsSteps
         }
 
         await CreateSlotAsync(context, workspace, SessionDeploymentName, context.DevEnvironmentId).ConfigureAwait(false);
-        var deployed = await DeployAsync(context, workspace, SessionDeploymentName, kind == SessionAgentKind.FixtureClassic ? OverwriteSharedFixtureConnector : []).ConfigureAwait(false);
+        var deployed = await DeployAsync(context, workspace, SessionDeploymentName).ConfigureAwait(false);
 
         return new SessionAgent(kind, workspace, deployed, SessionDeploymentName);
     }

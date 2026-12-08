@@ -513,6 +513,8 @@ internal sealed class RecordingPullWorkspacePort : ICopilotWorkspacePort
     private readonly FakeCopilotWorkspacePort _inner = new();
     private readonly Dictionary<string, int> _reads = new(StringComparer.OrdinalIgnoreCase);
 
+    public FakeCopilotWorkspacePort Inner => _inner;
+
     public Func<CopilotWorkspaceInfo, int, Task<CopilotWorkspaceInfo>>? OnRead { get; init; }
     public Func<CopilotWorkspaceInfo, CancellationToken, Task<CopilotPullOutcome>>? OnPull { get; init; }
     public List<CopilotWorkspaceInfo> PulledWorkspaces { get; } = [];
@@ -542,8 +544,8 @@ internal sealed class RecordingPullWorkspacePort : ICopilotWorkspacePort
         return OnPull is null ? _inner.PullAsync(workspace, overwrite, cancellationToken) : OnPull(workspace, cancellationToken);
     }
 
-    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken) =>
-        _inner.PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, overwriteCustomConnectors, cancellationToken);
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken) =>
+        _inner.PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, cancellationToken);
 
     public ICopilotWorkspaceOverlay BeginOverlay() => _inner.BeginOverlay();
 }

@@ -240,10 +240,18 @@ public interface ICopilotWorkspacePort
     /// changed underneath. The baseline is always taken from the service, never from local content.
     /// </param>
     /// <param name="overwriteSharedEnvironmentVariables">Whether the push may replace the values of shared environment variables the target environment already holds.</param>
+    /// <param name="cancellationToken">Cancels the push.</param>
+    /// <returns>The changes that were uploaded, and anything the service declined.</returns>
+    Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken);
+
+    /// <summary>Uploads local changes to the connected agent, replacing custom connectors the target environment already holds only when allowed.</summary>
+    /// <param name="workspace">The workspace to push.</param>
+    /// <param name="overwrite">Whether to re-image the cloud baseline and push again when the service reports the agent changed underneath.</param>
+    /// <param name="overwriteSharedEnvironmentVariables">Whether the push may replace the values of shared environment variables the target environment already holds.</param>
     /// <param name="overwriteCustomConnectors">Whether the push may replace custom connectors the target environment already holds.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
     /// <returns>The changes that were uploaded, and anything the service declined.</returns>
-    Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken);
+    Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken) => overwriteCustomConnectors == overwrite ? PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, cancellationToken) : Task.FromException<CopilotPushOutcome>(new NotSupportedException("This workspace port replaces custom connectors only together with other cloud changes, so it can't honor a separate custom connector overwrite setting."));
 
     /// <summary>Starts holding every workspace write Sync makes in memory, until the overlay is disposed.</summary>
     /// <returns>The overlay, which ends when it is disposed.</returns>

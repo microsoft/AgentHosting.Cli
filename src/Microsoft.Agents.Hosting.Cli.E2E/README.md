@@ -254,6 +254,11 @@ The `copy` pack records each copy before its first deploy, by its schema name un
 the agent it created, together with the workflow ids the copy assigned, which the deploy creates its
 workflows under. Cleanup deletes each copy with `agent delete --all-resources`, which removes its
 agent and every workflow, prompt, connection reference, and custom connector its workspace names.
+
+A fixture copy's custom connectors are recorded for each environment a deployment slot of the copy
+targets. Deleting a fixture agent leaves its connectors behind, so once the agents are gone cleanup
+registers a scratch carrier project per environment that names only those connectors, and deletes
+them with `agent delete --all-resources`.
 ---
 
 ## Fixtures
@@ -269,10 +274,10 @@ They are checked in and known to deploy cleanly. Point `mcs.workspaces` at your 
 specifically testing your own content — schema names are rewritten per run, so a fixture is never
 deployed under a name that could collide with another operator's run.
 
-The custom connector in `MCSClassicAgent` keeps its id on every run, so after the first run the
-environment already holds it. A deploy that creates the agent has no sync record for that connector
-and, without `--overwrite`, refuses to update it, so the suite's first deploy of this fixture passes
-`--overwrite` to replace it.
+Every copy of `MCSClassicAgent` gives its custom connector an id, name, and display name of its own
+and points the connection reference at the connector's new internal id, so each deploy creates the
+copy's own connector instead of updating one another copy or run deployed, and none needs
+`--overwrite`.
 
 ---
 

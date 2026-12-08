@@ -303,6 +303,20 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Contains("deployment connection update", warning, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task ADeployCountsTheWorkflowAndEveryReferenceItDeclaredAsPushedItems(int declaredReferences)
+    {
+        Register();
+        _store.DeclaredConnectionReferences.AddRange(Enumerable.Range(0, declaredReferences).Select(index => $"cr_declared_{index}"));
+
+        var result = await Service().DeployAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(1, result.PushedComponentCount);
+        Assert.Equal(1 + declaredReferences, result.PushedItemCount);
+    }
+
     [Fact]
     public async Task ADeployThatDeclaredNothingWarnsAboutNoReferences()
     {

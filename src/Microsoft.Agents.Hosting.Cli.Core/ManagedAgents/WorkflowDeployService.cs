@@ -134,6 +134,7 @@ public sealed class WorkflowDeployService
             PublishedOn = observedState == WorkflowStateProjection.Activated ? deployedOn : null,
             UnboundConnectionCount = reportedByActivation ? activation.UnboundConnectionCount : upserted.UnboundConnectionReferences.Count,
             PushedComponentCount = 1,
+            PushedItemCount = 1 + upserted.CreatedConnectionReferences.Count,
             DeployedOn = deployedOn,
             Warnings = [.. DeclaredConnectionReferenceWarnings(upserted.CreatedConnectionReferences), .. PushWarnings(upserted, running), .. activation.Warnings, .. (reportedByActivation ? [] : UnboundConnectionReferenceWarnings(upserted))],
         };

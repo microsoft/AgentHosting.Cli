@@ -289,6 +289,9 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public Dictionary<string, IReadOnlyList<CopilotChange>> PushedChangesByDirectory { get; } = [];
 
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken) =>
+        PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, overwrite, cancellationToken);
+
     public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken)
     {
         PushCalls++;

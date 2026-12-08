@@ -2,12 +2,13 @@ using Microsoft.Agents.Hosting.Cli.Core.Copilot;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
+using Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.Copilot;
 
 public sealed class CopilotWorkspaceServiceTests
 {
-    private static CopilotWorkspaceService Create(FakeCopilotWorkspacePort workspaces, FakeCopilotCatalogPort? catalog = null, FakeCopilotFileSystem? fileSystem = null, string? instanceUrl = CopilotTestFixtures.DataverseOrganization)
+    private static CopilotWorkspaceService Create(ICopilotWorkspacePort workspaces, FakeCopilotCatalogPort? catalog = null, FakeCopilotFileSystem? fileSystem = null, string? instanceUrl = CopilotTestFixtures.DataverseOrganization)
     {
         var files = fileSystem ?? new FakeCopilotFileSystem();
 
@@ -82,6 +83,44 @@ public sealed class CopilotWorkspaceServiceTests
 
         Assert.Equal(overwrite, workspaces.LastPushOverwrite);
         Assert.Equal(overwriteCustomConnectors, workspaces.LastPushOverwriteCustomConnectors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_WithoutAConnectorSetting_LetsConnectorsFollowOverwrite(bool overwrite)
+    {
+        var workspaces = new FakeCopilotWorkspacePort();
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
+
+        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite }, CancellationToken.None);
+
+        Assert.Equal(overwrite, workspaces.LastPushOverwriteCustomConnectors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_ThroughAPortWithoutTheConnectorOverload_PushesWhenConnectorsFollowOverwrite(bool overwrite)
+    {
+        var workspaces = new RecordingPullWorkspacePort();
+
+        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = overwrite }, CancellationToken.None);
+
+        Assert.Equal(1, workspaces.Inner.PushCalls);
+        Assert.Equal(overwrite, workspaces.Inner.LastPushOverwriteCustomConnectors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_ThroughAPortWithoutTheConnectorOverload_RefusesASeparateConnectorSetting(bool overwrite)
+    {
+        var workspaces = new RecordingPullWorkspacePort();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = !overwrite }, CancellationToken.None));
+
+        Assert.Equal(0, workspaces.Inner.PushCalls);
     }
 
     [Fact]

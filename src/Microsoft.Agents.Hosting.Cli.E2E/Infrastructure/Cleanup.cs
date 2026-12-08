@@ -50,15 +50,16 @@ public sealed partial class Cleanup
         _amsTiming = amsTiming ?? AmsCleanupTiming.Default;
     }
 
-    /// <summary>Walks the ledger newest-first within each cleanup phase, removing or restoring each outstanding entry, then removes the recorded copy workflows still listed and notes the unrecorded ones named after this run's copies.</summary>
+    /// <summary>Walks the ledger newest-first within each cleanup phase, removing or restoring each outstanding entry, then removes the recorded copy workflows still listed, notes the unrecorded ones named after this run's copies, and deletes the fixture copies' custom connectors through a carrier project.</summary>
     public async Task<IReadOnlyList<LedgerEntry>> RunAsync(Ledger ledger, CancellationToken cancellationToken = default)
     {
-        foreach (var entry in ledger.Outstanding.Where(candidate => candidate.Kind != ResourceKind.McsCopyWorkflow).OrderBy(CleanupPhase).ThenByDescending(candidate => candidate.Sequence))
+        foreach (var entry in ledger.Outstanding.Where(candidate => candidate.Kind is not (ResourceKind.McsCopyWorkflow or ResourceKind.McsFixtureConnector)).OrderBy(CleanupPhase).ThenByDescending(candidate => candidate.Sequence))
         {
             await RemoveAsync(ledger, entry, cancellationToken).ConfigureAwait(false);
         }
 
         await SweepCopyWorkflowsAsync(ledger, cancellationToken).ConfigureAwait(false);
+        await RemoveFixtureConnectorsAsync(ledger, cancellationToken).ConfigureAwait(false);
 
         return ledger.Entries.Where(entry => entry.State == ResourceState.Orphaned).ToArray();
     }
@@ -696,6 +697,7 @@ public sealed partial class Cleanup
         ResourceKind.McsCopyRow => $"delete {entry.DisplayName} {entry.Id} from environment {entry.Cleanup.EnvironmentId} in the maker portal; no copy record addresses it any more",
         ResourceKind.StandaloneWorkflow or ResourceKind.McsCopyWorkflow => $"msagent agent create --agent-type MCSWorkflow --mcs-clone-workflow-id {entry.Cleanup.WorkflowId} --mcs-clone-environment-id {entry.Cleanup.EnvironmentId} --environment-id {entry.Cleanup.EnvironmentId} --project <empty directory>, then msagent agent delete in that directory",
         ResourceKind.StandaloneConnectionReference => $"declare {entry.Cleanup.Correlation} ({entry.Cleanup.ConnectorId}) in a workflow workspace with a deployment targeting {entry.Cleanup.EnvironmentId}, then msagent deployment connection remove --connection-reference {entry.Cleanup.Correlation} --force",
+        ResourceKind.McsFixtureConnector => $"in a directory holding settings.mcs.yml and connectors/carrier-{entry.Cleanup.ConnectorId}/metadata.yml naming connectorid {entry.Cleanup.ConnectorId}, run msagent agent init --agent-type MCSAgent and msagent deployment create targeting {entry.Cleanup.EnvironmentId}, then msagent agent delete --all-resources",
         ResourceKind.LocalWorkspace => $"remove the directory {entry.Id}",
         ResourceKind.ConfigEdit => $"msagent env select {entry.Cleanup.PriorValue}",
         ResourceKind.EvaluationTestSet => $"msagent agent eval testset delete --testset {entry.Id} --agent-id {entry.Cleanup.McsAgentId} --environment-id {entry.Cleanup.EnvironmentId} --force",

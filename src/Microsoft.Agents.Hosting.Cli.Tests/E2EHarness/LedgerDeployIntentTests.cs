@@ -17,6 +17,7 @@ public sealed class LedgerDeployIntentTests
     private const string TenantId = "5cae182f-63ff-49f9-9f35-3acc2724e738";
     private const string ApplicationId = "8a5206d8-2905-44b8-99d8-886b81182882";
     private const string OtherEnvironmentId = "39b8de47-a594-e9f6-bb18-bac57b8ad289";
+    private const string ConnectorId = "4f6d2a8c-3b1e-4c7a-9d5f-8e2b6c1a7d34";
 
     private static readonly AmsCleanupContext AmsContext = new() { ControlPlaneEndpoint = "https://ams.example.test", DataPlaneEndpoint = "https://amsdp.example.test", Cloud = "test", TenantId = TenantId, HomeEnvironmentId = EnvironmentId };
 
@@ -276,6 +277,28 @@ public sealed class LedgerDeployIntentTests
         }
     }
 
+    [Fact]
+    public void AFixtureConnectorIsOutstandingOncePerEnvironmentItMayBeDeployedToAfterReopening()
+    {
+        var ledger = NewLedger(out var directory);
+
+        try
+        {
+            ledger.RecordFixtureConnector(ConnectorId, EnvironmentId, "MA-22");
+            ledger.RecordFixtureConnector(ConnectorId, EnvironmentId, "MA-34");
+            ledger.RecordFixtureConnector(ConnectorId, OtherEnvironmentId, "MA-40");
+
+            Assert.Collection(
+                Ledger.Open(directory, "20260914-165017-322f").Outstanding,
+                first => AssertFixtureConnector(first, EnvironmentId),
+                second => AssertFixtureConnector(second, OtherEnvironmentId));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void AssertRetainedCopy(LedgerEntry entry, string environmentId)
     {
         Assert.Equal(ResourceKind.AmsRuntimeCopy, entry.Kind);
@@ -283,6 +306,13 @@ public sealed class LedgerDeployIntentTests
         Assert.Equal($"{AgentId}@{environmentId}", entry.Id);
         Assert.Equal(environmentId, entry.Cleanup.EnvironmentId);
         Assert.Contains("keeps", entry.Failure, StringComparison.Ordinal);
+    }
+
+    private static void AssertFixtureConnector(LedgerEntry entry, string environmentId)
+    {
+        Assert.Equal(ResourceKind.McsFixtureConnector, entry.Kind);
+        Assert.Equal(ConnectorId, entry.Cleanup.ConnectorId);
+        Assert.Equal(environmentId, entry.Cleanup.EnvironmentId);
     }
 
     private static void AssertCopyWorkflow(LedgerEntry entry, string workflowId)

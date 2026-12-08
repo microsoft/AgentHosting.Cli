@@ -95,7 +95,7 @@ public sealed class CopilotWorkspaceService
             throw CopilotStudioException.PushConflictsRequirePull(conflicting);
         }
 
-        var pushed = await _workspaces.PushAsync(workspace, request.Overwrite, request.OverwriteSharedEnvironmentVariables, request.OverwriteCustomConnectors, cancellationToken).ConfigureAwait(false);
+        var pushed = await _workspaces.PushAsync(workspace, request.Overwrite, request.OverwriteSharedEnvironmentVariables, request.OverwriteCustomConnectors ?? request.Overwrite, cancellationToken).ConfigureAwait(false);
         var sentNothing = pushed.Changes.Count == 0 && pushed.AuxiliaryChangeCount == 0 && pushed.UploadedFileNames.Count == 0;
 
         return PushResult(sentNothing ? "no-local-changes" : "pushed", workspace, pushed.Changes) with

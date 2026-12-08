@@ -1,4 +1,8 @@
+using System.Text.RegularExpressions;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
+using Microsoft.Agents.Hosting.Cli.CopilotStudio;
 using Microsoft.Agents.Hosting.Cli.E2E.Infrastructure;
+using Microsoft.CopilotStudio.Sync.Copy;
 using HarnessCommands = Microsoft.Agents.Hosting.Cli.E2E.Commands;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.E2EHarness;
@@ -13,6 +17,14 @@ public sealed class CleanupRetryTests : IDisposable
     private const string ForeignWorkflowId = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
     private const string AnotherAgentRow = """{"mcsAgentId":"another-id","schemaName":"another_schema"}""";
     private const string ClonedWorkflowRecord = """{"agentId":"rec-1","displayName":"ahe2e flow","agentType":"MCSWorkflow","tenantId":"tenant-1","environmentId":"env-1","projectDirectory":"","configPath":"","createdFrom":"clone","deploymentName":"dev"}""";
+    private const string FirstFixtureConnectorId = "1c1c1c1c-0000-4000-8000-000000000001";
+    private const string SecondFixtureConnectorId = "2c2c2c2c-0000-4000-8000-000000000002";
+    private const string ThirdFixtureConnectorId = "3c3c3c3c-0000-4000-8000-000000000003";
+    private const string FixtureConnectorTestEnvironmentId = "env-2";
+    private const string CarrierRegistration = "^agent init --agent-type MCSAgent --agent-name \"?(?<name>ahe2e connector carrier [0-9a-f]{6})\"? --json --non-interactive$";
+    private const string CarrierDelete = "agent delete --agent-id carrier-record --deployment-name carrier --all-resources";
+
+    private static readonly (string StandardOutput, int ExitCode)[] CarrierSteps = [("""{"agentId":"carrier-record","environmentId":"env-1"}""", 0), ("""{"success":true}""", 0), ("""{"success":true}""", 0)];
 
     private readonly string _runDirectory = Path.Combine(Path.GetTempPath(), "msagent-cleanup-" + Guid.NewGuid().ToString("N"));
 
@@ -237,6 +249,107 @@ public sealed class CleanupRetryTests : IDisposable
     }
 
     [Fact]
+    public async Task FixtureConnectorsAreDeletedThroughOneCarrierPerEnvironmentNamingOnlyThatEnvironmentsConnectors()
+    {
+        var ledger = NewLedger();
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "MA-22");
+        ledger.RecordFixtureConnector(ThirdFixtureConnectorId, FixtureConnectorTestEnvironmentId, "MA-40");
+        ledger.RecordFixtureConnector(SecondFixtureConnectorId, CopyEnvironmentId, "MA-34");
+        var fake = ScriptedMsagent([.. CarrierSteps, .. CarrierSteps]);
+
+        var orphans = await CleanupDriving(fake).RunAsync(ledger);
+
+        Assert.Empty(orphans);
+        Assert.All(ledger.Entries, entry => Assert.Equal(ResourceState.Deleted, entry.State));
+        Assert.Collection(
+            fake.Invocations,
+            invocation => Assert.Matches(CarrierRegistration, invocation),
+            invocation => Assert.Equal("deployment create --agent-id carrier-record --deployment-name carrier --deployment-type dev --json --non-interactive", invocation),
+            invocation => Assert.Equal(CarrierDelete, invocation),
+            invocation => Assert.Matches(CarrierRegistration, invocation),
+            invocation => Assert.Equal($"deployment create --agent-id carrier-record --deployment-name carrier --deployment-type test --environment-id {FixtureConnectorTestEnvironmentId} --json --non-interactive", invocation),
+            invocation => Assert.Equal(CarrierDelete, invocation));
+        Assert.Equal([.. Enumerable.Repeat($"carrier-{FirstFixtureConnectorId} carrier-{SecondFixtureConnectorId}", 3), .. Enumerable.Repeat($"carrier-{ThirdFixtureConnectorId}", 3)], fake.ConnectorFolders);
+        Assert.Equal(CarrierName(fake.Invocations[0]), fake.StandardInput(3));
+        Assert.Equal(CarrierName(fake.Invocations[3]), fake.StandardInput(6));
+        Assert.All(fake.WorkingDirectories, directory => Assert.False(Directory.Exists(directory)));
+    }
+
+    [Theory]
+    [InlineData(1, "the carrier workspace could not be registered: the service answered 500")]
+    [InlineData(2, "the carrier workspace's deployment could not be created: the service answered 500")]
+    [InlineData(3, "agent delete --all-resources through the connector carrier exited 1: the service answered 500")]
+    public async Task ACarrierStepThatFailsLeavesItsEnvironmentsFixtureConnectorsOrphanedWithTheCause(int failingStep, string failure)
+    {
+        var ledger = NewLedger();
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "MA-22");
+        ledger.RecordFixtureConnector(SecondFixtureConnectorId, CopyEnvironmentId, "MA-34");
+        var fake = ScriptedMsagent([.. CarrierSteps.Take(failingStep - 1), ("the service answered 500", 1)]);
+
+        var orphans = await CleanupDriving(fake).RunAsync(ledger);
+
+        Assert.Equal([FirstFixtureConnectorId, SecondFixtureConnectorId], orphans.Select(orphan => orphan.Cleanup.ConnectorId));
+        Assert.All(orphans, orphan => Assert.Equal(failure, orphan.Failure));
+        Assert.Equal(failingStep, fake.Invocations.Count);
+        Assert.False(Directory.Exists(fake.WorkingDirectories[0]));
+    }
+
+    [Theory]
+    [InlineData("""{"environmentId":"env-1"}""", "the carrier workspace's registration reported no record")]
+    [InlineData("<html>", "'<' is an invalid start of a value")]
+    public async Task ACarrierRegistrationThatNamesNoRecordLeavesTheFixtureConnectorOrphanedAndDeletesNothing(string registration, string failure)
+    {
+        var ledger = NewLedger();
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "MA-22");
+        var fake = ScriptedMsagent((registration, 0));
+
+        var orphan = Assert.Single(await CleanupDriving(fake).RunAsync(ledger));
+
+        Assert.Contains(failure, orphan.Failure, StringComparison.Ordinal);
+        Assert.Matches(CarrierRegistration, Assert.Single(fake.Invocations));
+        Assert.False(Directory.Exists(fake.WorkingDirectories[0]));
+    }
+
+    [Fact]
+    public async Task FixtureConnectorsAreDeletedOnlyOnceTheAgentsThatMayStillUseThemAreGone()
+    {
+        var ledger = LedgerHoldingAnAgentWhoseProjectIsGone(ResourceKind.McsAgent);
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "MA-22");
+        var fake = ScriptedMsagent([($$"""{"agents":[{{AnotherAgentRow}}],"truncated":false}""", 0), .. CarrierSteps]);
+
+        var orphans = await CleanupDriving(fake).RunAsync(ledger);
+
+        Assert.Empty(orphans);
+        Assert.All(ledger.Entries, entry => Assert.Equal(ResourceState.Deleted, entry.State));
+        Assert.StartsWith("agent list ", fake.Invocations[0], StringComparison.Ordinal);
+        Assert.Equal(CarrierDelete, fake.Invocations[^1]);
+    }
+
+    [Fact]
+    public void AnOrphanedFixtureConnectorNamesTheCarrierThatDeletesItByHand()
+    {
+        var command = Cleanup.ManualCommand(NewLedger().RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "MA-22"));
+
+        Assert.Contains($"connectors/carrier-{FirstFixtureConnectorId}/metadata.yml naming connectorid {FirstFixtureConnectorId}", command, StringComparison.Ordinal);
+        Assert.Contains($"targeting {CopyEnvironmentId}, then msagent agent delete --all-resources", command, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AConnectorCarrierIsAProjectWhoseOnlyResourcesAreTheConnectorsItNames()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_runDirectory, "carrier")).FullName;
+
+        var name = Cleanup.WriteConnectorCarrier(directory, [FirstFixtureConnectorId, SecondFixtureConnectorId]);
+
+        var identity = new SyncProjectIdentityAdapter().Read(directory);
+        Assert.Equal(name, identity?.DisplayName);
+        Assert.Matches("^ahe2e_carrier[0-9a-f]{6}$", identity?.SchemaName);
+        Assert.Equal(
+            [(CopilotCopyIdentityKinds.Connector, FirstFixtureConnectorId), (CopilotCopyIdentityKinds.Connector, SecondFixtureConnectorId)],
+            AgentWorkspaceResources.List(directory).Select(resource => (resource.Kind, resource.Identity)).Order());
+    }
+
+    [Fact]
     public async Task AnAmsAgentIsDeletedOnceItsDeployDrainsAndIsConfirmedGoneThroughTheEndpointsItWasCreatedWith()
     {
         var ledger = AmsLedger(resolved: true);
@@ -382,6 +495,8 @@ public sealed class CleanupRetryTests : IDisposable
     }
 
     private FakeMsagent ScriptedMsagent(params (string StandardOutput, int ExitCode)[] responses) => new(Path.Combine(_runDirectory, "msagent"), responses);
+
+    private static string CarrierName(string invocation) => Regex.Match(invocation, CarrierRegistration).Groups["name"].Value;
 
     private Cleanup AmsCleanupDriving(FakeMsagent fake, TimeSpan drainLimit)
     {

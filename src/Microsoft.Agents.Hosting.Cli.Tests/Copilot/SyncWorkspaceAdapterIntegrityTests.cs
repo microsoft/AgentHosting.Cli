@@ -44,7 +44,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         var checkedAt = synchronizer.Calls.IndexOf(nameof(IWorkspaceSynchronizer.ThrowIfWorkspaceInvalidAsync));
         var firstWriteAt = synchronizer.Calls.IndexOf(nameof(IWorkspaceSynchronizer.PushCustomConnectorsAsync));
@@ -58,7 +58,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Equal(1, synchronizer.ThrowIfWorkspaceInvalidCalls);
     }
@@ -68,7 +68,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
     {
         var synchronizer = new RecordingWorkspaceSynchronizer();
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: true, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: true, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Equal(1, synchronizer.ThrowIfWorkspaceInvalidCalls);
     }
@@ -82,7 +82,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.DoesNotContain(nameof(IWorkspaceSynchronizer.PushCustomConnectorsAsync), synchronizer.Calls);
         Assert.Equal(0, synchronizer.PushLocalChangesCalls);
@@ -98,7 +98,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.WorkspaceFilesUnreadable, failure.ErrorKind);
         Assert.Contains(ToolPath, failure.Message, StringComparison.Ordinal);
@@ -114,7 +114,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.DoesNotContain(failure.Message, char.IsControl);
         Assert.Equal(failure.Message, TerminalText.Sanitize(failure.Message));
@@ -131,7 +131,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: true, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: true, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.WorkspaceFilesUnreadable, failure.ErrorKind);
         Assert.Equal(0, synchronizer.PushLocalChangesCalls);
@@ -148,7 +148,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: true, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: true, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.SharedEnvironmentVariablesRequireOverwrite, failure.ErrorKind);
         Assert.Equal("This deploy would overwrite 1 shared environment variable that env-1 already holds: cr9_shared.", failure.Message);
@@ -167,7 +167,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
             LocalChangeSet = CopilotTestFixtures.Writing("cr9_shared"),
         };
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Single(synchronizer.EnvironmentVariableChecksComparedWithTheCloudCache);
         Assert.Equal(1, synchronizer.PushLocalChangesCalls);
@@ -184,7 +184,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
             EnvironmentVariableCheck = CopilotTestFixtures.TargetHolding("con_agent.greeting"),
         };
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None);
 
         Assert.Empty(synchronizer.EnvironmentVariableChecksComparedWithTheCloudCache);
         Assert.Equal(1, synchronizer.PushLocalChangesCalls);
@@ -200,7 +200,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
             EnvironmentVariableCheck = CopilotTestFixtures.TargetHolding("cr9_shared"),
         };
 
-        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: true, overwriteCustomConnectors: false, CancellationToken.None);
+        await Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: true, CancellationToken.None);
 
         Assert.Empty(synchronizer.EnvironmentVariableChecksComparedWithTheCloudCache);
         Assert.Equal(1, synchronizer.PushLocalChangesCalls);
@@ -217,7 +217,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.WorkspaceFilesUnreadable, failure.ErrorKind);
         Assert.Contains("topics/Greeting.mcs.yml", failure.Message, StringComparison.Ordinal);
@@ -235,7 +235,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.WorkspaceFilesUnreadable, failure.ErrorKind);
         Assert.Contains(PromptPath, failure.Message, StringComparison.Ordinal);
@@ -249,7 +249,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         var synchronizer = new RecordingWorkspaceSynchronizer { PushLocalChangesThrows = cause };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(CopilotErrorKinds.WorkspaceFilesUnreadable, failure.ErrorKind);
         Assert.Contains("defined by both knowledge/files/abcmain2.txt.mcs.yml and knowledge/files/abcmain2.txt", failure.Message, StringComparison.Ordinal);
@@ -383,7 +383,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         var synchronizer = new RecordingWorkspaceSynchronizer { ThrowIfWorkspaceInvalidThrows = cause };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Same(cause, failure.InnerException);
     }
@@ -397,7 +397,7 @@ public sealed class SyncWorkspaceAdapterIntegrityTests
         };
 
         var failure = await Assert.ThrowsAsync<CopilotStudioException>(
-            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, overwriteCustomConnectors: false, CancellationToken.None));
+            () => Create(synchronizer).PushAsync(Workspace(), overwrite: false, overwriteSharedEnvironmentVariables: false, CancellationToken.None));
 
         Assert.Equal(ExitCodes.Usage, failure.ExitCode);
         Assert.False(string.IsNullOrWhiteSpace(failure.Remediation));

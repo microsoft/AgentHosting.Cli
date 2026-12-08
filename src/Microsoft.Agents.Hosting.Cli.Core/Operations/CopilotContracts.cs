@@ -130,8 +130,8 @@ public sealed record CopilotPushRequest
     /// <summary>Whether the push may replace the values of shared environment variables the target environment already holds.</summary>
     public bool OverwriteSharedEnvironmentVariables { get; init; }
 
-    /// <summary>Whether the push may replace custom connectors the target environment already holds.</summary>
-    public bool OverwriteCustomConnectors { get; init; }
+    /// <summary>Whether the push may replace custom connectors the target environment already holds, or null to follow <see cref="Microsoft.Agents.Hosting.Cli.Core.Operations.CopilotPushRequest.Overwrite"/>.</summary>
+    public bool? OverwriteCustomConnectors { get; init; }
 }
 
 /// <summary>Result of <c>msagent agent deploy</c>.</summary>

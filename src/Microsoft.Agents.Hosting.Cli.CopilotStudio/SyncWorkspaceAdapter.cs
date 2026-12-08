@@ -332,6 +332,9 @@ public sealed class SyncWorkspaceAdapter : ICopilotWorkspacePort
     }
 
     /// <inheritdoc />
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken) => PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, overwrite, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(workspace);
