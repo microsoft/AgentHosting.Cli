@@ -95,6 +95,37 @@ public sealed class CopilotEnvironmentResolverTests
     }
 
     [Theory]
+    [InlineData("Production", "https://fabrikam.crm.dynamics.com/")]
+    [InlineData("https://fabrikam.crm.dynamics.com/", "https://fabrikam.crm.dynamics.com/")]
+    [InlineData("Production", null)]
+    public async Task Resolve_LegacySelectorRejectsConflictingRecordedOrganization(string selector, string? discoveredOrganization)
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var (resolver, client) = Create(EnvironmentFixtures.Environment(id,
+            instanceUrl: discoveredOrganization) with { DisplayName = "Production" });
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => resolver.ResolveAsync(selector,
+            [new(selector, EnvironmentFixtures.ContosoTenant, CopilotTestFixtures.DataverseOrganization)], default));
+
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData(CopilotTestFixtures.DataverseOrganization)]
+    public async Task Resolve_LegacySelectorRejectsConflictingRecordedTenant(string selector)
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var (resolver, client) = Create(EnvironmentFixtures.Environment(id,
+            instanceUrl: CopilotTestFixtures.DataverseOrganization) with { DisplayName = "Production" });
+
+        await Assert.ThrowsAsync<EnvironmentTenantMismatchException>(() => resolver.ResolveAsync(selector,
+            [new(selector, EnvironmentFixtures.FabrikamTenant, CopilotTestFixtures.DataverseOrganization)], default));
+
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Theory]
     [InlineData("Production")]
     [InlineData(CopilotTestFixtures.DataverseOrganization)]
     public async Task Resolve_ServicePrincipalCannotUseLegacySelectorHintsToBypassDiscoveryRestriction(string selector)

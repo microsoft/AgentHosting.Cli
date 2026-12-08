@@ -471,6 +471,11 @@ home environment and schema name. If its workspace is gone, only the records are
 standalone workflow, an omitted deployment uses its home environment; an explicit deployment
 selects that environment's copy of the workflow.
 
+Remote MCS agent and standalone workflow deletion requires a user authentication profile.
+Service-principal profiles are rejected before remote lookup, even with matching saved coordinates.
+The captured destination is verified before lookup and reused through confirmation and deletion.
+Local-only cleanup when an MCSAgent's workspace is gone does not require remote access.
+
 Before deleting, the command lists everything it will delete, including each resource `--all-resources`
 selects, and asks the operator to type the managed record's display name. Global `--non-interactive`
 supplies consent; there is no command-specific `--force`. A mismatch reports `name-mismatch`, and

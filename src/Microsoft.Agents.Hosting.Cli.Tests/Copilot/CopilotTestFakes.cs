@@ -26,6 +26,8 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public int GetAgentCalls { get; private set; }
 
+    public List<CopilotEnvironmentContext> GetAgentEnvironments { get; } = [];
+
     public int DeleteCalls { get; private set; }
 
     public int CreateCalls { get; private set; }
@@ -101,6 +103,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public Task<CopilotAgentSummary> GetAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
+        GetAgentEnvironments.Add(environment);
         GetAgentCalls++;
 
         if (GetAgentThrows is not null)

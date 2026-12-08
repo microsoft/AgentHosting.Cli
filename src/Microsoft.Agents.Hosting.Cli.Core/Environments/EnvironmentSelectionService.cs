@@ -315,8 +315,9 @@ public sealed class EnvironmentSelectionService
         var selected = await ResolveDefaultAsync(context, required: false, cancellationToken).ConfigureAwait(false);
         var matchingDefault = selected is not null && SameId(NormalizeId(selected.EnvironmentId), id) ? selected : null;
         var hints = coordinates.Where(hint => SameId(NormalizeId(hint.EnvironmentId), id)).ToList();
-        if (matchingDefault is null && !IsKnownId(environment.Trim(), id))
-            return await ResolveAvailableAsync(context, environment, cancellationToken).ConfigureAwait(false);
+        var discovered = matchingDefault is null && !IsKnownId(environment.Trim(), id)
+            ? await ResolveAvailableAsync(context, environment, cancellationToken).ConfigureAwait(false)
+            : null;
 
         var tenant = context.Profile.TenantId ?? string.Empty;
         RequireTenant(context.Profile, tenant);
@@ -331,6 +332,15 @@ public sealed class EnvironmentSelectionService
             if (organization is not null && organization != candidate)
                 throw new EndpointTrustException("The recorded Dataverse coordinates disagree for the selected environment.");
             organization = candidate;
+        }
+
+        if (discovered is not null)
+        {
+            if (organization is not null
+                && (discovered.InstanceUrl is null
+                    || RequireOrganizationUrl(discovered.InstanceUrl, PowerPlatformCloudMap.ForTarget(context.Target)) != organization))
+                throw new EndpointTrustException("The recorded Dataverse coordinates disagree with the discovered environment.");
+            return discovered;
         }
 
         var endpoint = matchingDefault?.ApiEndpoint ?? context.Target.GlobalEndpoint;

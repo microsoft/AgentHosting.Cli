@@ -197,6 +197,8 @@ target environment is resolved with the captured profile and matching stored coo
 (user discovery only when needed). The record stores the resolved environment ID, not a supplied
 display name or Dataverse URL. Existing name- or URL-based records require user inventory
 to resolve their canonical IDs; matching local coordinates do not bypass discovery.
+The discovered target must agree with the record's tenant and Dataverse organization; a reused
+display name or conflicting URL is rejected before cloud lookup or deletion.
 The command adds a record (generated
 deployment ID, type, environment, creator, and the target's Dataverse URL) to `agent.config.json` and returns the deployment ID,
 name, type, environment and schema name. No cloud agent is created or adopted, so the record holds no

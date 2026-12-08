@@ -149,18 +149,18 @@ mean a change partially completed or its result is uncertain.
 | [12016](ErrorCodes/12016.md) | The token does not carry the delegated permission needed for the operation. |
 | [12017](ErrorCodes/12017.md) | The token's user/application mode differs from the captured profile. |
 | [12018](ErrorCodes/12018.md) | A required directory object ID is missing from the token. |
-| [12019](ErrorCodes/12019.md) | This operation requires a user authentication profile: SP authentication was rejected by a user-principal check for agent listing, environment inventory/discovery, explicit MCS create/clone, deployment cloud-agent deletion, sharing, maker evaluation/test-set, user-bound connection operations, or delegated consent. |
+| [12019](ErrorCodes/12019.md) | This operation requires a user authentication profile: SP authentication was rejected by a user-principal check for agent listing, environment inventory/discovery, explicit MCS create/clone, remote MCS agent/workflow deletion, deployment cloud-agent deletion, sharing, maker evaluation/test-set, user-bound connection operations, or delegated consent. |
 | [12020](ErrorCodes/12020.md) | Owned credential finalization or cleanup is incomplete without another primary error. |
 
 ## Environment
 
 | Code | Description |
 | --- | --- |
-| [13001](ErrorCodes/13001.md) | Destination trust failed, matching Dataverse URLs conflict, or organization identity disagrees with the captured environment/tenant. |
+| [13001](ErrorCodes/13001.md) | Destination trust failed, recorded Dataverse URLs conflict with each other or a discovered legacy target, or organization identity disagrees with the captured environment/tenant. |
 | [13002](ErrorCodes/13002.md) | The active cloud changed after this process created its service clients. |
 | [13003](ErrorCodes/13003.md) | The command requires an environment but no active selection is available. |
 | [13004](ErrorCodes/13004.md) | User discovery/selection did not find the environment; ordinary supported MCS commands do not inventory-precheck known targets. |
-| [13005](ErrorCodes/13005.md) | The selected environment or matching local coordinates are not bound to the captured profile's tenant. |
+| [13005](ErrorCodes/13005.md) | The selected environment or matching local coordinates, including a legacy target's recorded tenant, are not bound to the captured profile's tenant. |
 | [13006](ErrorCodes/13006.md) | The persisted environment selection could not be read, validated, or saved. |
 | [13007](ErrorCodes/13007.md) | The target API rejected a missing, invalid, or expired authentication token. |
 | [13008](ErrorCodes/13008.md) | The target API rejected a token issued for another resource. |

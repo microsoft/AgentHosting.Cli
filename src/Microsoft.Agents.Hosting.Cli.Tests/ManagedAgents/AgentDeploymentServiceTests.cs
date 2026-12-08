@@ -1078,6 +1078,38 @@ public sealed class AgentDeploymentDeleteServiceTests
     }
 
     [Theory]
+    [InlineData("Production")]
+    [InlineData("https://fabrikam.crm.dynamics.com/")]
+    public async Task Delete_RejectsLegacyTargetRedirectBeforeLookupOrConfirmation(string selector)
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var deployment = store.Read(workspace.Root).AgentDeployments.Single();
+        store.Update(workspace.Root, deployment with
+        {
+            EnvironmentId = selector,
+            DataverseUrl = CopilotTestFixtures.DataverseOrganization,
+        });
+        var environments = ManagedAgentFixtures.Resolver(
+            EnvironmentFixtures.Environment("11111111-2222-3333-4444-555555555555",
+                instanceUrl: "https://fabrikam.crm.dynamics.com/") with { DisplayName = "Production" });
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "cloud-with-the-same-schema" };
+        var prompt = new ScriptedConfirmationPrompt();
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => Create(store, catalog, prompt, environments).DeleteAsync(
+            new AgentDeploymentDeleteRequest
+            {
+                AgentId = "agent-1", DeploymentName = "dev", DeleteDeployedMcsAgent = true,
+            }, default));
+
+        Assert.Empty(catalog.ResolvedValues);
+        Assert.Equal(0, catalog.DeleteCalls);
+        Assert.Equal(0, prompt.Calls);
+        Assert.Single(store.Read(workspace.Root).AgentDeployments);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Delete_RetainsTheVerifiedLookupContextWhenTheProfileChangesAtConfirmation(bool multiple)
