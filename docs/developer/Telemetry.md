@@ -126,6 +126,8 @@ user profiles. Broker account listing does not enable discovery of unrelated OS
 accounts, and acquisition requires the exact selected cached account. It cannot
 choose the default OS account, another cached account, or an interactive fallback.
 Workload/Azure credential profiles remain excluded from this optional path.
+The profile-bound geography client also rejects SP before credential acquisition; known-ID
+product targeting does not enable environment inventory or geography lookups for SP.
 Missing account, token,
 request, timeout, and response errors use the default collector route.
 Metadata-only authentication never enriches telemetry identity.

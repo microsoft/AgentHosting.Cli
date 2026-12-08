@@ -484,7 +484,7 @@ public sealed class WorkflowDeployServiceTests : IDisposable
 
     [Theory]
     [InlineData(null, null)]
-    [InlineData("https://renamed.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
+    [InlineData("https://contoso.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
     public async Task DeployRecordsTheTargetOrganizationAndTheUpsertedWorkflowOnTheSlot(string? recordedUrl, string? recordedWorkflowId)
     {
         var workflowId = Register(withDeployment: false);
@@ -496,6 +496,23 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
         Assert.Equal(workflowId.ToString(), deployment.McsWorkflowId);
         Assert.Null(deployment.McsAgentId);
+    }
+
+    [Fact]
+    public async Task DeployRefusesConflictingCoordinatesBeforeUpsertOrStateChanges()
+    {
+        Register(withDeployment: false);
+        ((IAgentDeploymentRegistry)_config).Add(_workspace.Root, WorkflowFixtures.Deployment() with
+        {
+            DataverseUrl = "https://renamed.crm.dynamics.com/",
+        });
+        var before = File.ReadAllBytes(_workspace.ConfigPath);
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => Service().DeployAsync(Request(), default));
+
+        Assert.Empty(_store.Calls);
+        Assert.Equal(0, _connections.ReadCalls);
+        Assert.Equal(before, File.ReadAllBytes(_workspace.ConfigPath));
     }
 
     [Fact]

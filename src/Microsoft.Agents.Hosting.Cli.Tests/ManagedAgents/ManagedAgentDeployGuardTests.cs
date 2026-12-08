@@ -172,10 +172,9 @@ public sealed class ManagedAgentDeployGuardTests
         using var scope = new CurrentDirectoryScope(workspace.Root);
         var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true, DataverseOrganizationReturns = organization };
 
-        var failure = await Assert.ThrowsAsync<CopilotStudioException>(
+        await Assert.ThrowsAsync<EndpointTrustException>(
             () => Create(store, workspaces, new FakeCopilotCatalogPort()).DeployAsync(Request(), CancellationToken.None));
 
-        Assert.Equal(CopilotErrorKinds.UntrustedDataverseOrigin, failure.ErrorKind);
         Assert.Equal(0, workspaces.PushCalls);
     }
 

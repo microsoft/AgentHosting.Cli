@@ -163,7 +163,7 @@ public sealed class TokenClaimException : AgentHostingException
 public sealed class UserPrincipalRequiredException : AgentHostingException
 {
     public UserPrincipalRequiredException()
-        : base("This registry, ownership, or consent operation requires a user authentication profile.",
+        : base("This operation requires a user authentication profile",
             ExitCodes.Usage, "user-principal-required",
             "Select a user authentication profile before retrying.", errorCode: ErrorCodes.Authentication.UserPrincipalRequired)
     {

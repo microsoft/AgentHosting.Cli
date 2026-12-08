@@ -36,6 +36,17 @@ cloud agent lookup.
 Below, *another environment* is one the workspace is not connected to or, when the workspace is
 connected to none, one other than the agent's home.
 
+The consent and user-owned connection selection flows below require a user profile.
+Their user-principal checks reject SP with [12019](ErrorCodes/12019.md),
+"This operation requires a user authentication profile", and exit code `2`.
+SP lifecycle
+support preserves pre-bound workflow references; it does not auto-select a user's connections
+or perform browser consent. A readable catalog is not proof of permission to activate a workflow.
+Catalog denial, missing bindings, or activation failure remain readiness warnings/blockers and
+can withhold publication. Do not retry with a different identity implicitly. See the
+[SP support matrix](Command_Auth.md#service-principal-support) and
+[workflow readiness guide](../../docs/Working%20with%20workflows.md#connection-references-and-deployment).
+
 The global `--non-interactive` option suppresses automatic browser launch, not all connection menus.
 When consent is needed, the command prints a link and waits. It can be opened on this machine or
 another device, but a connector that returns a consent code needs the browser on this machine for

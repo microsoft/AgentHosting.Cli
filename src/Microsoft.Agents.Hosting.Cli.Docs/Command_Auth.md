@@ -30,6 +30,69 @@ never renew tokens, start credential sources, open identity UI, or unlock native
 No command exports tokens.
 Authentication has one `--cloud` selector, not a separate `--ring` option.
 
+## Service-principal support
+
+Existing application profiles can be selected and used without enabling profile creation.
+Creating or replacing one requires `appusersupport`, which **ships off**; see
+[`auth create`](#msagent-auth-create). Authentication is not authorization: the application
+must separately have access to the intended tenant, Dataverse organization, and workload APIs.
+
+This is the support matrix for application/service-principal (SP) profiles:
+
+| Surface | SP behavior |
+| --- | --- |
+| Profile metadata, selection, renewal, cleanup | Existing profiles remain usable; metadata commands do not acquire credentials. |
+| Known environment ID binding | SP binds GUID, `Default-<GUID>`, and supported provider-resource IDs without inventory. ID-only binding does not supply a Dataverse URL. User `env select` intentionally refreshes inventory, including IDs. |
+| Environment inventory, friendly-name/URL discovery | Unsupported; rejected before credential acquisition (12019). Use an explicit known ID for supported operations, not discovery. |
+| `agent list` (every scope and agent type) | Unsupported, even with an explicit environment ID or existing coordinates. Select a user profile. Rejected with 12019 before credential acquisition or service calls; no identity fallback. |
+| MCS agent / standalone workflow `init`, `show`, `pull`, local or remote `copy`, `deploy` / `--publish` | Supported with existing matching target coordinates and service authorization. Copy/deploy may establish new cloud agents or workflows. |
+| MCS `deployment create` | Minimal local setup using existing matching workspace, deployment, or profile coordinates; no new URL input or repair command. |
+| MCS deployment `list`, `show`, `update` | Local inspection or rename; no credential acquisition. Update cannot change environment or stage. |
+| Explicit `agent create` (including clone), agent/cloud deletion, sharing | User-only; SP lifecycle support does not enable these routes. |
+| `agent eval` and **every** `agent eval testset` operation | User-only, including read/export commands. |
+| Public-cloud production MCS `test ask` | App-only invocation with additional [application invocation prerequisites](Command_Test.md#application-invocation); no delegated fallback. Non-public/nonproduction profiles fail before credentials. |
+| AMS-specific routes, Azure Bot Service, Playground | Not included in SP support. Existing feature and resource restrictions remain. |
+
+User-principal checks reject SP with [12019](ErrorCodes/12019.md), error kind
+`user-principal-required`, exit code `2`, and the shared message
+"This operation requires a user authentication profile". Recovery is to explicitly select
+an authorized user profile; the CLI does not fall back to another identity.
+This includes every `agent list` route and environment inventory/discovery. Generic argument
+and usage errors remain [99002](ErrorCodes/99002.md), with their own diagnostic messages.
+
+### Known-target coordinates and writes
+
+MCS operations need a trusted Dataverse organization URL as well as an environment ID.
+They reuse coordinates only from a workspace, selected deployment, or owned profile binding
+matching that destination. A dev workspace URL is not a promotion target's URL. Conflicting
+URLs or tenant bindings fail closed; foreign selection state is not adopted.
+
+For users, missing coordinates may be discovered. SP never enumerates environments.
+If the URL is missing, use an already-connected matching workspace or existing matching
+deployment/profile coordinates. Refresh missing environment metadata with an authorized
+**user** profile's `env select <environment-id>` and retain matching coordinates through supported
+workspace/deployment setup before returning to SP. Another profile's owned default is not adopted.
+SP `env select` with an
+ID alone cannot discover the URL. There is no `--dataverse-url` or repair surface; do not
+hand-edit `.mcs` or other generated state. See [17002 recovery](ErrorCodes/17002.md).
+
+Before remote writes, an unverified ID/URL mapping is checked using Dataverse
+`RetrieveCurrentOrganization`, including environment and tenant identity. The result is reused
+for the captured target within that invocation, not persisted as a verification cache.
+Deploy, activation, and publish retain the same captured profile and target. Local show/rename
+and `test ask` do not require this identity read. Ordinary supported MCS commands do not
+inventory-precheck known targets: missing/inaccessible targets are reported by the addressed
+service. User `env select` explicitly refreshes inventory. AMS-specific routes retain their
+existing discovery behavior for advertised endpoints; they are not enabled for SP.
+
+SP attribution uses a validated tenant-local token `oid` and `ObjectType: ServicePrincipal`,
+not a client ID, fabricated username, or previous user. Workflow deployment preserves existing
+connection bindings; it does not select user-owned connections or open browser consent for SP.
+Catalog/activation failures and unresolved readiness remain warnings or partial deployment,
+with publication withheld when blocked. See [workflow guidance](../../docs/Working%20with%20workflows.md#connection-references-and-deployment).
+
+Offline verification does not establish tenant least privilege or successful live service support.
+
 ## `msagent auth create`
 
 ```text
@@ -39,7 +102,7 @@ msagent auth create [options]
 | Option | Local shortcut | Meaning |
 | --- | --- | --- |
 | `--name` | `-n` | Optional case-sensitive name, 1–30 characters; not whitespace-only and no control characters. |
-| `--environment` | `-env` | Default environment ID, trusted organization URL, or unambiguous display name. |
+| `--environment` | `-env` | Default environment ID; user profiles can also discover by trusted organization URL or unambiguous display name. SP requires a known ID. |
 | `--cloud` | `-ci` | `Public`, `Preprod`, `Test`, `UsGov`, `UsGovHigh`, `UsGovDod`, `China`, `UsNat`, `UsSec`; default `Public`. |
 | `--tenant` | `-t` | Nonzero tenant GUID. |
 | `--deviceCode` | `-dc` | Interactive device-code authentication. |

@@ -80,17 +80,19 @@ public sealed class HostProfileCompositionTests : IDisposable
         var args = verb == "clear" ? new[] { "auth", verb }
             : verb == "list" ? new[] { "env", "list", "--json" } : new[] { verb };
         var error = new StringWriter();
-        Assert.True(0 == await new Hosting.AgentHostCli(facade, services: new Hosting.FacadeHandlerProvider(
+        var exit = await new Hosting.AgentHostCli(facade, services: new Hosting.FacadeHandlerProvider(
             facade, provider.GetRequiredService<IAuthProfileOperations>()))
-            .InvokeAsync(args, new StringWriter(), error, false), error.ToString());
+            .InvokeAsync(args, new StringWriter(), error, false);
         if (verb == "list")
         {
-            Assert.Equal(cloud, credentials.Acquired!.Cloud);
-            Assert.Equal(profile.ProfileId, credentials.Acquired.ProfileId);
-            Assert.Equal(profile.TenantId, credentials.Tenant);
+            Assert.Equal(ExitCodes.Usage, exit);
+            Assert.Null(credentials.Acquired);
         }
         else
+        {
+            Assert.True(exit == 0, error.ToString());
             Assert.Null(credentials.Acquired);
+        }
     }
 
     [Theory]
@@ -639,9 +641,9 @@ public sealed class HostProfileCompositionTests : IDisposable
         var captured = new AuthProfile
         {
             ProfileId = Guid.NewGuid().ToString("N"), AccountKey = "china-app", Username = "",
-            ClientId = "a19c2c4d-ef49-47ec-92b1-f761f33b3f16", TenantId = EnvironmentFixtures.ContosoTenant,
+            ClientId = PowerPlatformApiPermissions.AgentHostCliApplicationId, TenantId = EnvironmentFixtures.ContosoTenant,
             Cloud = CloudInstance.China, Authority = target.Authority.AuthorityUrl.AbsoluteUri,
-            PrincipalType = AuthPrincipalType.ServicePrincipal, CredentialMethod = AuthCredentialMethod.ClientSecret,
+            PrincipalType = AuthPrincipalType.User, CredentialMethod = AuthCredentialMethod.Browser,
         };
         await store.CreateAsync(new() { AccountKey = "public-app", Username = "" }, default);
         var credentials = new CapturedCredentials(captured, target);
@@ -653,14 +655,14 @@ public sealed class HostProfileCompositionTests : IDisposable
 
         await operations.CreateAsync(new AuthCreateRequest
         {
-            Target = target, Tenant = captured.TenantId, ApplicationId = captured.ClientId,
-            ClientSecret = "synthetic-create-secret", Environment = "env-china", NonInteractive = true,
+            Target = target, Tenant = captured.TenantId,
+            Username = "operator", Password = "synthetic-create-password", Environment = "env-china", NonInteractive = true,
         }, default);
         Assert.Equal("env-china", credentials.Completed?.DefaultEnvironment?.EnvironmentId);
 
         Assert.Equal(captured, credentials.Acquired);
         Assert.Equal(captured.TenantId, credentials.Tenant);
-        Assert.Equal([target.Audience.TrimEnd('/') + "/.default"], credentials.Scopes);
+        Assert.Equal([new PpapiScopeBuilder().DefaultScope(target.Audience)], credentials.Scopes);
         var destination = new Hosting.CapturedProfileTelemetryDestinationResolver(
             provider.GetRequiredService<Hosting.CapturedProfileClients>(),
             provider.GetRequiredService<IEnvironmentGeographyClient>(), PowerPlatformApiTargetConfig.Public, true, null);
@@ -695,7 +697,7 @@ public sealed class HostProfileCompositionTests : IDisposable
             {
                 ProfileId = "profile-a", AccountKey = "app", Username = "", Cloud = CloudInstance.China,
                 TenantId = EnvironmentFixtures.ContosoTenant, ClientId = PowerPlatformApiPermissions.AgentHostCliApplicationId,
-                PrincipalType = AuthPrincipalType.ServicePrincipal, CredentialMethod = AuthCredentialMethod.ClientSecret,
+                PrincipalType = AuthPrincipalType.User, CredentialMethod = AuthCredentialMethod.Browser,
             };
             using var http = new HttpClient(new InventoryHandler(target));
             var clients = new Hosting.CapturedProfileClients(http,
@@ -716,7 +718,8 @@ public sealed class HostProfileCompositionTests : IDisposable
         {
             Acquired = profile; Scopes = scopes; Tenant = tenant;
             var payload = JsonSerializer.Serialize(new { aud = target.Audience, appid = profile.ClientId,
-                tid = profile.TenantId, idtyp = "app" });
+                tid = profile.TenantId, idtyp = profile.PrincipalType == AuthPrincipalType.ServicePrincipal ? "app" : "user",
+                scp = profile.PrincipalType == AuthPrincipalType.User ? PowerPlatformApiPermissions.EnvironmentsRead : null });
             var token = "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes(payload)).TrimEnd('=')
                 .Replace('+', '-').Replace('/', '_') + ".signature";
             return Task.FromResult(new TokenAcquisitionResult

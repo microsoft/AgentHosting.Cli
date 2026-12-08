@@ -18,6 +18,66 @@ public sealed class CopilotEnvironmentResolverTests
     }
 
     [Fact]
+    public async Task WriteVerificationIsReusedOnlyWithinTheReturnedTarget()
+    {
+        var client = new FakeEnvironmentClient();
+        var selection = EnvironmentFixtures.Service(client, new InMemoryEnvironmentSelectionStore(),
+            InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant));
+        var identity = new RecordingIdentity();
+        var resolver = new CopilotEnvironmentResolver(selection, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), identity);
+        var target = new CopilotEnvironmentContext
+        {
+            EnvironmentId = "env-1",
+            TenantId = EnvironmentFixtures.ContosoTenant,
+            DataverseOrganization = new Uri(CopilotTestFixtures.DataverseOrganization),
+        };
+
+        var verified = await resolver.VerifyForWriteAsync(target, default);
+        Assert.Same(verified, await resolver.VerifyForWriteAsync(verified, default));
+        Assert.False(target.DataverseIdentityVerified);
+        Assert.True(verified.DataverseIdentityVerified);
+        Assert.Equal(1, identity.Calls);
+        Assert.Equal(0, client.ListCalls);
+    }
+
+    [Fact]
+    public async Task MissingVerifierCannotAuthorizeUnverifiedCoordinates()
+    {
+        var (resolver, _) = Create();
+        var target = new CopilotEnvironmentContext
+        {
+            EnvironmentId = "env-1",
+            TenantId = EnvironmentFixtures.ContosoTenant,
+            DataverseOrganization = new Uri(CopilotTestFixtures.DataverseOrganization),
+        };
+
+        await Assert.ThrowsAsync<AuthenticationContextException>(() => resolver.VerifyForWriteAsync(target, default));
+    }
+
+    private sealed class RecordingIdentity : ICopilotEnvironmentIdentityPort
+    {
+        public int Calls { get; private set; }
+
+        public Task VerifyAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Resolve_KnownUserIdDiscoversOnlyWhenDataverseCoordinatesAreMissing()
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var (resolver, client) = Create(EnvironmentFixtures.Environment(id, instanceUrl: CopilotTestFixtures.DataverseOrganization));
+
+        var resolved = await resolver.ResolveAsync(id, default);
+
+        Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), resolved.DataverseOrganization);
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Fact]
     public async Task List_ReadsTheInventoryOnceForEveryEnvironment()
     {
         var (resolver, client) = Create(

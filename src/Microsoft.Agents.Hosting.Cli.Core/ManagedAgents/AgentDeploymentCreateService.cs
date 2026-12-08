@@ -17,6 +17,7 @@ public sealed class AgentDeploymentCreateService
     private readonly CopilotEnvironmentResolver _environmentResolver;
     private readonly CopilotProjectIdentityReader _projectIdentities;
     private readonly ManagedAgentPrincipalResolver _principals;
+    private readonly CopilotWorkspaceLocator? _workspaces;
 
     /// <summary>Creates the service.</summary>
     /// <param name="resolver">Resolves records from selectors.</param>
@@ -24,13 +25,15 @@ public sealed class AgentDeploymentCreateService
     /// <param name="environmentResolver">Resolves the target and source environments.</param>
     /// <param name="projectIdentities">Reads the project's declared schema name.</param>
     /// <param name="principals">Resolves the signed-in operator recorded as the creator.</param>
-    public AgentDeploymentCreateService(ManagedAgentResolver resolver, IAgentDeploymentRegistry deployments, CopilotEnvironmentResolver environmentResolver, CopilotProjectIdentityReader projectIdentities, ManagedAgentPrincipalResolver principals)
+    /// <param name="workspaces">Reads existing connected-workspace coordinates when available.</param>
+    public AgentDeploymentCreateService(ManagedAgentResolver resolver, IAgentDeploymentRegistry deployments, CopilotEnvironmentResolver environmentResolver, CopilotProjectIdentityReader projectIdentities, ManagedAgentPrincipalResolver principals, CopilotWorkspaceLocator? workspaces = null)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _deployments = deployments ?? throw new ArgumentNullException(nameof(deployments));
         _environmentResolver = environmentResolver ?? throw new ArgumentNullException(nameof(environmentResolver));
         _projectIdentities = projectIdentities ?? throw new ArgumentNullException(nameof(projectIdentities));
         _principals = principals ?? throw new ArgumentNullException(nameof(principals));
+        _workspaces = workspaces;
     }
 
     /// <summary>Creates a deployment slot.</summary>
@@ -61,8 +64,15 @@ public sealed class AgentDeploymentCreateService
         }
 
         var targetEnvironmentId = string.IsNullOrWhiteSpace(request.EnvironmentId) ? ManagedAgentResolver.TargetEnvironmentId(agent, null) : request.EnvironmentId.Trim();
-        var target = await _environmentResolver.ResolveAsync(targetEnvironmentId, cancellationToken).ConfigureAwait(false);
-        target = await _principals.BindUserAsync(target, cancellationToken).ConfigureAwait(false);
+        var workspace = agent.AgentType == AgentTypes.McsAgent && _workspaces is not null
+            ? await _workspaces.FindAsync(_resolver.ResolveAgentWorkspaceDirectory(projectDirectory, agent), cancellationToken).ConfigureAwait(false)
+            : null;
+        var coordinates = _deployments.List(projectDirectory)
+            .Where(slot => slot.AgentId == agent.AgentId)
+            .SelectMany(slot => McsDeploymentFields.Coordinates(slot))
+            .Concat(McsDeploymentFields.Coordinates(workspace: workspace)).ToArray();
+        var target = await _environmentResolver.ResolveAsync(targetEnvironmentId, coordinates, cancellationToken).ConfigureAwait(false);
+        target = await _principals.BindActorAsync(target, cancellationToken).ConfigureAwait(false);
         var schemaName = ResolveSchemaName(projectDirectory, agent);
         if (agent.AgentType == AgentTypes.McsAgent)
         {
@@ -79,7 +89,7 @@ public sealed class AgentDeploymentCreateService
             TenantId = agent.TenantId,
             HomeEnvironmentId = agent.EnvironmentId,
             EnvironmentId = targetEnvironmentId,
-            CreatedBy = await _principals.ResolveAsync(target, cancellationToken).ConfigureAwait(false),
+            CreatedBy = await _principals.ResolveActorAsync(target, cancellationToken).ConfigureAwait(false),
             IsQuarantined = false,
             IsEnabled = true,
             EntityTag = string.Empty,

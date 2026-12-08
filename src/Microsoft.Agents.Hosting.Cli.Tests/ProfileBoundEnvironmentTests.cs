@@ -43,6 +43,49 @@ public sealed class ProfileBoundEnvironmentTests : IDisposable
             selection ?? _selection, _profiles, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new FixedClock(DateTimeOffset.UnixEpoch));
 
     [Fact]
+    public async Task ExplicitDefaultIdReusesStoredCoordinatesWithoutInventory()
+    {
+        await _profiles.CreateAsync(Profile() with
+        {
+            DefaultEnvironment = Selection() with { InstanceUrl = "https://contoso.crm.dynamics.com/" },
+        }, default);
+        var inventory = new Inventory(() => throw new InvalidOperationException("Inventory must not run."));
+
+        var resolved = await Service(inventory).ResolveForCommandAsync("env-a", default);
+
+        Assert.Equal("https://contoso.crm.dynamics.com/", resolved.InstanceUrl);
+        Assert.Equal(0, inventory.Calls);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalInventoryIsRejectedBeforeClientConstruction()
+    {
+        await _profiles.CreateAsync(Profile() with { PrincipalType = AuthPrincipalType.ServicePrincipal }, default);
+        var factory = new Factory(new Inventory(() =>
+            Task.FromResult<IReadOnlyList<PowerPlatformEnvironment>>([])));
+
+        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => FactoryService(factory).ListAvailableAsync(default));
+
+        Assert.Empty(factory.Contexts);
+    }
+
+    [Theory]
+    [InlineData("11111111-2222-3333-4444-555555555555")]
+    [InlineData("Default-11111111-2222-3333-4444-555555555555")]
+    [InlineData("/providers/Microsoft.PowerApps/environments/11111111-2222-3333-4444-555555555555")]
+    public async Task StagedServicePrincipalKnownIdNeedsNoInventory(string id)
+    {
+        var staged = Profile() with { PrincipalType = AuthPrincipalType.ServicePrincipal };
+        var factory = new Factory(new Inventory(() => throw new InvalidOperationException("Inventory must not run.")));
+
+        var resolved = await FactoryService(factory).ResolveForProfileAsync(staged, id, default);
+
+        Assert.Equal(id[(id.LastIndexOf('/') + 1)..], resolved.EnvironmentId);
+        Assert.Same(staged, resolved.Context?.Profile);
+        Assert.Empty(factory.Contexts);
+    }
+
+    [Fact]
     public async Task ProfileDefaultResolvesWithoutInventory_AndExplicitTargetWins()
     {
         await _profiles.CreateAsync(Profile() with { DefaultEnvironment = Selection() }, default);
@@ -348,7 +391,7 @@ public sealed class ProfileBoundEnvironmentTests : IDisposable
             AgentManagementUrl = invalid == "studio" ? "https://attacker.example/" : null,
         };
         var service = Service(new Inventory(() => Task.FromResult<IReadOnlyList<PowerPlatformEnvironment>>([inventory])));
-        await Assert.ThrowsAsync<EndpointTrustException>(() => service.ResolveForProfileAsync(profile, "env-a", default));
+        await Assert.ThrowsAsync<EndpointTrustException>(() => service.DiscoverForProfileAsync(profile, "env-a", default));
         if (invalid != "studio")
             await Assert.ThrowsAsync<EndpointTrustException>(() => service.ResolveForCommandAsync(null, default));
     }

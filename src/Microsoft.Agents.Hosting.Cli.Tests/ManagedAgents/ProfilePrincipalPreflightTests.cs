@@ -11,6 +11,7 @@ using Microsoft.Agents.Hosting.Cli.CopilotStudio;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
+[Collection("CurrentDirectory")]
 public sealed class ProfilePrincipalPreflightTests : IDisposable
 {
     private readonly string _root = Path.Combine(AppContext.BaseDirectory, "resource-preflight-" + Guid.NewGuid().ToString("N"));
@@ -18,27 +19,341 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
     public ProfilePrincipalPreflightTests() => Directory.CreateDirectory(_root);
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private static async Task<(CopilotEnvironmentResolver Environments, ManagedAgentPrincipalResolver Principals, RecordingTokenProvider Tokens)> ContextAsync(
-        AuthPrincipalType mode, string? oid = "11111111-2222-3333-4444-555555555555")
+    internal static async Task<(CopilotEnvironmentResolver Environments, ManagedAgentPrincipalResolver Principals, RecordingTokenProvider Tokens)> ContextAsync(
+        AuthPrincipalType mode, string? oid = "11111111-2222-3333-4444-555555555555",
+        IEnvironmentClient? inventory = null, ICopilotEnvironmentIdentityPort? identity = null, bool dataverseCoordinates = true,
+        InMemoryAuthProfileStore? profileStore = null)
     {
         var profile = new AuthProfile
         {
             ProfileId = "captured-a", Revision = 17, AccountKey = "other-home-oid.home-tenant",
             Username = "operator@contoso.com", TenantId = EnvironmentFixtures.ContosoTenant,
             PrincipalType = mode, ClientId = PowerPlatformApiPermissions.AgentHostCliApplicationId,
+            DefaultEnvironment = EnvironmentFixtures.Selection() with
+            {
+                InstanceUrl = dataverseCoordinates ? CopilotTestFixtures.DataverseOrganization : null,
+            },
         };
-        var profiles = new InMemoryAuthProfileStore();
+        var profiles = profileStore ?? new InMemoryAuthProfileStore();
         await profiles.UpsertAsync(profile, default);
         var selection = EnvironmentFixtures.Service(
-            new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization)),
+            inventory ?? new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization)),
             new InMemoryEnvironmentSelectionStore(), profiles);
-        await selection.SelectAsync("env-1", default);
-        var environments = new CopilotEnvironmentResolver(selection, PowerPlatformCloudMap.ForCloud(CloudInstance.Public));
+        var environments = new CopilotEnvironmentResolver(selection, PowerPlatformCloudMap.ForCloud(CloudInstance.Public),
+            identity ?? new RecordingEnvironmentIdentity());
         var tokens = new RecordingTokenProvider
         {
-            AccessTokenReturns = FakeJwt.Create(tenantId: profile.TenantId, scopes: PowerPlatformApiPermissions.AppsRead, objectId: oid),
+            AccessTokenReturns = FakeJwt.Create(tenantId: profile.TenantId,
+                scopes: mode == AuthPrincipalType.User ? PowerPlatformApiPermissions.AppsRead : null, objectId: oid),
         };
         return (environments, new ManagedAgentPrincipalResolver(profiles, tokens), tokens);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServicePrincipalActivationPreservesBindingsAndNeverSelectsUserConnections(bool preBound)
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var environment = await environments.ResolveAsync("env-1", default);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail", preBound ? "connection-1" : null,
+            ManagedAgentFixtures.Candidate("connection-1", owner: "operator@contoso.com")));
+        connections.Workflows.Add(new CopilotWorkflowView
+        {
+            WorkflowId = "workflow-1", DisplayName = "Send mail", CanEnable = preBound, ConnectionReferences = ["cr_mail"],
+        });
+        connections.ActivatedWorkflows.Add("Send mail");
+        var activation = new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals);
+
+        var outcome = await activation.RunAsync(environment, _root, true, true, default);
+
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Equal(preBound ? 0 : 1, outcome.UnboundConnectionCount);
+        Assert.Equal(preBound ? 1 : 0, connections.StateChanges.Count);
+        Assert.Equal(preBound, outcome.Activated.Contains("Send mail"));
+    }
+
+    [Theory]
+    [InlineData(false, false, null)]
+    [InlineData(true, false, null)]
+    [InlineData(true, true, null)]
+    [InlineData(false, false, "catalog")]
+    [InlineData(true, false, "catalog")]
+    [InlineData(false, false, "activation")]
+    [InlineData(true, false, "activation")]
+    [InlineData(false, false, "refused")]
+    [InlineData(true, false, "refused")]
+    [InlineData(false, false, "unbound")]
+    [InlineData(true, false, "unbound")]
+    [InlineData(true, false, "cancel")]
+    public async Task ServicePrincipalDeployUsesStoredTargetAndCheckedActorWithoutInventory(bool publish, bool identityRejected, string? activationFailure)
+    {
+        var profiles = new InMemoryAuthProfileStore();
+        var inventory = new FakeEnvironmentClient();
+        var identity = new RecordingEnvironmentIdentity
+        {
+            Failure = identityRejected ? new EndpointTrustException("The organization belongs to another environment.") : null,
+            OnVerify = target => profiles.UpsertAsync(target.Context!.Profile with
+            {
+                ProfileId = "other", AccountKey = "other", TenantId = EnvironmentFixtures.FabrikamTenant,
+            }, default).GetAwaiter().GetResult(),
+        };
+        var (environments, principals, tokens) = await ContextAsync(AuthPrincipalType.ServicePrincipal,
+            inventory: inventory, identity: identity, profileStore: profiles);
+        File.WriteAllText(Path.Combine(_root, AgentConfigLocator.ProjectSettingsFileName), "schemaName: con_agent\ndisplayName: Example\n");
+        var config = ManagedAgentFixtures.Store();
+        config.Add(_root, ManagedAgentFixtures.Agent());
+        ((IAgentDeploymentRegistry)config).Add(_root, ManagedAgentFixtures.Deployment() with
+        {
+            DataverseUrl = CopilotTestFixtures.DataverseOrganization,
+        });
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "agent-1" };
+        catalog.PublishedOnSequence.Enqueue(null);
+        catalog.PublishedOnSequence.Enqueue(ManagedAgentFixtures.Now);
+        var locator = CopilotTestFixtures.Locator(workspaces, new SystemCopilotFileSystem());
+        var connections = new FakeConnectionPort
+        {
+            ReadThrows = activationFailure == "catalog" ? new InvalidOperationException("Catalog access denied.") : null,
+            ActivateThrows = activationFailure switch
+            {
+                "activation" => new InvalidOperationException("Activation access denied."),
+                "cancel" => new OperationCanceledException(),
+                _ => null,
+            },
+        };
+        if (activationFailure is not null)
+        {
+            connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail",
+                activationFailure == "unbound" ? null : "connection-1",
+                ManagedAgentFixtures.Candidate("connection-1", owner: "operator@contoso.com")));
+            connections.Workflows.Add(new CopilotWorkflowView
+            {
+                WorkflowId = "workflow-1", DisplayName = "Send mail",
+                CanEnable = activationFailure != "unbound", ConnectionReferences = ["cr_mail"],
+            });
+            if (activationFailure == "refused")
+                connections.RefusedWorkflows.Add("Send mail could not be activated.");
+        }
+        var activation = new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals);
+        var service = new ManagedAgentDeployService(ManagedAgentFixtures.AgentResolver(config), config, config,
+            environments, locator, new CopilotWorkspaceService(workspaces, locator), ManagedAgentFixtures.Identities(),
+            new RecordingAttachPort(), catalog,
+            new CopilotCatalogService(catalog, environments, locator, new FixedClock(ManagedAgentFixtures.Now), (_, _) => Task.CompletedTask),
+            principals, activation, ManagedAgentFixtures.AgentNames(), new FixedClock(ManagedAgentFixtures.Now));
+
+        var request = new ManagedAgentDeployRequest
+        {
+            Project = _root, AgentId = "agent-1", DeploymentName = "dev", Publish = publish,
+        };
+        if (identityRejected)
+        {
+            var before = File.ReadAllText(new AgentConfigLocator().ConfigFilePath(_root));
+
+            await Assert.ThrowsAsync<EndpointTrustException>(() => service.DeployAsync(request, default));
+
+            Assert.Single(identity.Targets);
+            Assert.Equal(0, workspaces.PushCalls);
+            Assert.Equal(0, catalog.GetAgentCalls);
+            Assert.Equal(0, catalog.PublishCalls);
+            Assert.Equal(before, File.ReadAllText(new AgentConfigLocator().ConfigFilePath(_root)));
+            return;
+        }
+
+        if (activationFailure == "cancel")
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DeployAsync(request, default));
+            Assert.Equal(0, catalog.PublishCalls);
+            Assert.Equal(0, connections.BindCalls);
+            return;
+        }
+
+        if (publish && activationFailure is not null)
+        {
+            await Assert.ThrowsAsync<ManagedAgentException>(() => service.DeployAsync(request, default));
+            Assert.Equal(1, workspaces.PushCalls);
+            Assert.Equal(0, catalog.PublishCalls);
+            Assert.Equal(0, connections.BindCalls);
+            return;
+        }
+
+        var result = await service.DeployAsync(request, default);
+
+        Assert.Equal(publish, result.Published);
+        Assert.Equal(activationFailure is not null, result.Warnings.Count > 0);
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Equal(0, inventory.ListCalls);
+        Assert.Single(identity.Targets);
+        Assert.Single(tokens.Resources);
+        Assert.Equal(publish ? 1 : 0, catalog.PublishCalls);
+        Assert.All(catalog.PublishedTargets, target =>
+        {
+            Assert.Equal("captured-a", target.Context?.Profile.ProfileId);
+            Assert.Equal(EnvironmentFixtures.ContosoTenant, target.TenantId);
+            Assert.True(target.DataverseIdentityVerified);
+        });
+        Assert.True(Assert.Single(workspaces.PushedWorkspaces).Context?.Profile.PrincipalType == AuthPrincipalType.ServicePrincipal);
+        Assert.Equal("ServicePrincipal", config.List(_root).Single().LastDeployedBy?.ObjectType);
+        Assert.Equal("11111111-2222-3333-4444-555555555555", config.List(_root).Single().LastDeployedBy?.ObjectId);
+    }
+
+    [Theory]
+    [InlineData(AgentTypes.McsAgent, "explicit", true)]
+    [InlineData(AgentTypes.McsAgent, "explicit", false)]
+    [InlineData(AgentTypes.McsAgent, "default", true)]
+    [InlineData(AgentTypes.McsAgent, "default", false)]
+    [InlineData(AgentTypes.McsAgent, "tenant", true)]
+    [InlineData(AgentTypes.McsWorkflow, "explicit", true)]
+    [InlineData(AgentTypes.McsWorkflow, "explicit", false)]
+    [InlineData(AgentTypes.McsWorkflow, "default", true)]
+    [InlineData(AgentTypes.McsWorkflow, "default", false)]
+    [InlineData(AgentTypes.McsWorkflow, "tenant", true)]
+    public async Task ServicePrincipalListIsRejectedBeforeInventoryTokensOrCatalog(string agentType, string scope, bool coordinates)
+    {
+        var inventory = new FakeEnvironmentClient();
+        var (environments, _, tokens) = await ContextAsync(AuthPrincipalType.ServicePrincipal,
+            inventory: inventory, dataverseCoordinates: coordinates);
+        var config = ManagedAgentFixtures.Store();
+        var catalog = new FakeCopilotCatalogPort();
+        var workflows = new FakeWorkflowStorePort();
+        var service = new ManagedAgentListService(environments, catalog, workflows,
+            ManagedAgentFixtures.AgentResolver(config), new AgentConfigLocator(), ManagedAgentFixtures.Identities(), config, config,
+            CopilotTestFixtures.Locator(new FakeCopilotWorkspacePort { WorkspaceExists = coordinates }, new SystemCopilotFileSystem()));
+
+        var failure = await Assert.ThrowsAnyAsync<AgentHostingException>(() => service.ListAsync(new ManagedAgentListRequest
+        {
+            Project = _root, EnvironmentId = scope == "explicit" ? "env-1" : null,
+            Tenant = scope == "tenant", AgentType = agentType,
+        }, default));
+
+        Assert.Equal(ExitCodes.Usage, failure.ExitCode);
+        Assert.Equal(ErrorCodes.Authentication.UserPrincipalRequired, failure.ErrorCode);
+        Assert.Equal("user-principal-required", failure.ErrorKind);
+        Assert.Equal("This operation requires a user authentication profile", failure.Message);
+        Assert.Equal(0, inventory.ListCalls);
+        Assert.Empty(tokens.Resources);
+        Assert.Empty(catalog.RequestedMaximumCounts);
+        Assert.Empty(workflows.Calls);
+    }
+
+    [Fact]
+    public async Task UserListReusesConnectedWorkspaceWithoutInventory()
+    {
+        var inventory = new FakeEnvironmentClient();
+        var (environments, _, tokens) = await ContextAsync(AuthPrincipalType.User,
+            inventory: inventory, dataverseCoordinates: false);
+        var config = ManagedAgentFixtures.Store();
+        var catalog = new FakeCopilotCatalogPort();
+        var service = new ManagedAgentListService(environments, catalog, new FakeWorkflowStorePort(),
+            ManagedAgentFixtures.AgentResolver(config), new AgentConfigLocator(), ManagedAgentFixtures.Identities(), config, config,
+            CopilotTestFixtures.Locator(new FakeCopilotWorkspacePort { WorkspaceExists = true }, new SystemCopilotFileSystem()));
+
+        var result = await service.ListAsync(new ManagedAgentListRequest { Project = _root, EnvironmentId = "env-1" }, default);
+
+        Assert.Equal("env-1", result.EnvironmentId);
+        Assert.Single(catalog.RequestedMaximumCounts);
+        Assert.Equal(0, inventory.ListCalls);
+        Assert.Empty(tokens.Resources);
+    }
+
+    [Theory]
+    [InlineData("update", true)]
+    [InlineData("update", false)]
+    [InlineData("add-reference", true)]
+    [InlineData("remove-reference", true)]
+    [InlineData("show", true)]
+    public async Task ConnectionWritesVerifyRecordedOrganizationBeforeMutation(string operation, bool rejectIdentity)
+    {
+        var identity = new RecordingEnvironmentIdentity
+        {
+            Failure = rejectIdentity ? new EndpointTrustException("The organization belongs to another environment.") : null,
+        };
+        var inventory = new FakeEnvironmentClient();
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.User,
+            identity: identity, inventory: inventory, dataverseCoordinates: false);
+        File.WriteAllText(Path.Combine(_root, AgentConfigLocator.ProjectSettingsFileName), "schemaName: con_agent\ndisplayName: Example\n");
+        var config = ManagedAgentFixtures.Store();
+        config.Add(_root, ManagedAgentFixtures.Agent());
+        var promotion = operation == "update";
+        ((IAgentDeploymentRegistry)config).Add(_root, ManagedAgentFixtures.Deployment(
+            name: promotion ? "test" : "dev", environmentId: promotion ? "env-test" : "env-1") with
+        {
+            DataverseUrl = promotion ? "https://fabrikam.crm.dynamics.com/" : CopilotTestFixtures.DataverseOrganization,
+        });
+        var targets = ManagedAgentFixtures.ConnectionResolver(config,
+            new FakeCopilotCatalogPort { ResolveReturns = "agent-1" }, environments: environments);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail", null,
+            ManagedAgentFixtures.Candidate("connection-1", owner: "operator@contoso.com")));
+        connections.Workflows.Add(new CopilotWorkflowView
+        {
+            WorkflowId = "workflow-1", DisplayName = "Send mail", CanEnable = true, ConnectionReferences = ["cr_mail"],
+        });
+        var catalog = new FakeConnectorCatalogPort();
+        catalog.Connectors.Add(new CopilotConnectorInfo { InternalId = "shared_mail", DisplayName = "Mail" });
+        var prompt = new ScriptedSelectionPrompt();
+        var coordinator = new ConnectionBindingCoordinator(prompt,
+            new ConnectionCreationFlow(ManagedAgentFixtures.ConnectorReadiness(catalog), new ScriptedConsentFlow { Throws = true }));
+        var states = ManagedAgentFixtures.WorkflowStates();
+        Task ExecuteAsync() => operation switch
+        {
+            "update" => new AgentDeploymentConnectionService(targets, connections, coordinator, prompt, states,
+                principals, CoreServicesClusterCategory.Prod).UpdateAsync(new AgentDeploymentConnectionRequest
+                {
+                    Project = _root, AgentId = "agent-1", DeploymentName = "test", NonInteractive = true,
+                }, default),
+            "add-reference" => new AgentDeploymentConnectionReferenceCreateService(targets, new ConnectorResolver(catalog),
+                connections, coordinator, principals).CreateAsync(new AgentDeploymentConnectionReferenceCreateRequest
+                {
+                    Project = _root, AgentId = "agent-1", DeploymentName = "dev", Connector = "shared_mail", NonInteractive = true,
+                }, default),
+            "remove-reference" => new AgentDeploymentConnectionRemoveService(new ConnectionTargetResolver(targets, environments),
+                new ConnectorResolver(catalog), connections, new FakeConnectionLifecyclePort(),
+                new ScriptedConfirmationPrompt { Outcome = ConfirmationOutcome.Confirmed }).RemoveAsync(
+                new AgentDeploymentConnectionRemoveRequest
+                {
+                    Project = _root, AgentId = "agent-1", DeploymentName = "dev", ConnectionReference = "cr_mail",
+                }, default),
+            _ => new AgentDeploymentConnectionReader(targets, connections, states, CoreServicesClusterCategory.Prod).ShowAsync(
+                new AgentDeploymentConnectionShowRequest { Project = _root, AgentId = "agent-1", DeploymentName = "dev" }, default),
+        };
+
+        if (rejectIdentity && operation != "show")
+        {
+            await Assert.ThrowsAsync<EndpointTrustException>(ExecuteAsync);
+            Assert.Equal(0, connections.BindCalls);
+            Assert.Equal(0, connections.ActivateCalls);
+            Assert.Empty(connections.CreatedReferenceConnectors);
+            Assert.Empty(connections.RemovedReferenceNames);
+        }
+        else
+        {
+            await ExecuteAsync();
+        }
+
+        Assert.Equal(operation == "show" ? 0 : 1, identity.Targets.Count);
+        Assert.Equal(0, inventory.ListCalls);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalCanRegisterAndPullAConnectedWorkspaceWithoutInventory()
+    {
+        using var workspace = new TemporaryWorkspace();
+        var inventory = new FakeEnvironmentClient();
+        var (environments, _, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal, inventory: inventory, dataverseCoordinates: false);
+        var config = ManagedAgentFixtures.Store();
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = true };
+        var locator = CopilotTestFixtures.Locator(workspaces, new SystemCopilotFileSystem());
+        var init = new ManagedAgentInitService(config, new AgentConfigLocator(), locator, environments, ManagedAgentFixtures.Identities());
+
+        var registered = await init.InitAsync(new ManagedAgentInitRequest { McsAgentSource = workspace.Root, Name = "Example" }, default);
+        await new ManagedAgentPullService(ManagedAgentFixtures.AgentResolver(config), locator,
+            new CopilotWorkspaceService(workspaces, locator), environments).PullAsync(
+            new ManagedAgentPullRequest { Project = workspace.Root, AgentId = registered.AgentId }, default);
+
+        Assert.Equal(1, workspaces.PullCalls);
+        Assert.Equal(0, inventory.ListCalls);
     }
 
     [Theory]
@@ -69,7 +384,8 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
         {
             var service = new WorkflowCreateService(environments, config, registrar, workflows, workflowScaffold,
                 new AgentConfigLocator(), principals, new FakeWorkflowWorkspacePort());
-            await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.CreateAsync(request, default));
+            var failure = await Assert.ThrowsAnyAsync<AgentHostingException>(() => service.CreateAsync(request, default));
+            Assert.IsType<UserPrincipalRequiredException>(failure);
         }
         else
         {
@@ -78,7 +394,8 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
                 environments, catalog, config, registrar, ManagedAgentFixtures.Materialiser(workspaces),
                 new AgentConfigLocator(), ManagedAgentFixtures.Identities(), principals, workspaces,
                 ManagedAgentFixtures.AgentNames(), new SyncNamingRulesAdapter());
-            await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.CreateAsync(request, default));
+            var failure = await Assert.ThrowsAnyAsync<AgentHostingException>(() => service.CreateAsync(request, default));
+            Assert.IsType<UserPrincipalRequiredException>(failure);
         }
         Assert.Null(scaffold.LastCommand);
         Assert.Empty(workflowScaffold.Calls);
@@ -91,11 +408,11 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
     }
 
     [Theory]
-    [InlineData(AuthPrincipalType.ServicePrincipal, "11111111-2222-3333-4444-555555555555")]
     [InlineData(AuthPrincipalType.User, null)]
     public async Task AgentDeployFailsBeforeAttachPushCatalogOrRegistration(AuthPrincipalType mode, string? oid)
     {
         var (environments, principals, _) = await ContextAsync(mode, oid);
+        File.WriteAllText(Path.Combine(_root, AgentConfigLocator.ProjectSettingsFileName), "schemaName: con_agent\ndisplayName: Example\n");
         var config = ManagedAgentFixtures.Store();
         config.Add(_root, ManagedAgentFixtures.Agent());
         ((IAgentDeploymentRegistry)config).Add(_root, ManagedAgentFixtures.Deployment());
@@ -120,10 +437,16 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
         Assert.Equal(before, File.ReadAllText(new AgentConfigLocator().ConfigFilePath(_root)));
     }
 
-    [Fact]
-    public async Task WorkloadWorkflowDeployFailsBeforeUploadOrStateInvalidation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServicePrincipalWorkflowDeployRecordsItsCheckedActor(bool identityRejected)
     {
-        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var identity = new RecordingEnvironmentIdentity
+        {
+            Failure = identityRejected ? new EndpointTrustException("The organization belongs to another environment.") : null,
+        };
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal, identity: identity);
         var config = ManagedAgentFixtures.Store();
         var id = WorkflowFixtures.Write(_root, "Example");
         config.Add(_root, WorkflowFixtures.Record(workflowId: id.ToString()));
@@ -134,46 +457,57 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
             new AgentConfigLocator(), environments, new FakeWorkflowWorkspacePort()), config, config, store,
             ManagedAgentFixtures.ActivationPass(), states, principals, new FixedClock(ManagedAgentFixtures.Now));
 
-        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.DeployAsync(
-            new ManagedAgentDeployRequest { Project = _root, AgentId = "wf-1", DeploymentName = "devwf" }, default));
+        var request = new ManagedAgentDeployRequest { Project = _root, AgentId = "wf-1", DeploymentName = "devwf" };
+        if (identityRejected)
+        {
+            await Assert.ThrowsAsync<EndpointTrustException>(() => service.DeployAsync(request, default));
+            Assert.DoesNotContain(store.Calls, call => call.StartsWith("upsert:", StringComparison.Ordinal));
+            Assert.Null(config.List(_root).Single().LastDeployedBy);
+            return;
+        }
+        await service.DeployAsync(request, default);
 
-        Assert.Empty(store.Calls);
-        Assert.Empty(states.Read(_root, "env-1"));
+        Assert.Contains(store.Calls, call => call.StartsWith("upsert:", StringComparison.Ordinal));
+        Assert.Equal("ServicePrincipal", config.List(_root).Single().LastDeployedBy?.ObjectType);
     }
 
     [Fact]
-    public async Task WorkloadWorkflowInitFailsBeforeDeclarationOrRegistration()
+    public async Task ServicePrincipalWorkflowInitDoesNotRequireDataverseCoordinates()
     {
-        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal, dataverseCoordinates: false);
         var config = ManagedAgentFixtures.Store();
         WorkflowFixtures.Write(_root, "Example");
         var store = new FakeWorkflowStorePort();
         var service = new WorkflowInitService(config, new AgentConfigLocator(), environments,
             store, principals, new FakeWorkflowWorkspacePort());
 
-        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.InitAsync(
-            new ManagedAgentInitRequest { McsWorkflowSource = _root, Name = "Example" }, default));
+        await service.InitAsync(
+            new ManagedAgentInitRequest { McsWorkflowSource = _root, Name = "Example" }, default);
 
-        Assert.Empty(store.DeclarationWrites);
-        Assert.Empty(config.List(_root));
+        Assert.Single(store.DeclarationWrites);
+        Assert.Equal("ServicePrincipal", config.List(_root).Single().CreatedBy?.ObjectType);
     }
 
-    [Fact]
-    public async Task WorkloadDeploymentCreateFailsBeforeRegistration()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ServicePrincipalDeploymentCreateUsesExistingCoordinates(bool profileCoordinates)
     {
-        var (environments, principals, tokens) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var (environments, principals, tokens) = await ContextAsync(AuthPrincipalType.ServicePrincipal, dataverseCoordinates: profileCoordinates);
         var config = ManagedAgentFixtures.Store();
         config.Add(_root, ManagedAgentFixtures.Agent());
+        File.WriteAllText(Path.Combine(_root, AgentConfigLocator.ProjectSettingsFileName), "schemaName: con_agent\ndisplayName: Example\n");
         var service = new AgentDeploymentCreateService(ManagedAgentFixtures.AgentResolver(config), config,
-            environments, ManagedAgentFixtures.Identities(), principals);
+            environments, ManagedAgentFixtures.Identities(), principals,
+            CopilotTestFixtures.Locator(new FakeCopilotWorkspacePort { WorkspaceExists = true }, new SystemCopilotFileSystem()));
 
-        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.CreateAsync(new AgentDeploymentCreateRequest
+        await service.CreateAsync(new AgentDeploymentCreateRequest
         {
             Project = _root, AgentId = "agent-1", DeploymentName = "devtest", DeploymentType = DeploymentStages.Dev,
-        }, default));
+        }, default);
 
-        Assert.Empty(((IAgentDeploymentRegistry)config).List(_root));
-        Assert.Empty(tokens.Resources);
+        Assert.Equal("ServicePrincipal", ((IAgentDeploymentRegistry)config).List(_root).Single().CreatedBy?.ObjectType);
+        Assert.Single(tokens.Resources);
     }
 
     [Fact]

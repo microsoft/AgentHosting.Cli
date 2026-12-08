@@ -1,4 +1,5 @@
 using Microsoft.Agents.Hosting.Cli.Core.Diagnostics;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
@@ -96,7 +97,9 @@ public sealed class EnvironmentSelectionService
         var context = await CaptureActiveAsync(cancellationToken).ConfigureAwait(false);
         var management = _profileStore as IAuthProfileManagementStore
             ?? throw new UsageException("Environment selection requires a profile store supporting transactional default updates.");
-        var match = await ResolveAvailableAsync(context, environmentId, cancellationToken).ConfigureAwait(false);
+        var match = context.Profile.PrincipalType == AuthPrincipalType.User
+            ? await ResolveAvailableAsync(context, environmentId, cancellationToken).ConfigureAwait(false)
+            : await ResolveTargetAsync(context, environmentId, [], cancellationToken).ConfigureAwait(false);
         var selection = new ActiveEnvironment
         {
             EnvironmentId = match.EnvironmentId,
@@ -138,17 +141,28 @@ public sealed class EnvironmentSelectionService
     }
 
     /// <summary>Resolves without mutating state and carries the captured profile to downstream calls.</summary>
-    public async Task<PowerPlatformEnvironment> ResolveForCommandAsync(string? environmentId, CancellationToken cancellationToken)
+    public Task<PowerPlatformEnvironment> ResolveForCommandAsync(string? environmentId, CancellationToken cancellationToken) =>
+        ResolveForCommandAsync(environmentId, [], cancellationToken);
+
+    /// <summary>Resolves using target-matched local coordinates before considering discovery.</summary>
+    public async Task<PowerPlatformEnvironment> ResolveForCommandAsync(
+        string? environmentId, IReadOnlyList<EnvironmentCoordinates> coordinates, CancellationToken cancellationToken,
+        bool requireUser = false)
     {
         if (environmentId is not null && string.IsNullOrWhiteSpace(environmentId))
             throw new UsageException("--environment-id requires a non-empty environment id.");
 
         var context = await CaptureActiveAsync(cancellationToken).ConfigureAwait(false);
+        if (requireUser)
+            RequireDiscoveryUser(context.Profile);
+
         PowerPlatformEnvironment resolved;
         if (environmentId is null)
         {
             var active = (await ResolveDefaultAsync(context, required: true, cancellationToken).ConfigureAwait(false))!;
-            resolved = new PowerPlatformEnvironment
+            resolved = coordinates.Count > 0
+                ? await ResolveTargetAsync(context, active.EnvironmentId, coordinates, cancellationToken).ConfigureAwait(false)
+                : new PowerPlatformEnvironment
             {
                 EnvironmentId = active.EnvironmentId, DisplayName = active.DisplayName, TenantId = active.TenantId,
                 ApiEndpoint = active.ApiEndpoint, ApiAudience = active.ApiAudience, InstanceUrl = active.InstanceUrl,
@@ -157,17 +171,41 @@ public sealed class EnvironmentSelectionService
         }
         else
         {
-            resolved = await ResolveAvailableAsync(context, environmentId, cancellationToken).ConfigureAwait(false);
+            resolved = await ResolveTargetAsync(context, environmentId, coordinates, cancellationToken).ConfigureAwait(false);
         }
 
         ObserveResolved(resolved);
         return resolved;
     }
 
-    /// <summary>Validates an environment target against the exact supplied profile, including staged creation.</summary>
+    /// <summary>Resolves an environment target against the exact supplied profile, including staged creation.</summary>
     public Task<PowerPlatformEnvironment> ResolveForProfileAsync(
         AuthProfile profile, string environment, CancellationToken cancellationToken) =>
+        ResolveForProfileAsync(profile, environment, [], cancellationToken);
+
+    /// <summary>Resolves a target using the supplied profile and matching local coordinates.</summary>
+    public Task<PowerPlatformEnvironment> ResolveForProfileAsync(
+        AuthProfile profile, string environment, IReadOnlyList<EnvironmentCoordinates> coordinates,
+        CancellationToken cancellationToken) =>
+        ResolveTargetAsync(Capture(profile), environment, coordinates, cancellationToken);
+
+    /// <summary>Explicit discovery against the supplied profile; unavailable to application identities.</summary>
+    public Task<PowerPlatformEnvironment> DiscoverForProfileAsync(
+        AuthProfile profile, string environment, CancellationToken cancellationToken) =>
         ResolveAvailableAsync(Capture(profile), environment, cancellationToken);
+
+    /// <summary>Refreshes an explicit or selected target from user inventory.</summary>
+    public async Task<PowerPlatformEnvironment> DiscoverForCommandAsync(string? environment, CancellationToken cancellationToken)
+    {
+        if (environment is not null && string.IsNullOrWhiteSpace(environment))
+            throw new UsageException("--environment-id requires a non-empty environment id.");
+
+        var context = await CaptureActiveAsync(cancellationToken).ConfigureAwait(false);
+        var id = environment ?? (await ResolveDefaultAsync(context, required: true, cancellationToken).ConfigureAwait(false))!.EnvironmentId;
+        var resolved = await ResolveAvailableAsync(context, id, cancellationToken).ConfigureAwait(false);
+        ObserveResolved(resolved);
+        return resolved;
+    }
 
     /// <summary>Reads selection metadata without looking up an account or constructing a client.</summary>
     public async Task<ActiveEnvironment?> GetActiveAsync(CancellationToken cancellationToken)
@@ -255,6 +293,55 @@ public sealed class EnvironmentSelectionService
         return ValidateStored(selected, context.Target) with { Context = context };
     }
 
+    private async Task<PowerPlatformEnvironment> ResolveTargetAsync(
+        EnvironmentResolutionContext context, string environment, IReadOnlyList<EnvironmentCoordinates> coordinates,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(coordinates);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(environment) || environment.Length > 2048 || environment.Any(char.IsControl))
+            throw new UsageException("The environment target is not a bounded id, URL, or name.");
+
+        var id = NormalizeId(environment.Trim());
+        var selected = await ResolveDefaultAsync(context, required: false, cancellationToken).ConfigureAwait(false);
+        var matchingDefault = selected is not null && SameId(NormalizeId(selected.EnvironmentId), id) ? selected : null;
+        var hints = coordinates.Where(hint => SameId(NormalizeId(hint.EnvironmentId), id)).ToList();
+        if (matchingDefault is null && hints.Count == 0 && !IsKnownId(environment.Trim(), id))
+            return await ResolveAvailableAsync(context, environment, cancellationToken).ConfigureAwait(false);
+
+        var tenant = context.Profile.TenantId ?? string.Empty;
+        RequireTenant(context.Profile, tenant);
+        Uri? organization = matchingDefault?.InstanceUrl is { } stored
+            ? RequireOrganizationUrl(stored, PowerPlatformCloudMap.ForTarget(context.Target)) : null;
+        foreach (var hint in hints)
+        {
+            if (hint.TenantId is not null)
+                RequireTenant(context.Profile, hint.TenantId);
+            if (hint.InstanceUrl is null) continue;
+            var candidate = RequireOrganizationUrl(hint.InstanceUrl, PowerPlatformCloudMap.ForTarget(context.Target));
+            if (organization is not null && organization != candidate)
+                throw new EndpointTrustException("The recorded Dataverse coordinates disagree for the selected environment.");
+            organization = candidate;
+        }
+
+        var endpoint = matchingDefault?.ApiEndpoint ?? context.Target.GlobalEndpoint;
+        return new PowerPlatformEnvironment
+        {
+            EnvironmentId = id,
+            DisplayName = matchingDefault?.DisplayName ?? id,
+            TenantId = tenant,
+            ApiEndpoint = ValidateCoordinates(id, endpoint, context.Target.Audience, organization?.AbsoluteUri, null, context.Target),
+            ApiAudience = context.Target.Audience,
+            InstanceUrl = organization?.AbsoluteUri,
+            Context = context,
+        };
+    }
+
+    private static bool IsKnownId(string requested, string id) =>
+        Guid.TryParse(id, out _)
+        || id.StartsWith("Default-", StringComparison.OrdinalIgnoreCase) && Guid.TryParse(id["Default-".Length..], out _)
+        || requested.StartsWith("/providers/Microsoft.PowerApps/environments/", StringComparison.OrdinalIgnoreCase);
+
     private async Task<PowerPlatformEnvironment> ResolveAvailableAsync(
         EnvironmentResolutionContext context, string environment, CancellationToken cancellationToken)
     {
@@ -284,6 +371,7 @@ public sealed class EnvironmentSelectionService
             ?? throw new EnvironmentNotFoundException("The requested environment is not available to the captured authentication profile.");
         return match with
         {
+            DataverseIdentityVerified = true,
             ApiEndpoint = ValidateCoordinates(match.EnvironmentId, match.ApiEndpoint, match.ApiAudience,
                 match.InstanceUrl, match.AgentManagementUrl, context.Target),
         };
@@ -292,6 +380,8 @@ public sealed class EnvironmentSelectionService
     private async Task<IReadOnlyList<PowerPlatformEnvironment>> ListAvailableAsync(
         EnvironmentResolutionContext context, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        RequireDiscoveryUser(context.Profile);
         var client = _clientFactory?.CreateClient(context) ?? _environmentClient!;
         var environments = await client.ListEnvironmentsAsync(cancellationToken).ConfigureAwait(false);
         return environments.Select(environment =>
@@ -299,6 +389,7 @@ public sealed class EnvironmentSelectionService
             RequireTenant(context.Profile, environment.TenantId);
             return environment with
             {
+                DataverseIdentityVerified = true,
                 // Enumeration leaves unavailable optional service endpoints visible to their
                 // capability-specific reachability reports. Resolution validates them before use.
                 ApiEndpoint = ValidateCoordinates(environment.EnvironmentId, environment.ApiEndpoint, environment.ApiAudience,
@@ -306,6 +397,12 @@ public sealed class EnvironmentSelectionService
                 Context = context,
             };
         }).ToList();
+    }
+
+    internal static void RequireDiscoveryUser(AuthProfile profile)
+    {
+        if (profile.PrincipalType == AuthPrincipalType.ServicePrincipal)
+            throw new UserPrincipalRequiredException();
     }
 
     private static ActiveEnvironment ValidateStored(
@@ -382,11 +479,7 @@ public sealed class EnvironmentSelectionService
         return uri;
     }
 
-    private static string NormalizeId(string id)
-    {
-        const string prefix = "/providers/Microsoft.PowerApps/environments/";
-        return id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? id[prefix.Length..] : id;
-    }
+    private static string NormalizeId(string id) => PowerPlatformApiDiscovery.NormalizeEnvironmentId(id);
 
     private async Task<EnvironmentResolutionContext> CaptureActiveAsync(CancellationToken cancellationToken)
     {

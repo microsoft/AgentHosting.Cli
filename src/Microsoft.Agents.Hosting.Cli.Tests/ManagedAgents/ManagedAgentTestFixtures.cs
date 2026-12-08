@@ -513,7 +513,7 @@ internal static class ManagedAgentFixtures
     public static CopilotEnvironmentResolver ResolverWithoutSelection(params PowerPlatformEnvironment[] environments) =>
         new(
             EnvironmentFixtures.Service(new FakeEnvironmentClient(environments), new InMemoryEnvironmentSelectionStore(), InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant)),
-            PowerPlatformCloudMap.ForCloud(CloudInstance.Public));
+            PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new RecordingEnvironmentIdentity());
 
     public static ConnectorReadinessWait ConnectorReadiness(IConnectorCatalogPort? connectors = null) =>
         new(connectors ?? new FakeConnectorCatalogPort(), new SyncNamingRulesAdapter(), TimeSpan.Zero, (_, _) => Task.CompletedTask);
@@ -531,7 +531,7 @@ internal static class ManagedAgentFixtures
 
         service.SelectAsync(environments.Length == 0 ? "env-1" : environments[0].EnvironmentId, CancellationToken.None).GetAwaiter().GetResult();
 
-        return (new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
+        return (new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new RecordingEnvironmentIdentity()), client);
     }
 
     public static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) StaleSelectionResolver(string selectedOrganization, params PowerPlatformEnvironment[] inventory)
@@ -541,7 +541,8 @@ internal static class ManagedAgentFixtures
         EnvironmentFixtures.Service(new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1", instanceUrl: selectedOrganization)), selection, profiles).SelectAsync("env-1", CancellationToken.None).GetAwaiter().GetResult();
         var client = new FakeEnvironmentClient(inventory);
 
-        return (new CopilotEnvironmentResolver(EnvironmentFixtures.Service(client, selection, profiles), PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
+        return (new CopilotEnvironmentResolver(EnvironmentFixtures.Service(client, selection, profiles), PowerPlatformCloudMap.ForCloud(CloudInstance.Public),
+            new RecordingEnvironmentIdentity()), client);
     }
 
     public static ManagedAgentCloneMaterialiser Materialiser(ICopilotWorkspacePort workspaces) =>

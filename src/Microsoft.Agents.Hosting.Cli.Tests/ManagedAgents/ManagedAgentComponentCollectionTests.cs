@@ -333,7 +333,7 @@ public sealed class ManagedAgentComponentCollectionTests
         Assert.Equal([CollectionFolderName + " warning", AgentFolderName + " warning"], result.Warnings);
         Assert.Equal("agent-pulled", result.Status);
         Assert.Equal(2, result.ChangeCount);
-        Assert.Equal(1, inventory.ListCalls);
+        Assert.Equal(0, inventory.ListCalls);
     }
 
     [Theory]

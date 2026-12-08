@@ -54,6 +54,18 @@ to author it. Do not use the obsolete `--agent-harness` flag.
 **Sign in -> select environment -> create/clone -> edit -> deploy draft -> bind
 connections -> verify -> publish with approval -> iterate.**
 
+The walkthrough below uses a **user profile**. Existing application/SP profiles can instead
+operate on registered MCS agents and workflows with known IDs and matching existing coordinates;
+they cannot run `agent list` (any scope/type), environment discovery, explicit create/clone/delete, sharing, evaluations, or
+test-set commands. Consult the single [SP behavior matrix](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support)
+before automation. Do not silently switch profiles, require interactive login for an existing
+SP profile, or hand-edit generated state to supply a missing Dataverse URL.
+
+User-principal checks, including `agent list` and environment inventory/discovery, reject SP with
+[12019](../src/Microsoft.Agents.Hosting.Cli.Docs/ErrorCodes/12019.md),
+"This operation requires a user authentication profile", and exit code `2`.
+Do not treat this as a generic 99002 argument error or retry under another identity automatically.
+
 Replace `<environment-id>` with an ID returned by `env list`. Run each command
 separately and inspect the result before continuing.
 
@@ -129,8 +141,9 @@ Keep credentials out of source. Do not hand-edit generated registration/sync sta
 Current CLI builds ship `liveTestFeatures` **on**, so testing requires no
 feature-flag opt-in. Older installations may have the feature disabled; if
 `msagent test` is missing, use the installed version's feature configuration.
-Use a published agent that the selected account can access, and authenticate
-interactively before an unattended run.
+Use a published agent that the selected identity can access. User profiles may need interactive
+authentication before an unattended run; existing application profiles instead require the
+[app-only invocation prerequisites](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Test.md#application-invocation).
 
 From the parent directory of `MyAgent`, a coding assistant can test the deployed
 CLI-native/GitHub Copilot-backed agent with:
@@ -140,7 +153,7 @@ msagent test ask --project MyAgent --deployment-name dev_slot --query "What can 
 ```
 
 The target agent determines the runtime; `test ask` has **no harness selector**.
-Authenticate interactively first when needed; non-interactive mode cannot bypass
+For user profiles, authenticate interactively first when needed; non-interactive mode cannot bypass
 sign-in, authorization, or connector consent. Inspect the structured result and
 actual answer, not just the exit code. Use `--conversation-id <id>` to continue a
 conversation; otherwise each call starts a new one. Do not put secrets in queries.

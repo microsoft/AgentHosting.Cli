@@ -132,10 +132,12 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
         Task.FromResult(PublishedOnSequence.Count > 0 ? PublishedOnSequence.Dequeue() : PublishedOn);
 
     public Queue<Exception> PublishThrowsSequence { get; } = new();
+    public List<CopilotEnvironmentContext> PublishedTargets { get; } = [];
 
     public Task PublishAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
         PublishCalls++;
+        PublishedTargets.Add(environment);
 
         return PublishThrowsSequence.Count > 0 ? Task.FromException(PublishThrowsSequence.Dequeue()) : Task.CompletedTask;
     }
@@ -451,6 +453,21 @@ internal sealed class WorkspaceFileAccessorFactory : IFileAccessorFactory
     }
 }
 
+internal sealed class RecordingEnvironmentIdentity : ICopilotEnvironmentIdentityPort
+{
+    public List<CopilotEnvironmentContext> Targets { get; } = [];
+    public Exception? Failure { get; init; }
+    public Action<CopilotEnvironmentContext>? OnVerify { get; init; }
+
+    public Task VerifyAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Targets.Add(environment);
+        OnVerify?.Invoke(environment);
+        return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
+    }
+}
+
 internal static class CopilotTestFixtures
 {
     public const string DataverseOrganization = "https://contoso.crm.dynamics.com/";
@@ -464,7 +481,7 @@ internal static class CopilotTestFixtures
 
         service.SelectAsync("env-1", CancellationToken.None).GetAwaiter().GetResult();
 
-        return new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public));
+        return new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new RecordingEnvironmentIdentity());
     }
 
     public static CopilotChange Change(string schemaName, string kind = "updated", string componentType = "topic") =>

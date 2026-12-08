@@ -2,11 +2,22 @@ using Microsoft.Agents.Hosting.Cli.Core.Operations;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.Ports;
 
+/// <summary>Confirms that an organization's remote identity matches a captured destination.</summary>
+public interface ICopilotEnvironmentIdentityPort
+{
+    /// <summary>Rejects missing, inaccessible, or conflicting organization identity.</summary>
+    Task VerifyAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// The environment coordinates a Copilot Studio operation runs against. Carries no token material.
 /// </summary>
 public sealed record CopilotEnvironmentContext
 {
+    /// <summary>Operation-local proof that the Dataverse organization belongs to the target environment.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DataverseIdentityVerified { get; init; }
+
     /// <summary>Explicit profile and cloud/ring snapshot for downstream resource adapters.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public EnvironmentResolutionContext? Context { get; init; }

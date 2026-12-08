@@ -241,10 +241,9 @@ public sealed class ManagedAgentPullServiceTests
         store.Add(workspace.Root, ManagedAgentFixtures.Agent());
         var workspaces = new FakeCopilotWorkspacePort { DataverseOrganizationReturns = organization };
 
-        var failure = await Assert.ThrowsAsync<CopilotStudioException>(
+        await Assert.ThrowsAsync<EndpointTrustException>(
             () => Create(store, workspaces).PullAsync(new ManagedAgentPullRequest(), CancellationToken.None));
 
-        Assert.Equal(CopilotErrorKinds.UntrustedDataverseOrigin, failure.ErrorKind);
         Assert.Equal(0, workspaces.PullCalls);
     }
 

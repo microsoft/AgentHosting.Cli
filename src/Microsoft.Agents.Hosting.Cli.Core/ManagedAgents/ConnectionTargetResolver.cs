@@ -56,6 +56,9 @@ public sealed class ConnectionTargetResolver
 
     internal ICopilotWorkspaceOverlay? OverlayForEnvironment(bool workspaceStandsForEnvironment) => _deployments.OverlayForEnvironment(workspaceStandsForEnvironment);
 
+    internal Task<CopilotEnvironmentContext> VerifyForWriteAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken) =>
+        _environments.VerifyForWriteAsync(environment, cancellationToken);
+
     /// <summary>Finds the record identifier a request's agent selector stands for, looking a name up in the project without resolving anything else.</summary>
     /// <param name="selector">The deployment selectors the request carries.</param>
     /// <returns>The identifier the request supplied or its name resolves to, or <see langword="null"/> when there is neither.</returns>

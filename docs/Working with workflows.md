@@ -66,6 +66,13 @@ The workflow must name the intended connection reference in both its definition
 and metadata. A reference does **not** have to be new: an existing reference for
 the same connector can be reused in the target environment.
 
+The binding/consent setup below uses a user profile. Supported SP lifecycle operations reuse
+existing matching target coordinates and preserve pre-bound references; they never select
+user-owned connections or open browser consent. Eligible workflows may activate where authorized,
+but unreadable catalogs, missing bindings, and denied activation remain warnings/blockers or
+partial deployment. Publication stays withheld when readiness is blocked. See the
+[SP support matrix](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support).
+
 1. Back up or commit the authored workflow and tool files before connection or
    deployment operations.
 2. Inspect `msagent deployment connection list --project <project> --agent-id <id>
@@ -99,6 +106,11 @@ deployment checks do not authorize connector execution or agent publication.
 ## Standalone workflows (`--agent-type MCSWorkflow`)
 
 A standalone workflow is a cloud flow registered on its own, not as a component of an agent.
+
+The create/clone and list examples require a user profile. SP supports init,
+pull, copy, deploy/publish, and minimal existing-coordinate deployment setup, not explicit
+create/clone/delete or any `agent list` scope. Source state and `--publish` can request real
+activation; SP support does not grant authorization or imply live validation.
 
 ```text
 msagent agent create --agent-type MCSWorkflow --agent-name <name> --project <project>

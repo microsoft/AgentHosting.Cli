@@ -7,6 +7,9 @@ namespace Microsoft.Agents.Hosting.Cli.Core.Ports;
 /// <summary>Immutable coordinates captured once before any asynchronous environment work.</summary>
 public sealed record EnvironmentResolutionContext(AuthProfile Profile, PowerPlatformApiTargetConfig Target);
 
+/// <summary>Locally recorded coordinates for a specific environment.</summary>
+public sealed record EnvironmentCoordinates(string EnvironmentId, string? TenantId, string? InstanceUrl);
+
 /// <summary>
 /// Creates an inventory client bound to the exact captured profile, including staged or inactive
 /// profiles. Implementations must not substitute the active profile when acquiring credentials.
@@ -33,6 +36,10 @@ public sealed record EnvironmentSelectionOwner(
 /// </summary>
 public sealed record PowerPlatformEnvironment
 {
+    /// <summary>Whether authoritative discovery established the Dataverse environment correspondence.</summary>
+    [JsonIgnore]
+    public bool DataverseIdentityVerified { get; init; }
+
     /// <summary>Captured authentication coordinates for downstream calls, never persisted or rendered.</summary>
     [JsonIgnore]
     public EnvironmentResolutionContext? Context { get; init; }

@@ -48,14 +48,14 @@ public sealed class AmsAddressResolver
     /// <summary>Resolves the home environment, the active one when none is named.</summary>
     internal async Task<AmsHome> ResolveHomeAsync(string? environmentId, CancellationToken cancellationToken)
     {
-        var environment = await _environments.ResolveForCommandAsync(environmentId, cancellationToken).ConfigureAwait(false);
+        var environment = await _environments.DiscoverForCommandAsync(environmentId, cancellationToken).ConfigureAwait(false);
         return new AmsHome(environment, _targets.DataPlane(environment), _targets.ControlPlane(environment));
     }
 
     /// <summary>Resolves a deployment's target environment in the home environment's sign-in and tenant.</summary>
     internal async Task<PowerPlatformEnvironment> ResolveTargetEnvironmentAsync(AmsHome home, string targetEnvironmentId, CancellationToken cancellationToken)
     {
-        var target = await _environments.ResolveForProfileAsync(ResourceTokenContext.Require(home.Environment.Context).Profile, targetEnvironmentId, cancellationToken).ConfigureAwait(false);
+        var target = await _environments.DiscoverForProfileAsync(ResourceTokenContext.Require(home.Environment.Context).Profile, targetEnvironmentId, cancellationToken).ConfigureAwait(false);
         return string.Equals(home.Environment.TenantId, target.TenantId, StringComparison.OrdinalIgnoreCase) ? target : throw new UsageException("--target-environment-id must belong to the same tenant as the agent's home environment.");
     }
 
