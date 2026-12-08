@@ -77,6 +77,67 @@ public sealed class CopilotEnvironmentResolverTests
         Assert.Equal(1, client.ListCalls);
     }
 
+    [Theory]
+    [InlineData("Production")]
+    [InlineData(CopilotTestFixtures.DataverseOrganization)]
+    public async Task Resolve_LegacySelectorHintsCannotReplaceCanonicalInventoryIdentity(string selector)
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var (resolver, client) = Create(EnvironmentFixtures.Environment(id,
+            instanceUrl: CopilotTestFixtures.DataverseOrganization) with { DisplayName = "Production" });
+
+        var resolved = await resolver.ResolveAsync(selector,
+            [new(selector, EnvironmentFixtures.ContosoTenant, CopilotTestFixtures.DataverseOrganization)], default);
+
+        Assert.Equal(id, resolved.EnvironmentId);
+        Assert.True(resolved.DataverseIdentityVerified);
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData(CopilotTestFixtures.DataverseOrganization)]
+    public async Task Resolve_ServicePrincipalCannotUseLegacySelectorHintsToBypassDiscoveryRestriction(string selector)
+    {
+        var (resolver, _, tokens) = await ProfilePrincipalPreflightTests.ContextAsync(AuthPrincipalType.ServicePrincipal);
+
+        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => resolver.ResolveAsync(selector,
+            [new(selector, EnvironmentFixtures.ContosoTenant, CopilotTestFixtures.DataverseOrganization)], default));
+
+        Assert.Empty(tokens.Resources);
+    }
+
+    [Fact]
+    public async Task ResolveForContext_ObservesAdditionalTargetWithoutRecapturingTheActiveProfile()
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var client = new FakeEnvironmentClient();
+        var observer = new RecordingEnvironmentObserver();
+        var profiles = InMemoryAuthProfileStore.SignedIn("replacement", EnvironmentFixtures.ContosoTenant);
+        var selection = EnvironmentFixtures.Service(client, new InMemoryEnvironmentSelectionStore(), profiles, observer);
+        var resolver = new CopilotEnvironmentResolver(selection, PowerPlatformCloudMap.ForCloud(CloudInstance.Public));
+        var profile = EnvironmentFixtures.Account() with { ProfileId = "captured" };
+        var captured = new EnvironmentResolutionContext(profile, PowerPlatformApiTargetConfig.Public);
+
+        var resolved = await resolver.ResolveForContextAsync(captured, id,
+            [new(id, EnvironmentFixtures.ContosoTenant, CopilotTestFixtures.DataverseOrganization)], default);
+
+        Assert.Same(profile, resolved.Context?.Profile);
+        Assert.Equal(0, client.ListCalls);
+        var observed = Assert.Single(observer.Observations);
+        Assert.Equal(id, observed.Target.EnvironmentId);
+        Assert.Same(profile, observed.Context.Profile);
+    }
+
+    private sealed class RecordingEnvironmentObserver : IProfileResolvedEnvironmentObserver
+    {
+        public List<(ResolvedEnvironmentTarget Target, EnvironmentResolutionContext Context)> Observations { get; } = [];
+
+        public void Observe(ResolvedEnvironmentTarget target) => throw new InvalidOperationException("The captured profile is required.");
+
+        public void Observe(ResolvedEnvironmentTarget target, EnvironmentResolutionContext context) => Observations.Add((target, context));
+    }
+
     [Fact]
     public async Task List_ReadsTheInventoryOnceForEveryEnvironment()
     {

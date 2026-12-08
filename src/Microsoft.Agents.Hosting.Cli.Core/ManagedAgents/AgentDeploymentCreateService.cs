@@ -88,7 +88,7 @@ public sealed class AgentDeploymentCreateService
             DeploymentType = stage,
             TenantId = agent.TenantId,
             HomeEnvironmentId = agent.EnvironmentId,
-            EnvironmentId = targetEnvironmentId,
+            EnvironmentId = target.EnvironmentId,
             CreatedBy = await _principals.ResolveActorAsync(target, cancellationToken).ConfigureAwait(false),
             IsQuarantined = false,
             IsEnabled = true,

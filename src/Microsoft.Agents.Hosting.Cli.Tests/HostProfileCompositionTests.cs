@@ -1180,7 +1180,7 @@ public sealed class HostProfileCompositionTests : IDisposable
         using var scope = session.EnterObservationScope();
         session.RecordAttempt(CommandTelemetryPath.FromMetadata(["auth", "create"]));
 
-        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() =>
+        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() =>
             provider.GetRequiredService<IAuthProfileOperations>().CreateAsync(new()
             {
                 Target = target, Tenant = staged.TenantId, ApplicationId = staged.ClientId,

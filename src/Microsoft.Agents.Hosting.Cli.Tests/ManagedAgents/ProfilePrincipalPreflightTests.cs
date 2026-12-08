@@ -277,7 +277,8 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
         config.Add(_root, ManagedAgentFixtures.Agent());
         var promotion = operation == "update";
         ((IAgentDeploymentRegistry)config).Add(_root, ManagedAgentFixtures.Deployment(
-            name: promotion ? "test" : "dev", environmentId: promotion ? "env-test" : "env-1") with
+            name: promotion ? "test" : "dev",
+            environmentId: promotion ? "11111111-2222-3333-4444-555555555555" : "env-1") with
         {
             DataverseUrl = promotion ? "https://fabrikam.crm.dynamics.com/" : CopilotTestFixtures.DataverseOrganization,
         });

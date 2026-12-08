@@ -271,11 +271,12 @@ public sealed class ManagedAgentComponentCollectionTests
     [Fact]
     public async Task Pull_CapturesOneProfileForCollectionAndAgentAcrossSelectionChanges()
     {
+        const string environmentId = "11111111-2222-3333-4444-555555555555";
         var (workspace, store) = NestedProject();
         using var _ = workspace;
         var profiles = InMemoryAuthProfileStore.SignedIn("a", EnvironmentFixtures.ContosoTenant);
         var profileA = (await profiles.GetActiveProfileAsync(default))!;
-        var inventory = new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1",
+        var inventory = new FakeEnvironmentClient(EnvironmentFixtures.Environment(environmentId,
             instanceUrl: CopilotTestFixtures.DataverseOrganization));
         var environments = new CopilotEnvironmentResolver(new EnvironmentSelectionService(inventory,
             new InMemoryEnvironmentSelectionStore(), profiles, PowerPlatformCloudMap.ForCloud(CloudInstance.Public),
@@ -291,7 +292,7 @@ public sealed class ManagedAgentComponentCollectionTests
             {
                 if (Path.GetFileName(info.WorkspacePath) == CollectionFolderName && read == 1)
                     await profiles.UpsertAsync(profileA with { ProfileId = "b", AccountKey = "home-b", Username = "b" }, default);
-                return info;
+                return info with { EnvironmentId = environmentId };
             },
             OnPull = async (info, ct) =>
             {

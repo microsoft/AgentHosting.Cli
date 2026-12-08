@@ -44,6 +44,10 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public List<string> ResolvedValues { get; } = [];
 
+    public List<CopilotEnvironmentContext> ResolvedEnvironments { get; } = [];
+
+    public List<CopilotEnvironmentContext> DeletedEnvironments { get; } = [];
+
     public Dictionary<string, List<CopilotAgentSummary>> AgentsByEnvironment { get; } = [];
 
     public Dictionary<string, Exception> ListThrowsFor { get; } = [];
@@ -89,6 +93,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
     public Task<string?> ResolveAgentIdAsync(CopilotEnvironmentContext environment, string botIdOrSchemaName, CancellationToken cancellationToken)
     {
         ResolvedValues.Add(botIdOrSchemaName);
+        ResolvedEnvironments.Add(environment);
         return Task.FromResult(ResolveReturns);
     }
 
@@ -109,6 +114,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public Task DeleteAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
+        DeletedEnvironments.Add(environment);
         DeleteCalls++;
 
         if (DeleteThrows is not null)

@@ -47,7 +47,7 @@ This is the support matrix for application/service-principal (SP) profiles:
 | `agent list` (every scope and agent type) | Unsupported, even with an explicit environment ID or existing coordinates. Select a user profile. Rejected with 12019 before credential acquisition or service calls; no identity fallback. |
 | MCS agent / standalone workflow `init`, `show`, `pull`, local or remote `copy`, `deploy` / `--publish` | Supported with existing matching target coordinates and service authorization. Copy/deploy may establish new cloud agents or workflows. |
 | MCS `deployment create` | Minimal local setup using existing matching workspace, deployment, or profile coordinates; no new URL input or repair command. |
-| MCS deployment `list`, `show`, `update` | Local inspection or rename; no credential acquisition. Update cannot change environment or stage. |
+| MCS deployment `list`, `show`, `update`, local-record-only `delete` | Local inspection, rename, or record removal; no credential acquisition. Update cannot change environment or stage. |
 | Explicit `agent create` (including clone), agent/cloud deletion, sharing | User-only; SP lifecycle support does not enable these routes. |
 | `agent eval` and **every** `agent eval testset` operation | User-only, including read/export commands. |
 | Public-cloud production MCS `test ask` | App-only invocation with additional [application invocation prerequisites](Command_Test.md#application-invocation); no delegated fallback. Non-public/nonproduction profiles fail before credentials. |

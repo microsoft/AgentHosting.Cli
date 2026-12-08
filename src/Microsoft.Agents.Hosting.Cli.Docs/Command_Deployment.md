@@ -194,7 +194,10 @@ CodeAgent value-bearing options reject explicitly blank values.
 The agent comes from `--agent-id`, `--agent-name`, or the project configuration. A `dev` deployment targets the agent's
 home environment unless `--environment-id` is given; `test` and `prod` require `--environment-id`. The
 target environment is resolved with the captured profile and matching stored coordinates
-(user discovery only when needed). The command adds a record (generated
+(user discovery only when needed). The record stores the resolved environment ID, not a supplied
+display name or Dataverse URL. Existing name- or URL-based records require user inventory
+to resolve their canonical IDs; matching local coordinates do not bypass discovery.
+The command adds a record (generated
 deployment ID, type, environment, creator, and the target's Dataverse URL) to `agent.config.json` and returns the deployment ID,
 name, type, environment and schema name. No cloud agent is created or adopted, so the record holds no
 `mcsAgentId` or `mcsWorkflowId` until the first deploy.
@@ -426,6 +429,10 @@ By default only the records are removed from `agent.config.json`; the agent reco
 Copilot Studio agent is left in place. With `--delete-deployed-mcs-agent`, the Copilot Studio agent in the
 deployment's environment is deleted first. If it is already absent the delete continues; if deletion fails
 the record is preserved for retry.
+Cloud deletion requires a user authentication profile; SP is rejected with
+[12019](ErrorCodes/12019.md) before remote lookup. The organization identity is verified before
+lookup, and lookup and deletion use the same captured context even if the active profile changes
+at confirmation. Deleting only local deployment records does not require user authentication.
 
 ```text
 msagent deployment delete --deployment-name "Development"

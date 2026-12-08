@@ -31,7 +31,8 @@ internal sealed class CapturedConnectionConsentFlow(
 }
 
 internal sealed class CapturedProfileClients(
-    HttpClient http, IProfileResourceTokenProvider tokens, AuthProfile? bootstrapProfile) : IProfileEnvironmentClientFactory
+    HttpClient http, IProfileResourceTokenProvider tokens, AuthProfile? bootstrapProfile)
+    : IProfileEnvironmentClientFactory, IEnvironmentResolutionContextObserver
 {
     private readonly ProfilePowerPlatformEnvironmentClientFactory _factory = new(http, tokens);
     private sealed record ContextKey(string Profile, long Revision, PowerPlatformApiTargetConfig Target);
@@ -90,6 +91,8 @@ internal sealed class CapturedProfileClients(
         }
         return new CapturedInventory(_factory.CreateClient(context), context, _contexts);
     }
+
+    public void ObserveContext(EnvironmentResolutionContext context) => CaptureCurrent(context);
 
     private void CaptureCurrent(EnvironmentResolutionContext context)
     {

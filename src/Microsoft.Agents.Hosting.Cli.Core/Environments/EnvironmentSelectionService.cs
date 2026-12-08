@@ -189,6 +189,15 @@ public sealed class EnvironmentSelectionService
         CancellationToken cancellationToken) =>
         ResolveTargetAsync(Capture(profile), environment, coordinates, cancellationToken);
 
+    internal async Task<PowerPlatformEnvironment> ResolveForContextAsync(
+        EnvironmentResolutionContext context, string environment, IReadOnlyList<EnvironmentCoordinates> coordinates,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveTargetAsync(Capture(context.Profile), environment, coordinates, cancellationToken).ConfigureAwait(false);
+        ObserveResolved(resolved);
+        return resolved;
+    }
+
     /// <summary>Explicit discovery against the supplied profile; unavailable to application identities.</summary>
     public Task<PowerPlatformEnvironment> DiscoverForProfileAsync(
         AuthProfile profile, string environment, CancellationToken cancellationToken) =>
@@ -306,7 +315,7 @@ public sealed class EnvironmentSelectionService
         var selected = await ResolveDefaultAsync(context, required: false, cancellationToken).ConfigureAwait(false);
         var matchingDefault = selected is not null && SameId(NormalizeId(selected.EnvironmentId), id) ? selected : null;
         var hints = coordinates.Where(hint => SameId(NormalizeId(hint.EnvironmentId), id)).ToList();
-        if (matchingDefault is null && hints.Count == 0 && !IsKnownId(environment.Trim(), id))
+        if (matchingDefault is null && !IsKnownId(environment.Trim(), id))
             return await ResolveAvailableAsync(context, environment, cancellationToken).ConfigureAwait(false);
 
         var tenant = context.Profile.TenantId ?? string.Empty;
@@ -496,7 +505,10 @@ public sealed class EnvironmentSelectionService
             throw new CloudRetargetedException(
                 $"This process's fixed environment client targets {PowerPlatformApiTargetSelection.CanonicalToken(_apiTarget.Cloud, _apiTarget.Ring).ToLowerInvariant()}, but the captured profile targets {PowerPlatformApiTargetSelection.CanonicalToken(profile.Cloud, profile.Ring).ToLowerInvariant()}.",
                 "Run the command again, or compose a profile-bound environment client factory.");
-        return new(profile, PowerPlatformApiTargetSelection.TargetFor(profile.Cloud, profile.Ring));
+        var context = new EnvironmentResolutionContext(profile, PowerPlatformApiTargetSelection.TargetFor(profile.Cloud, profile.Ring));
+        if (_clientFactory is IEnvironmentResolutionContextObserver observer)
+            observer.ObserveContext(context);
+        return context;
     }
 
     private static bool SameId(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);

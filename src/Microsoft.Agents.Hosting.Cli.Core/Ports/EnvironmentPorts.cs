@@ -19,6 +19,12 @@ public interface IProfileEnvironmentClientFactory
     IEnvironmentClient CreateClient(EnvironmentResolutionContext context);
 }
 
+/// <summary>Observes captured product coordinates before resolution, without constructing clients or acquiring credentials.</summary>
+public interface IEnvironmentResolutionContextObserver
+{
+    void ObserveContext(EnvironmentResolutionContext context);
+}
+
 /// <summary>Durable ownership, independent of display metadata and profile mutation revisions.</summary>
 public sealed record EnvironmentSelectionOwner(
     string ProfileId,

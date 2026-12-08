@@ -169,8 +169,10 @@ collection policy remain ahead of cache use; cached data cannot enable sending
 for an otherwise suppressed invocation.
 
 A captured sovereign product context vetoes sending for the whole invocation,
-including inventory work during staged profile creation that fails before a
-profile or environment is committed. A later Public context cannot clear this
+including staged profile creation that fails before inventory client construction
+or before a profile or environment is committed. Capturing the product cloud/ring
+does not construct a client, acquire credentials, or enable SP discovery.
+A later Public context cannot clear this
 veto. Each resolved environment's captured profile must also agree with the
 attribution snapshot's profile ID, account, tenant, cloud, and ring. Disagreement
 suppresses the batch before cache or geography work; it never replaces the

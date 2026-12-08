@@ -65,6 +65,13 @@ public sealed class CopilotEnvironmentResolver
         await RequireDataverseAsync(await _environments.ResolveForProfileAsync(context.Profile, environmentId, cancellationToken).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
 
+    /// <summary>Resolves an additional target using matching local coordinates and the already captured profile.</summary>
+    public async Task<CopilotEnvironmentContext> ResolveForContextAsync(
+        EnvironmentResolutionContext context, string environmentId, IReadOnlyList<EnvironmentCoordinates> coordinates,
+        CancellationToken cancellationToken) =>
+        await RequireDataverseAsync(await _environments.ResolveForContextAsync(context, environmentId, coordinates, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+
     /// <summary>Resolves the explicit or the active environment from the environment inventory, so its Dataverse organization is current.</summary>
     /// <param name="environmentId">An explicit environment id, or <see langword="null"/> for the active selection.</param>
     /// <param name="cancellationToken">Cancels the resolution.</param>
