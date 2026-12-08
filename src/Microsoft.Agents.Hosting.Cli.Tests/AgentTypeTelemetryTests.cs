@@ -1279,6 +1279,7 @@ public sealed class AgentTypeTelemetryTests
             new Resolver(),
             new FixedClock(ManagedAgentFixtures.Now),
             typeof(AgentHostCli).Assembly,
+            policyTimeout: TelemetryTestBudgets.Policy,
             flushTimeout: TelemetryTestBudgets.Flush,
             transport: transport);
 

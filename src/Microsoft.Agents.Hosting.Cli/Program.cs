@@ -203,6 +203,7 @@ internal static class Program
         services.AddSingleton<CopilotSchemaName>();
         services.AddSingleton<CopilotAgentName>();
         services.AddSingleton<CopilotEnvironmentResolver>();
+        services.AddSingleton<ICommandHandler<AgentDeploymentAvailableModelsRequest, AgentDeploymentAvailableModelsResult>, AgentDeploymentAvailableModelsHandler>();
         services.AddSingleton<CopilotWorkspaceLocator>();
         services.AddSingleton<CopilotCatalogService>();
         services.AddSingleton<CopilotWorkspaceService>();
@@ -349,7 +350,8 @@ internal static class Program
                 sp.GetRequiredService<CommandTelemetryTenantObserver>(),
                 sp.GetService<TelemetryRoutingDiagnostics>(),
                 new FileTelemetryCollectorCache(options.ConfigDirectory, TimeProvider.System,
-                    sp.GetService<TelemetryRoutingDiagnostics>())));
+                    sp.GetService<TelemetryRoutingDiagnostics>()),
+                sp.GetRequiredService<EnvironmentSelectionService>()));
         services.AddSingleton(sp => new TelemetryControlService(
             sp.GetRequiredService<ITelemetryPreferenceStore>(),
             () => Environment.GetEnvironmentVariable(
@@ -373,7 +375,9 @@ internal static class Program
             typeof(Program).Assembly,
             sp.GetRequiredService<CommandTelemetryTenantObserver>(),
             sp.GetRequiredService<CommandTelemetryEnvironmentObserver>(),
-            sp.GetRequiredService<ICommandTelemetryProfileContextSource>()));
+            sp.GetRequiredService<ICommandTelemetryProfileContextSource>(),
+            profileSnapshot: CommandTelemetryProfileSnapshot.FromProfile(
+                invocation.Profile, sp.GetRequiredService<AuthSessionContext>())));
 
         await using var provider = services.BuildServiceProvider();
         var operations = provider.GetRequiredService<IAgentHostingOperations>();
