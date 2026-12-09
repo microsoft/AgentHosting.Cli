@@ -184,6 +184,7 @@ public static class ErrorCodes
         public const int DeploymentChannelConfigurationUnavailable = 14047;
         public const int DeployRecordedNowhereBeforePush = 14050;
         public const int PromoteRenamedAgent = 14051;
+        public const int CustomConnectorPushFailed = 14052;
     }
 
     /// <summary>Error identifiers for the Package area (prefix 15).</summary>

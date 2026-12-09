@@ -1194,6 +1194,28 @@ public sealed class ManagedAgentDeployServiceTests
         Assert.True(workspaces.LastPushOverwriteSharedEnvironmentVariables);
     }
 
+    [Theory]
+    [InlineData(DeploymentStages.Dev, false, false)]
+    [InlineData(DeploymentStages.Dev, true, true)]
+    [InlineData(DeploymentStages.Prod, false, true)]
+    public async Task Deploy_WhenItCreatesTheCloudAgent_LetsTheAttachAndThePushOverwriteCustomConnectorsOnlyWithOverwriteOrBeyondDev(string stage, bool overwrite, bool overwritesCustomConnectors)
+    {
+        var (workspace, store) = Registered(stage);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = false };
+        var attach = Connecting(workspaces);
+
+        var result = await Create(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = stage, Overwrite = overwrite },
+            CancellationToken.None);
+
+        Assert.True(result.TargetAgentCreated);
+        Assert.True(workspaces.LastPushOverwrite);
+        Assert.Equal(overwritesCustomConnectors, attach.LastCommand!.OverwriteCustomConnectors);
+        Assert.Equal(overwritesCustomConnectors, workspaces.LastPushOverwriteCustomConnectors);
+    }
+
     [Fact]
     public async Task Deploy_WhenThePushRefusesToOverwriteSharedEnvironmentVariables_ReportsThatRefusalUnwrapped()
     {

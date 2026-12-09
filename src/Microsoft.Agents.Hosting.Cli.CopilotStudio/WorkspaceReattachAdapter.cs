@@ -97,8 +97,7 @@ public sealed class WorkspaceReattachAdapter : ICopilotWorkspaceAttachPort
                 _synchronizer.ClearComponentSyncBaselines(workspaceFolder);
             }
 
-            var pushedConnectors = await _synchronizer.PushCustomConnectorsAsync(workspaceFolder, _dataverseClient, cancellationToken, overwriteRemoteChanges: true).ConfigureAwait(false);
-            refusals.AddRange(pushedConnectors.FailureReasons);
+            var pushedConnectors = await _synchronizer.PushCustomConnectorsAsync(workspaceFolder, _dataverseClient, cancellationToken, overwriteRemoteChanges: command.OverwriteCustomConnectors).ConfigureAwait(false);
 
             var provisionedReferences = await DeclaredConnectionReferences.ProvisionAsync(
                 command.ProjectDirectory, _synchronizer, _dataverseClient,

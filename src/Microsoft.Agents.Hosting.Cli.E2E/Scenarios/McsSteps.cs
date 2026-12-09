@@ -43,11 +43,21 @@ public static class McsSteps
         return result;
     }
 
-    /// <summary>Creates a deployment slot pointing at an environment.</summary>
-    public static Task<MsagentResult> CreateSlotAsync(ScenarioContext context, Workspace workspace, string deploymentName, string environmentId, string deploymentType = "dev", params string[] extraArguments) =>
-        context.Msagent.RunAsync(
-            ["deployment", "create", "--deployment-name", deploymentName, "--deployment-type", deploymentType, "--environment-id", environmentId, "--json", "--non-interactive", .. extraArguments],
-            workspace.ProjectDirectory);
+    /// <summary>Creates a deployment slot pointing at an environment, recording the custom connectors the workspace may then deploy there.</summary>
+    public static async Task<MsagentResult> CreateSlotAsync(ScenarioContext context, Workspace workspace, string deploymentName, string environmentId, string deploymentType = "dev", params string[] extraArguments)
+    {
+        var created = await context.Msagent.RunAsync(["deployment", "create", "--deployment-name", deploymentName, "--deployment-type", deploymentType, "--environment-id", environmentId, "--json", "--non-interactive", .. extraArguments], workspace.ProjectDirectory).ConfigureAwait(false);
+
+        if (created.ExitCode == 0)
+        {
+            foreach (var connectorId in workspace.ConnectorIds)
+            {
+                context.Ledger.RecordFixtureConnector(connectorId, environmentId, workspace.SchemaName, context.ScenarioId);
+            }
+        }
+
+        return created;
+    }
 
     /// <summary>Deploys, records the created agent, and returns the parsed result.</summary>
     public static async Task<ManagedAgentDeployResult> DeployAsync(ScenarioContext context, Workspace workspace, string deploymentName, params string[] extraArguments)

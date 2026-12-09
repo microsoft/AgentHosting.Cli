@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
@@ -21,6 +22,9 @@ public static partial class McsCopyScenarios
     private const string AgentA1Folder = "Agent A1 This is long name as possible 123";
     private const string LongNameFiller = "Weather Assistant For The Whole Pacific Northwest With Extended Forecasts And Severe Alerts";
     private const int ConnectorDisplayNameLimit = 30;
+    private const string ConnectorsFolder = "connectors";
+    private const string ConnectorMetadataFile = "metadata.yml";
+    private const string ConnectorDefinitionFile = "openapidefinition.json";
     private const string AgentNamePlaceholder = "{agent-name}";
 
     private static readonly ScenarioBuilder Builder = new("mcs-copy");
@@ -618,6 +622,54 @@ public static partial class McsCopyScenarios
             await CopySteps.AssertSourceIntactAsync(context, seed).ConfigureAwait(false);
         });
 
+        yield return Builder.Make("MC-105", "a custom connector edited in a clone of a deployed copy deploys in place without --overwrite, and the copy's stale edit is then refused on a dev redeploy until --overwrite", Classic, SafetyTier.Creating, timeout: Long, run: async context =>
+        {
+            var seed = await CopySteps.FixtureSeedAsync(context, SessionAgentKind.FixtureClassic).ConfigureAwait(false);
+            await CopySteps.BaselineAsync(context, seed).ConfigureAwait(false);
+
+            var (copy, deployed) = await CopySteps.DeployedAsync(context, CopySteps.CloudSource(seed), "connector").ConfigureAwait(false);
+            var (cloneDirectory, clone) = await McsSteps.ClonedAsync(context, CopySteps.CloudAgentId(deployed), copy.EnvironmentId, "connector-clone").ConfigureAwait(false);
+            var cloneMarker = $"MC-105 clone edit {context.RunSuffix}";
+            EditConnectorDefinition(cloneDirectory, cloneMarker);
+
+            var cloneDeploy = await McsSteps.RawDeployAsync(context, McsSteps.CreatedWorkspace(context.ScenarioId, cloneDirectory, clone, string.Empty), HomeDeploymentRegistrar.DeploymentName, "--agent-name", clone.DisplayName).ConfigureAwait(false);
+            context.Assert.ExitZero(cloneDeploy, "the clone's dev deploy without --overwrite");
+            var clonePushed = cloneDeploy.Json<ManagedAgentDeployResult>();
+            context.Assert.True(clonePushed.Action == "push" && clonePushed.PushedItemCount == 1 && clonePushed.AuxiliaryChangeCount == 0, $"the clone's deploy pushes its edited custom connector as its one item and sends no workflow ({clonePushed.Action}, {clonePushed.PushedItemCount} pushed, {clonePushed.AuxiliaryChangeCount} workflow(s) sent, {clonePushed.PushedComponentCount} component(s))");
+            await AssertConnectorEditedInPlaceAsync(context, copy, CopySteps.CloudAgentId(deployed), "connector-clone-edited", cloneMarker).ConfigureAwait(false);
+
+            var copyMarker = $"MC-105 copy edit {context.RunSuffix}";
+            EditConnectorDefinition(copy.WorkspaceDirectory, copyMarker);
+            RefusedAs(context, await CopySteps.RawDeployAsync(context, copy).ConfigureAwait(false), "push-conflicts-require-pull", ErrorCodes.CopilotStudio.PushConflictsRequirePull, "msagent agent pull", "a dev redeploy without --overwrite from the stale copy is refused until it takes the clone's connector change");
+            context.Assert.NoDifferences(await MarkedConnectorDefinitionsAsync(context, copy, CopySteps.CloudAgentId(deployed), "connector-refused", copyMarker).ConfigureAwait(false), "the refused redeploy sent nothing to the copy's custom connector");
+
+            await CopySteps.AssertRedeployedAsync(context, copy, deployed, await CopySteps.DeployAsync(context, copy, "--overwrite").ConfigureAwait(false)).ConfigureAwait(false);
+            await AssertConnectorEditedInPlaceAsync(context, copy, CopySteps.CloudAgentId(deployed), "connector-copy-edited", copyMarker).ConfigureAwait(false);
+            await CopySteps.AssertSourceIntactAsync(context, seed).ConfigureAwait(false);
+        });
+
+        yield return Builder.Make("MC-106", "a dev deploy that recreates a deleted copy's agent refuses to update the copy's existing custom connector without --overwrite and updates it in place with it", Classic, SafetyTier.Creating, timeout: Long, run: async context =>
+        {
+            var seed = await CopySteps.FixtureSeedAsync(context, SessionAgentKind.FixtureClassic).ConfigureAwait(false);
+            await CopySteps.BaselineAsync(context, seed).ConfigureAwait(false);
+
+            var (copy, deployed) = await CopySteps.DeployedAsync(context, CopySteps.CloudSource(seed), "connector-recreated").ConfigureAwait(false);
+            context.Assert.ExitZero(await McsSteps.DeleteDeploymentAsync(context, CopySteps.WorkspaceOf(context, copy), CopySteps.DeploymentName, deleteCloudAgent: true).ConfigureAwait(false), "deployment delete --delete-deployed-mcs-agent");
+            await CopySteps.AssertAgentGoneAsync(context, copy, CopySteps.CloudAgentId(deployed), "the copy's agent is gone").ConfigureAwait(false);
+            context.Assert.ExitZero(await CopySteps.CreateDeploymentAsync(context, copy).ConfigureAwait(false), "deployment create again");
+            var marker = $"MC-106 connector edit {context.RunSuffix}";
+            EditConnectorDefinition(copy.WorkspaceDirectory, marker);
+
+            RefusedAs(context, await CopySteps.RawDeployAsync(context, copy).ConfigureAwait(false), "custom-connector-push-failed", ErrorCodes.Deployment.CustomConnectorPushFailed, "overwrite the cloud copy", "a dev deploy that recreates the agent leaves the existing custom connector alone", ExitCodes.Failure);
+            var recreated = CopySteps.Registry(copy.ConfigPath).ManagedAgents.Single(agent => string.Equals(agent.AgentId, copy.AgentId, StringComparison.OrdinalIgnoreCase)).McsAgentId ?? throw new E2EException($"The refused deploy of {copy.DisplayName} recorded no cloud agent.");
+            context.Assert.False(string.Equals(recreated, CopySteps.CloudAgentId(deployed), StringComparison.OrdinalIgnoreCase), "the refused deploy recreated the copy's agent");
+            context.Assert.NoDifferences(await MarkedConnectorDefinitionsAsync(context, copy, recreated, "connector-refused", marker).ConfigureAwait(false), "the refused deploy sent nothing to the copy's existing custom connector");
+
+            context.Assert.Equal(recreated, (await CopySteps.DeployAsync(context, copy, "--overwrite").ConfigureAwait(false)).TargetMcsAgentId, "the redeploy with --overwrite targets the recreated agent");
+            await AssertConnectorEditedInPlaceAsync(context, copy, recreated, "connector-edited", marker).ConfigureAwait(false);
+            await CopySteps.AssertSourceIntactAsync(context, seed).ConfigureAwait(false);
+        });
+
         yield return Builder.Make("MC-42", "--publish on the first deploy publishes the agent or workflow copy and leaves the source alone", CliAndWorkflow, SafetyTier.Creating, timeout: Long, run: async context =>
         {
             var seed = await CopySteps.FixtureSeedAsync(context, SessionAgentKind.FixtureCli).ConfigureAwait(false);
@@ -1147,7 +1199,25 @@ public static partial class McsCopyScenarios
         return (copy, CopySteps.SeedOf(label, copy, deployed));
     }
 
-    private static IReadOnlyList<string> ConnectorProperties(string directory, string property) => [.. Directory.EnumerateFiles(directory, "metadata.yml", SearchOption.AllDirectories).Where(path => string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))), "connectors", StringComparison.OrdinalIgnoreCase)).Select(path => ConnectorProperty(path, property))];
+    private static IReadOnlyList<string> ConnectorProperties(string directory, string property) => [.. ConnectorFiles(directory, ConnectorMetadataFile).Select(path => ConnectorProperty(path, property))];
+
+    private static IEnumerable<string> ConnectorFiles(string directory, string fileName) => Directory.EnumerateFiles(directory, fileName, SearchOption.AllDirectories).Where(path => string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))), ConnectorsFolder, StringComparison.OrdinalIgnoreCase));
+
+    private static void EditConnectorDefinition(string directory, string marker)
+    {
+        var definition = ConnectorFiles(directory, ConnectorDefinitionFile).Order(StringComparer.Ordinal).First();
+        var openApi = JsonNode.Parse(File.ReadAllText(definition)) ?? throw new E2EException($"{definition} holds no OpenAPI definition.");
+        openApi["info"]!["description"] = marker;
+        File.WriteAllText(definition, openApi.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static async Task<IReadOnlyList<string>> MarkedConnectorDefinitionsAsync(ScenarioContext context, ManagedAgentCopyResult copy, string cloudAgentId, string label, string marker) => [.. ConnectorFiles(await CopySteps.CloneAsync(context, cloudAgentId, copy.EnvironmentId, label).ConfigureAwait(false), ConnectorDefinitionFile).Where(path => File.ReadAllText(path).Contains(marker, StringComparison.Ordinal))];
+
+    private static async Task AssertConnectorEditedInPlaceAsync(ScenarioContext context, ManagedAgentCopyResult copy, string cloudAgentId, string label, string marker)
+    {
+        var edited = await MarkedConnectorDefinitionsAsync(context, copy, cloudAgentId, label, marker).ConfigureAwait(false);
+        context.Assert.True(edited.Count == 1 && CopySteps.OwnedIdentities(copy, CopyIdentityKinds.Connector).Any(connectorId => edited[0].Contains(connectorId, StringComparison.OrdinalIgnoreCase)), "the deploy updated the copy's own custom connector in place with the edit");
+    }
 
     private static string ConnectorProperty(string metadataPath, string property)
     {
@@ -1227,9 +1297,9 @@ public static partial class McsCopyScenarios
         context.Assert.NoDifferences([.. copy.Identities.Select(identity => identity.Destination).Intersect(source.Identities.Select(identity => identity.Destination), StringComparer.OrdinalIgnoreCase)], $"{copy.DisplayName} reuses no identity of {source.DisplayName}");
     }
 
-    private static void RefusedAs(ScenarioContext context, MsagentResult result, string errorKind, int errorCode, string fragment, string check)
+    private static void RefusedAs(ScenarioContext context, MsagentResult result, string errorKind, int errorCode, string fragment, string check, int exitCode = CopySteps.Usage)
     {
-        context.Assert.Refused(result, CopySteps.Usage, fragment, check);
+        context.Assert.Refused(result, exitCode, fragment, check);
         context.Assert.True(result.JsonElement() is { ValueKind: JsonValueKind.Object } envelope && envelope.TryGetProperty("errorKind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == errorKind && envelope.TryGetProperty("errorCode", out var code) && code.TryGetInt32(out var value) && value == errorCode, $"{check}: refused as {errorKind} ({errorCode})");
     }
 
