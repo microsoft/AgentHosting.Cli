@@ -26,6 +26,8 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public int GetAgentCalls { get; private set; }
 
+    public List<CopilotEnvironmentContext> GetAgentEnvironments { get; } = [];
+
     public int DeleteCalls { get; private set; }
 
     public int CreateCalls { get; private set; }
@@ -43,6 +45,10 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
     public bool IsManagedReturns { get; init; }
 
     public List<string> ResolvedValues { get; } = [];
+
+    public List<CopilotEnvironmentContext> ResolvedEnvironments { get; } = [];
+
+    public List<CopilotEnvironmentContext> DeletedEnvironments { get; } = [];
 
     public Dictionary<string, List<CopilotAgentSummary>> AgentsByEnvironment { get; } = [];
 
@@ -89,6 +95,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
     public Task<string?> ResolveAgentIdAsync(CopilotEnvironmentContext environment, string botIdOrSchemaName, CancellationToken cancellationToken)
     {
         ResolvedValues.Add(botIdOrSchemaName);
+        ResolvedEnvironments.Add(environment);
         return Task.FromResult(ResolveReturns);
     }
 
@@ -96,6 +103,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public Task<CopilotAgentSummary> GetAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
+        GetAgentEnvironments.Add(environment);
         GetAgentCalls++;
 
         if (GetAgentThrows is not null)
@@ -109,6 +117,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public Task DeleteAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
+        DeletedEnvironments.Add(environment);
         DeleteCalls++;
 
         if (DeleteThrows is not null)
@@ -132,10 +141,12 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
         Task.FromResult(PublishedOnSequence.Count > 0 ? PublishedOnSequence.Dequeue() : PublishedOn);
 
     public Queue<Exception> PublishThrowsSequence { get; } = new();
+    public List<CopilotEnvironmentContext> PublishedTargets { get; } = [];
 
     public Task PublishAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
         PublishCalls++;
+        PublishedTargets.Add(environment);
 
         return PublishThrowsSequence.Count > 0 ? Task.FromException(PublishThrowsSequence.Dequeue()) : Task.CompletedTask;
     }
@@ -461,6 +472,21 @@ internal sealed class WorkspaceFileAccessorFactory : IFileAccessorFactory
     }
 }
 
+internal sealed class RecordingEnvironmentIdentity : ICopilotEnvironmentIdentityPort
+{
+    public List<CopilotEnvironmentContext> Targets { get; } = [];
+    public Exception? Failure { get; init; }
+    public Action<CopilotEnvironmentContext>? OnVerify { get; init; }
+
+    public Task VerifyAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Targets.Add(environment);
+        OnVerify?.Invoke(environment);
+        return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
+    }
+}
+
 internal static class CopilotTestFixtures
 {
     public const string DataverseOrganization = "https://contoso.crm.dynamics.com/";
@@ -474,7 +500,7 @@ internal static class CopilotTestFixtures
 
         service.SelectAsync("env-1", CancellationToken.None).GetAwaiter().GetResult();
 
-        return new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public));
+        return new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new RecordingEnvironmentIdentity());
     }
 
     public static CopilotChange Change(string schemaName, string kind = "updated", string componentType = "topic") =>

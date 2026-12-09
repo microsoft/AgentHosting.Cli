@@ -59,6 +59,7 @@ public sealed class AgentDeploymentConnectionService
         var target = await _targets.ResolveAsync(request, "msagent deployment connection update", cancellationToken).ConfigureAwait(false);
         var environment = target.Environment;
         environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
+        environment = await _targets.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
         target = target with { Environment = environment };
         var workspaceDirectory = target.WorkspaceDirectory;
         using var overlay = _targets.OverlayForEnvironment(target.WorkspaceStandsForEnvironment);

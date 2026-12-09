@@ -51,6 +51,7 @@ public sealed class AgentDeploymentConnectionRemoveService
         }
 
         var target = await _targets.ResolveAsync(request, request.EnvironmentId, Verb, cancellationToken, changesDeclaredReferences: logicalName is not null).ConfigureAwait(false);
+        target = target with { Environment = await _targets.VerifyForWriteAsync(target.Environment, cancellationToken).ConfigureAwait(false) };
         using var overlay = _targets.OverlayForEnvironment(target.WorkspaceStandsForEnvironment);
         var snapshot = await ReadWorkspaceAsync(request, target, connectionId, logicalName, cancellationToken).ConfigureAwait(false);
         var deletion = connectionId is null ? default((string ConnectorId, string ConnectionId)?) : await PlanDeletionAsync(request, target, snapshot, connectionId, logicalName, cancellationToken).ConfigureAwait(false);

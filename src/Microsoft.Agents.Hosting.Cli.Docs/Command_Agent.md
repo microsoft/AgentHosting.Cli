@@ -30,6 +30,12 @@ Options and behaviors labeled **MCS-specific** apply to Microsoft Copilot Studio
 (`MCSAgent`) or standalone Power Automate cloud flows (`MCSWorkflow`), as noted per command.
 Sharing and evaluation apply to `MCSAgent` only, not standalone workflows.
 
+For application profiles, see the authoritative [SP support matrix](Command_Auth.md#service-principal-support).
+MCS/workflow init, local show, pull, local/remote copy, and deploy/publish
+are supported with matching existing coordinates. Explicit create/clone, delete, and sharing
+remain user-only; `agent list` is unavailable to SP for every scope and agent type. Copy/deploy-created agents are
+allowed. This does not enable AMS-specific SP routes.
+
 ### Project and record selectors
 
 Unless a command says otherwise, an omitted project directory discovers the nearest enclosing
@@ -302,6 +308,11 @@ one exists. Neither route creates a deployment.
 
 ## `msagent agent list`
 
+Requires a user authentication profile for every scope and agent type. Service-principal
+profiles are rejected with [12019](ErrorCodes/12019.md), "This operation requires a user authentication profile",
+before credential acquisition or service calls, even when an explicit
+environment ID and matching existing coordinates are available.
+
 Lists cloud MCS agents in an environment or across the tenant, or standalone workflows when
 `--agent-type MCSWorkflow` is supplied. Local-only projects that have never reached the service
 are not listed. With `--agent-type CodeAgent` (**Gated**), it lists the code agents of an AMS home
@@ -460,6 +471,11 @@ home environment and schema name. If its workspace is gone, only the records are
 standalone workflow, an omitted deployment uses its home environment; an explicit deployment
 selects that environment's copy of the workflow.
 
+Remote MCS agent and standalone workflow deletion requires a user authentication profile.
+Service-principal profiles are rejected before remote lookup, even with matching saved coordinates.
+The captured destination is verified before lookup and reused through confirmation and deletion.
+Local-only cleanup when an MCSAgent's workspace is gone does not require remote access.
+
 Before deleting, the command lists everything it will delete, including each resource `--all-resources`
 selects, and asks the operator to type the managed record's display name. Global `--non-interactive`
 supplies consent; there is no command-specific `--force`. A mismatch reports `name-mismatch`, and
@@ -597,11 +613,15 @@ connection references are not bound, the way any agent's deploy does; run
 
 A copied standalone workflow deploys like any other workflow. Its first deploy creates the flow in the
 deployment's environment as a draft, declares its own connection references unbound, and writes the
-copy's `.mcs` cache from what the environment returns. With `--publish`, the deploy binds each unbound
+copy's `.mcs` cache from what the environment returns. For user profiles, with `--publish` the deploy binds each unbound
 reference to a connected connection the signed-in user owns, the first by connection ID when the user
 owns several, and turns the flow on once all its references are bound. A reference no such connection
 fits stays unbound: bind it with `msagent deployment connection update` and deploy again with
 `--publish`.
+
+SP preserves pre-bound references without user-owned connection auto-selection or browser consent.
+An unbound copied workflow needs approved user setup; denied catalog/activation or unresolved
+readiness remains a warning/blocker or partial deployment, and does not permit publication.
 
 ## `msagent agent share` - MCS-specific
 

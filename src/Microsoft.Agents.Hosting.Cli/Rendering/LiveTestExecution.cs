@@ -288,6 +288,9 @@ public sealed class LiveTestExecution : ILiveTestStreamingResult, IStreamingFail
             return new("failed", targetFailure.ExitCode, targetFailure.ErrorKind ?? "invalid-configuration",
                 targetFailure.Message,
                 targetFailure.Remediation ?? "Check the agent, deployment, schema, environment, and tenant options.");
+        if (failure is UsageException usage)
+            return new("failed", usage.ExitCode, "invalid-configuration", usage.Message,
+                "Check the selected authentication profile, cloud, ring, and command options.");
         if (failure is ManagedAgentException)
             return new("failed", 2, "invalid-configuration", "The local agent configuration could not be read.",
                 "Check --project and the managed-agent configuration.");
@@ -295,23 +298,23 @@ public sealed class LiveTestExecution : ILiveTestStreamingResult, IStreamingFail
             return new("failed", 2, "identity-mismatch", "The authenticated identity does not match the selected destination.",
                 "Select the intended account and tenant, then invoke the command again.");
         if (failure is NotSignedInException or InteractionRequiredException)
-            return new("failed", 3, "authentication-required", "A selected signed-in user is required.",
-                "Run `msagent auth create` for the intended account and cloud; allow consent or remove --non-interactive.");
+            return new("failed", 3, "authentication-required", "Authentication is required for the selected profile.",
+                "Select the intended profile. For a user, allow interactive sign-in or consent; for an application, check its credentials and application permissions.");
         if (failure is CacheProtectionUnavailableException storage)
             return new("failed", 1, "credential-storage-unavailable", storage.Message,
                 storage.Remediation ?? "Restore access to the platform credential storage; see error 12006.");
         if (failure is AuthenticationException)
-            return new("failed", 1, "authentication-failed", "Delegated authentication failed.",
-                "Check the selected account, public-client registration, and delegated consent.");
+            return new("failed", 1, "authentication-failed", "Authentication failed for the selected profile.",
+                "Check the profile and tenant. For a user, check client registration and delegated consent; for an application, check credentials and application permissions.");
         if (failure is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden })
-            return new("failed", 1, "authorization-failed", "The service rejected delegated access.",
-                "Check agent sharing and delegated Copilot Studio permissions before retrying.");
+            return new("failed", 1, "authorization-failed", "The service rejected access.",
+                "Check agent access and Copilot Studio permissions for the selected principal: delegated permissions for a user, application permissions for an application.");
         if (failure is JsonException or FormatException or McsLiveTestProtocolException)
             return new("failed", 1, "protocol-error", "The service returned an invalid response.",
                 "Check the published agent response.");
         if (failure is McsLiveTestTokenException)
-            return new("failed", 1, "authentication-failed", "Delegated authentication failed.",
-                "Check the selected account and delegated consent.");
+            return new("failed", 1, "authentication-failed", "Authentication failed for the selected profile.",
+                "Check the profile and tenant. For a user, check client registration and delegated consent; for an application, check credentials and application permissions.");
         if (failure is HttpRequestException or IOException or OperationCanceledException)
             return new("failed", 1, "transport-error", "The service connection failed.",
                 "Check the destination before retrying; a delivered query may have caused remote actions.");

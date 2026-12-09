@@ -50,15 +50,17 @@ public sealed class SyncHttpBoundaryTests
         Assert.Equal(string.Empty, output.ToString());
     }
 
-    [Fact]
-    public async Task DefaultSdkComponentPathRejectsRedirectWithoutFollowingIt()
+    [Theory]
+    [InlineData(AuthPrincipalType.User)]
+    [InlineData(AuthPrincipalType.ServicePrincipal)]
+    public async Task DefaultSdkComponentPathRejectsRedirectWithoutFollowingIt(AuthPrincipalType mode)
     {
         var credentials = new ProfileSyncResourceTests.Credentials();
         var legacy = new RecordingTokenProvider();
         var transport = new Transport(HttpStatusCode.Redirect);
         var hostFactory = new HostFactory(transport);
         using var services = Services(credentials, legacy, transport, hostFactory);
-        var environment = Environment();
+        var environment = Environment(mode: mode);
         using var scope = DataverseOperationScope.Push(new(environment.DataverseOrganization, Tenant, environment.Context));
         var sdk = services.GetRequiredService<IIslandControlPlaneService>();
 
@@ -78,7 +80,7 @@ public sealed class SyncHttpBoundaryTests
         {
             Assert.Same(environment.Context!.Profile, acquired.Profile);
             Assert.Equal(Tenant, acquired.Tenant);
-            Assert.Equal(["https://a.crm.dynamics.com//.default"], acquired.Scopes);
+            Assert.Equal(["https://a.crm.dynamics.com" + (mode == AuthPrincipalType.User ? "//.default" : "/.default")], acquired.Scopes);
         });
         Assert.Equal(0, hostFactory.Calls);
         Assert.Empty(legacy.RequestedResources);
@@ -172,13 +174,15 @@ public sealed class SyncHttpBoundaryTests
         Assert.Equal(transport.Requests.Count, credentials.Requests.Count);
     }
 
-    [Fact]
-    public async Task ActualSdkComponentCollectionWriteIsNotReplayedWhenThrottled()
+    [Theory]
+    [InlineData(AuthPrincipalType.User)]
+    [InlineData(AuthPrincipalType.ServicePrincipal)]
+    public async Task ActualSdkComponentCollectionWriteIsNotReplayedWhenThrottled(AuthPrincipalType mode)
     {
         var credentials = new ProfileSyncResourceTests.Credentials();
         var transport = new Transport(HttpStatusCode.TooManyRequests);
         using var services = Services(credentials, new RecordingTokenProvider(), transport, new HostFactory(transport));
-        var environment = Environment();
+        var environment = Environment(mode: mode);
         using var scope = DataverseOperationScope.Push(new(environment.DataverseOrganization, Tenant, environment.Context));
         var sdk = services.GetRequiredService<ISyncDataverseClient>();
         sdk.SetDataverseUrl(environment.DataverseOrganization.ToString());
@@ -189,7 +193,9 @@ public sealed class SyncHttpBoundaryTests
 
         Assert.Equal(HttpStatusCode.TooManyRequests, failure.StatusCode);
         Assert.Equal(HttpMethod.Post, Assert.Single(transport.Requests).Method);
-        Assert.Single(credentials.Requests);
+        var acquired = Assert.Single(credentials.Requests);
+        Assert.Same(environment.Context!.Profile, acquired.Profile);
+        Assert.Equal(["https://a.crm.dynamics.com" + (mode == AuthPrincipalType.User ? "//.default" : "/.default")], acquired.Scopes);
     }
 
     [Theory]

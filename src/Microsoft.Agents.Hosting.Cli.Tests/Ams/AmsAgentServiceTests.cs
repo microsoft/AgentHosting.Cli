@@ -1,4 +1,5 @@
 using Microsoft.Agents.Hosting.Cli.Core.Ams;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
@@ -10,6 +11,28 @@ namespace Microsoft.Agents.Hosting.Cli.Tests.Ams;
 public sealed class AmsAgentServiceTests
 {
     private static readonly AgentDeployException ListUnavailable = AgentDeployException.ServiceRejected("unavailable", ExitCodes.Failure, AmsRefusals.LifecycleUnavailableKind, "ask");
+
+    [Fact]
+    public async Task List_ServicePrincipalIsRejectedBeforeInventoryOrTransport()
+    {
+        var profiles = InMemoryAuthProfileStore.SignedIn("app", EnvironmentFixtures.ContosoTenant);
+        var profile = (await profiles.GetActiveProfileAsync(default))!;
+        await profiles.UpsertAsync(profile with { PrincipalType = AuthPrincipalType.ServicePrincipal }, default);
+        var inventory = new FakeEnvironmentClient(EnvironmentFixtures.Environment(HomeEnvironment));
+        var environments = EnvironmentFixtures.Service(inventory, new InMemoryEnvironmentSelectionStore(), profiles);
+        var agents = new FakeAmsAgentTransport();
+        var service = new AmsAgentService(new AmsAddressResolver(AmsTargetFixtures.Targets(), environments,
+            agents, new FakeAmsDeploymentTransport()), agents, agents, new ScriptedConfirmationPrompt());
+
+        var failure = await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => service.ListAsync(
+            new AgentAmsListRequest { EnvironmentId = HomeEnvironment }, default));
+
+        Assert.Equal(ErrorCodes.Authentication.UserPrincipalRequired, failure.ErrorCode);
+        Assert.Equal("This operation requires a user authentication profile", failure.Message);
+        Assert.Equal(ExitCodes.Usage, failure.ExitCode);
+        Assert.Equal(0, inventory.ListCalls);
+        Assert.Empty(agents.Calls);
+    }
 
     [Fact]
     public async Task List_ShowsOnlyTheCodeAgentsOfTheActiveEnvironment()

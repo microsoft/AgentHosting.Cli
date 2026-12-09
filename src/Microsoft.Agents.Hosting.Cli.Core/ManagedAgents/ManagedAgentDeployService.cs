@@ -88,14 +88,16 @@ public sealed class ManagedAgentDeployService
         var agent = ManagedAgentResolver.RequireMcsAgent(owner, "msagent agent deploy");
         var stage = deployment.RequireStage();
         _resolver.ObserveDeployment(new() { DeploymentType = stage });
-        var target = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
-        target = await _principals.BindUserAsync(target, cancellationToken).ConfigureAwait(false);
-        var deployedBy = await _principals.ResolveAsync(target, cancellationToken).ConfigureAwait(false);
+        var workspaceDirectory = _resolver.ResolveAgentWorkspaceDirectory(projectDirectory, agent);
+        var workspace = await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false);
+        var target = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment),
+            McsDeploymentFields.Coordinates(deployment, workspace), cancellationToken).ConfigureAwait(false);
+        target = await _principals.BindActorAsync(target, cancellationToken).ConfigureAwait(false);
+        var deployedBy = await _principals.ResolveActorAsync(target, cancellationToken).ConfigureAwait(false);
 
         var notices = new List<string>();
         var blockers = new List<string>();
         var componentWarnings = new List<string>();
-        var workspaceDirectory = _resolver.ResolveAgentWorkspaceDirectory(projectDirectory, agent);
         var identity = _projectIdentities.Require(workspaceDirectory, agent.AgentId);
 
         if (identity.AuthoringMode == CopilotAuthoringModes.CliCopilot)
@@ -105,7 +107,7 @@ public sealed class ManagedAgentDeployService
 
         var schemaName = string.IsNullOrWhiteSpace(request.SchemaName) ? identity.SchemaName : request.SchemaName.Trim();
         _resolver.ObserveMcsAgentSchemaName(schemaName);
-        var workspace = await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false);
+        target = await _environmentResolver.VerifyForWriteAsync(target, cancellationToken).ConfigureAwait(false);
         var action = ChooseAction(workspace, target.EnvironmentId);
 
         if (action == "push")
@@ -436,7 +438,7 @@ public sealed class ManagedAgentDeployService
             _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Unknown });
             var published = await _catalogService.PublishAsync(
                 new CopilotPublishRequest { Bot = targetAgentId, Environment = target.EnvironmentId, Force = true },
-                cancellationToken).ConfigureAwait(false);
+                target, cancellationToken).ConfigureAwait(false);
 
             _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Succeeded });
             return result with { Published = true, PublishedOn = published.PublishedOn };

@@ -107,6 +107,9 @@ public static class PrincipalObjectTypes
 {
     /// <summary>A signed-in user.</summary>
     public const string User = "User";
+
+    /// <summary>An application's tenant-local service principal.</summary>
+    public const string ServicePrincipal = "ServicePrincipal";
 }
 
 /// <summary>What created a managed-agent record.</summary>

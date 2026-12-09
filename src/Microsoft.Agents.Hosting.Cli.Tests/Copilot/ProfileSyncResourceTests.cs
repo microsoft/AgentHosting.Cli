@@ -533,6 +533,38 @@ public sealed class ProfileSyncResourceTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServicePrincipalCatalogUsesPinnedClientWithCapturedToken(bool connectors)
+    {
+        var credentials = new Credentials();
+        var legacy = new RecordingTokenProvider();
+        using var handler = new TokenHandler();
+        using var http = new HttpClient(handler);
+        using var accessor = new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider(), () => handler);
+        var sdk = new RecordingConnectionReferenceClient();
+        var adapter = new SyncConnectionAdapter(new RecordingConnectionManagementService(),
+            new RecordingWorkflowActivationService(), new RecordingWorkspaceSynchronizer(), sdk,
+            new PowerAppsClient(http, "AgentHost.Cli.Tests"), legacy, accessor,
+            new WorkspaceFileAccessorFactory(), new DataverseWebApiClient(sdk, accessor),
+            CoreServicesClusterCategory.Prod, credentials);
+        var environment = Environment(mode: AuthPrincipalType.ServicePrincipal, method: AuthCredentialMethod.ClientSecret);
+
+        if (connectors)
+            Assert.Empty(await adapter.ListConnectorsAsync(environment, default));
+        else
+            Assert.Empty(await adapter.ListConnectionsAsync(environment, "shared_teams", default));
+
+        var acquired = Assert.Single(credentials.Requests);
+        Assert.Same(environment.Context!.Profile, acquired.Profile);
+        Assert.Equal(["https://api.bap.microsoft.com/.default"], acquired.Scopes);
+        var sent = Assert.Single(handler.Requests);
+        Assert.Equal("api.powerapps.com", sent.Host);
+        Assert.Equal("profile-a", sent.Token);
+        Assert.Empty(legacy.RequestedResources);
+    }
+
+    [Theory]
     [InlineData(AuthCredentialMethod.Browser, "https://a.crm.dynamics.com")]
     [InlineData(AuthCredentialMethod.ClientSecret, "https://a.crm.dynamics.com")]
     [InlineData(AuthCredentialMethod.DefaultAzureCredential, "https://a.crm.dynamics.com")]
@@ -653,7 +685,8 @@ public sealed class ProfileSyncResourceTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Enqueue((request.RequestUri!.Host, request.Headers.Authorization?.Parameter));
-            var body = request.RequestUri.AbsolutePath.Contains("makerevaluations", StringComparison.Ordinal) ? "[]"
+            var body = request.RequestUri.Host == "api.powerapps.com" ? """{"value":[]}"""
+                : request.RequestUri.AbsolutePath.Contains("makerevaluations", StringComparison.Ordinal) ? "[]"
                 : """{"shareWithOrg":false,"storeDiscoverable":false,"enableActivitySharing":false,"targets":[]}""";
             return Task.FromResult(new HttpResponseMessage(request.Method == HttpMethod.Delete ? HttpStatusCode.NoContent : HttpStatusCode.OK)
             {
