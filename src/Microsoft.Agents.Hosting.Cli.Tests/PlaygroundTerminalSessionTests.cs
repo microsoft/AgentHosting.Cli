@@ -213,6 +213,43 @@ public sealed class PlaygroundTerminalSessionTests
     }
 
     [Fact]
+    public async Task RunAsync_HostedChildUsesConversationHandoffBudgetForResponse()
+    {
+        Task<int>? childTask = null;
+        var terminal = new PlaygroundTerminalSession(
+            pipe => childTask = PlaygroundTerminalSession.RunChildAsync(
+                pipe,
+                _ => new HoldingLauncher
+                {
+                    BeforeStart = Task.Delay(TimeSpan.FromMilliseconds(100)),
+                    ExitCode = 0,
+                },
+                CancellationToken.None,
+                startupTimeout: TimeSpan.FromMilliseconds(20),
+                conversationStartupTimeout: TimeSpan.FromSeconds(1)),
+            TimeSpan.FromSeconds(2),
+            conversationStartupTimeout: TimeSpan.FromSeconds(2));
+
+        Assert.Equal(0, await terminal.RunAsync(
+            Tool(), new PlaygroundConnection.Conversation(
+                new DeploymentChannelToken
+                {
+                    Token = "token",
+                    ConversationId = "conversation",
+                    Endpoint = "https://directline.botframework.com",
+                    ExpiresInSeconds = 3600,
+                    SiteName = "default",
+                },
+                "dl_test",
+                DateTimeOffset.UtcNow),
+            () => { },
+            CancellationToken.None));
+
+        Assert.NotNull(childTask);
+        Assert.Equal(0, await childTask.WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
     public async Task RunAsync_ReportsChildStartupFailureWithoutReportingStarted()
     {
         Task<int>? childTask = null;

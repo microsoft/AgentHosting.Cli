@@ -22,6 +22,7 @@ internal sealed class PlaygroundCommandHandler : ICommandHandler<PlaygroundReque
     private readonly Func<bool> _isInputRedirected;
     private readonly Func<bool> _isOutputRedirected;
     private readonly Action<PlaygroundTelemetryDetails> _recordTelemetry;
+    private readonly Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> _createConversation;
 
     internal PlaygroundCommandHandler(
         Func<LiveTestRequest, LiveTestDestination> resolve,
@@ -33,7 +34,8 @@ internal sealed class PlaygroundCommandHandler : ICommandHandler<PlaygroundReque
         Func<AgentHostClientAppConfiguration> clientConfiguration,
         Func<bool> isInputRedirected,
         Func<bool> isOutputRedirected,
-        Action<PlaygroundTelemetryDetails> recordTelemetry)
+        Action<PlaygroundTelemetryDetails> recordTelemetry,
+        Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> createConversation)
     {
         _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
         _discover = discover ?? throw new ArgumentNullException(nameof(discover));
@@ -45,6 +47,7 @@ internal sealed class PlaygroundCommandHandler : ICommandHandler<PlaygroundReque
         _isInputRedirected = isInputRedirected ?? throw new ArgumentNullException(nameof(isInputRedirected));
         _isOutputRedirected = isOutputRedirected ?? throw new ArgumentNullException(nameof(isOutputRedirected));
         _recordTelemetry = recordTelemetry ?? throw new ArgumentNullException(nameof(recordTelemetry));
+        _createConversation = createConversation ?? throw new ArgumentNullException(nameof(createConversation));
     }
 
     public Task<ILiveTestStreamingResult> HandleAsync(
@@ -62,5 +65,6 @@ internal sealed class PlaygroundCommandHandler : ICommandHandler<PlaygroundReque
                 _clientConfiguration,
                 _isInputRedirected,
                 _isOutputRedirected,
-                _recordTelemetry));
+                _recordTelemetry,
+                _createConversation));
 }

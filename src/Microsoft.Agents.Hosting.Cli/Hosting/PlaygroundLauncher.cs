@@ -15,6 +15,9 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
     public static readonly TimeSpan ShutdownGracePeriod = TimeSpan.FromSeconds(10);
     public const string ModernConfigPathEnvironmentVariable = "M365_AGENTS_PLAYGROUND_CONFIG_PATH";
     public const string LegacyConfigPathEnvironmentVariable = "TEAMS_APP_TEST_TOOL_CONFIG_PATH";
+    internal const string DirectLineSessionPipeOption = "--directline-session-pipe";
+    internal static readonly TimeSpan ConversationHandoffTimeout = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan EarlyExitHandoffGrace = TimeSpan.FromSeconds(1);
 
     private static readonly HashSet<string> ScrubbedEnvironmentNames =
         new(StringComparer.OrdinalIgnoreCase)
@@ -30,6 +33,8 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
             "CLIENT_SECRET",
             "CONVERSATION_ID",
             "DEFAULT_CHANNEL_ID",
+            "DIRECTLINE_SESSION_PIPE",
+            "M365_AGENTS_PLAYGROUND_DIRECTLINE_SESSION_PIPE",
             "DELIVERY_MODE",
             "ENABLE_EVENTS_RECORDING",
             "ENVIRONMENT_ID",
@@ -75,6 +80,8 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
     private readonly Action<string> _deleteDirectory;
     private readonly Func<TimeSpan, Task> _delay;
     private readonly IReadOnlyDictionary<string, string>? _inheritedEnvironment;
+    private readonly TimeSpan _conversationHandoffTimeout;
+    private readonly Func<ConversationHandoffChannel, Func<byte[]>, CancellationToken, Task> _conversationDelivery;
 
     public PlaygroundLauncher(
         IPlaygroundProcessFactory? processFactory = null,
@@ -85,7 +92,9 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
             shutdownGracePeriod,
             deleteDirectory: null,
             delay: null,
-            inheritedEnvironment)
+            inheritedEnvironment,
+            conversationHandoffTimeout: null,
+            conversationDelivery: null)
     {
     }
 
@@ -94,17 +103,28 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         TimeSpan? shutdownGracePeriod,
         Action<string>? deleteDirectory,
         Func<TimeSpan, Task>? delay,
-        IReadOnlyDictionary<string, string>? inheritedEnvironment = null)
+        IReadOnlyDictionary<string, string>? inheritedEnvironment = null,
+        TimeSpan? conversationHandoffTimeout = null,
+        Func<ConversationHandoffChannel, Func<byte[]>, CancellationToken, Task>? conversationDelivery = null)
     {
         _processFactory = processFactory ?? new ProcessPlaygroundProcessFactory();
         _shutdownGracePeriod = shutdownGracePeriod ?? ShutdownGracePeriod;
         _deleteDirectory = deleteDirectory ?? DeleteDirectoryIfPresent;
         _delay = delay ?? (static timeout => Task.Delay(timeout));
         _inheritedEnvironment = inheritedEnvironment;
+        _conversationHandoffTimeout = conversationHandoffTimeout ?? ConversationHandoffTimeout;
+        _conversationDelivery = conversationDelivery ?? (static (handoff, payload, token) =>
+            handoff.DeliverAsync(payload, token));
         if (_shutdownGracePeriod < TimeSpan.Zero ||
             _shutdownGracePeriod == Timeout.InfiniteTimeSpan)
         {
             throw new ArgumentOutOfRangeException(nameof(shutdownGracePeriod));
+        }
+
+        if (_conversationHandoffTimeout <= TimeSpan.Zero ||
+            _conversationHandoffTimeout == Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(conversationHandoffTimeout));
         }
     }
 
@@ -142,6 +162,10 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                     "The playground client id is not configured.",
                     "Configure a non-zero AgentHost public-client application id.");
             }
+        }
+        else if (connection is PlaygroundConnection.Conversation conversation)
+        {
+            PlaygroundConversationHandoff.Validate(conversation, DateTimeOffset.UtcNow);
         }
         else if (connection is not PlaygroundConnection.DirectLine)
         {
@@ -335,18 +359,28 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         IPlaygroundProcess? process = null;
+        ConversationHandoffChannel? handoff = null;
         int? exitCode = null;
         Exception? operationFailure = null;
         try
         {
             var configPath = Path.Combine(invocationDirectory, "absent-playground-config");
-            var startInfo = BuildStartInfo(
-                BuildLaunchPlan(
-                    tool,
-                    connection,
-                    inheritedEnvironment: _inheritedEnvironment,
-                    workingDirectory: invocationDirectory,
-                    configPath: configPath));
+            var plan = BuildLaunchPlan(
+                tool,
+                connection,
+                inheritedEnvironment: _inheritedEnvironment,
+                workingDirectory: invocationDirectory,
+                configPath: configPath);
+            if (connection is PlaygroundConnection.Conversation)
+            {
+                handoff = ConversationHandoffChannel.Create();
+                plan = plan with
+                {
+                    Arguments = [.. plan.Arguments, DirectLineSessionPipeOption, handoff.Locator],
+                };
+            }
+
+            var startInfo = BuildStartInfo(plan);
             try
             {
                 process = _processFactory.Start(startInfo)
@@ -364,7 +398,14 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                     "Verify the selected playground installation and try again.");
             }
 
-            // MVP readiness is successful Process.Start only; no browser/local-ready signal is claimed.
+            if (handoff is not null && connection is PlaygroundConnection.Conversation conversation)
+            {
+                await DeliverConversationAsync(process, handoff, conversation, cancellationToken).ConfigureAwait(false);
+                var delivered = handoff;
+                handoff = null;
+                delivered.Close();
+            }
+
             started();
             try
             {
@@ -382,11 +423,17 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         var processCleanupFailure = await CleanupProcessAsync(process).ConfigureAwait(false);
+        var handoffCleanupFailure = TryCloseHandoff(handoff);
         var directoryCleanupFailure = await TryCleanupInvocationDirectoryAsync(invocationDirectory)
             .ConfigureAwait(false);
         if (processCleanupFailure is not null)
         {
             throw processCleanupFailure;
+        }
+
+        if (handoffCleanupFailure is not null)
+        {
+            throw handoffCleanupFailure;
         }
 
         if (directoryCleanupFailure is not null)
@@ -400,6 +447,68 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         return exitCode ?? 0;
+    }
+
+    private async Task DeliverConversationAsync(
+        IPlaygroundProcess process,
+        ConversationHandoffChannel handoff,
+        PlaygroundConnection.Conversation conversation,
+        CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_conversationHandoffTimeout);
+        var delivery = _conversationDelivery(
+            handoff,
+            () => PlaygroundConversationHandoff.Encode(conversation, DateTimeOffset.UtcNow),
+            deadline.Token);
+        var exit = process.WaitForExitAsync(CancellationToken.None);
+        var first = await Task.WhenAny(delivery, exit).ConfigureAwait(false);
+        if (first == exit && !delivery.IsCompleted)
+        {
+            await Task.WhenAny(delivery, Task.Delay(EarlyExitHandoffGrace, cancellationToken)).ConfigureAwait(false);
+        }
+
+        if (delivery.IsCompletedSuccessfully)
+        {
+            return;
+        }
+
+        deadline.Cancel();
+        Exception? deliveryFailure = null;
+        try
+        {
+            await delivery.ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            deliveryFailure = failure;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var timedOut = first != exit &&
+                       deliveryFailure is OperationCanceledException &&
+                       !cancellationToken.IsCancellationRequested;
+        if (deliveryFailure is PlaygroundLaunchException launchFailure)
+        {
+            throw launchFailure;
+        }
+
+        if (first != exit && deliveryFailure is not null && !timedOut)
+        {
+            throw Failure(
+                PlaygroundLaunchFailureKind.StartFailed,
+                "The playground conversation handoff failed.",
+                "Verify the selected playground installation and try again.",
+                deliveryFailure);
+        }
+
+        throw Failure(
+            PlaygroundLaunchFailureKind.StartFailed,
+            first == exit
+                ? "The playground process exited before it received the conversation handoff."
+                : "The playground did not complete the conversation handoff before the startup deadline.",
+            "Review the playground output, verify the installation, and try again.",
+            first == exit ? deliveryFailure : null);
     }
 
     private static void ValidateTool(PlaygroundTool tool)
@@ -635,6 +744,24 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
         }
 
         return InvocationDirectoryCleanupFailure(lastFailure);
+    }
+
+    private static PlaygroundLaunchException? TryCloseHandoff(ConversationHandoffChannel? handoff)
+    {
+        if (handoff is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            handoff.Close();
+            return null;
+        }
+        catch (PlaygroundLaunchException failure)
+        {
+            return failure;
+        }
     }
 
     private static PlaygroundLaunchException InvocationDirectoryCleanupFailure(

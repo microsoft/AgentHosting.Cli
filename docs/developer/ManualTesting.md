@@ -168,8 +168,8 @@ URLs or attachments as trusted input.
 
 ### M365 Agents Playground test (MVP)
 
-`msagent test playground` launches the M365 Agents Playground in a new terminal window
-for the same selected agent as `test ask`. The calling terminal returns after
+`msagent test playground` launches the M365 Agents Playground in a new terminal window.
+DirectEngine targets the same selected agent as `test ask`. The calling terminal returns after
 the child confirms process startup; the new window owns the session.
 The target is `directengine` (the default) or `directline`.
 Wherever `--tenant` is accepted, `--tenant-id` and `-t` are equivalent aliases.
@@ -200,7 +200,7 @@ take precedence over caller overrides.
 
 #### Direct Line connection
 
-`msagent test playground --target directline` requires interactive input and
+Without AMS selectors, `msagent test playground --target directline` requires interactive input and
 output. It rejects `--non-interactive`, including with `--install-playground`.
 It rejects DirectEngine-only project, agent, schema, deployment, environment,
 and tenant selectors. It does not resolve local project/deployment state, sign
@@ -225,6 +225,44 @@ OAuth-card sign-in, file upload, headless interaction, and saved connections
 are unsupported. Use DirectEngine for agents requiring Microsoft sign-in.
 Wait for Connected and an enabled composer; process start is insufficient.
 
+#### AMS-hosted code-agent connection
+
+The separate AMS Direct Line route requires `AmsFeatures` and a compatible
+Playground build containing
+[OfficeDev/microsoft-365-agents-playground#1007](https://github.com/OfficeDev/microsoft-365-agents-playground/pull/1007)
+(protocol revision `dd3ed319dc9a78c164f9a357e74fa4999ba97144`).
+The generic `0.2.30` minimum is not a capability check for this interim feature.
+See the [hosted-code-agent reference](../../src/Microsoft.Agents.Hosting.Cli/agent.md#hosted-code-agents-in-playground)
+for configuration and selection rules.
+
+For an explicitly approved disposable AMS deployment with an existing Direct
+Line site, use:
+
+```text
+msagent test playground --target directline --agent-id <agent-id> --deployment-id <deployment-id> --environment-id <home-environment-id> --site <site-name>
+```
+
+The CLI obtains one token from AMS after prerequisites pass and requests a
+generated user ID. It hands the token and bound conversation/user directly to
+Playground through a private, single-use local pipe. No token, payload, or
+locator is saved. The child acknowledges startup only after handoff; this is
+not proof that Web Chat connected. There is no MCS endpoint discovery or
+Playground device-code sign-in in this route. Only the global public-cloud
+Direct Line origin is supported; regional/custom/sovereign responses fail
+without fallback.
+
+Check that no masked credential prompt appears, Web Chat reaches Connected,
+and an approved harmless message receives an agent reply. Stop the new window
+and confirm owned IPC/configuration cleanup. Do not capture tokens, activities,
+terminal transcripts, or browser/network recordings. Check cancellation and
+expiry using disposable sessions only; token issuance may already have occurred,
+and the CLI does not replay it. Non-interactive/redirected parent streams are
+accepted, but the terminal/browser workflow remains attended.
+
+Live AMS compatibility remains **pending**; offline IPC and fake-AMS tests do
+not establish service compatibility. Record the exact CLI and Playground
+revisions and approved scope when a live check is performed.
+
 #### Playground installation and options
 
 The command uses `agentsplayground` on `PATH`, backed by the global
@@ -246,7 +284,7 @@ elevation. The user's registry, proxy, and authentication settings stay intact.
 
 `--plain` suppresses CLI transient progress, not the package's new-window output.
 DirectEngine authentication may need user action even with `--non-interactive`;
-Direct Line rejects that flag. `--json` is rejected because structured Playground
+The no-selector Direct Line prompt rejects that flag. `--json` is rejected because structured Playground
 streaming is unsupported. There is no managed install store, automatic upgrade,
 retry, or transcript feature.
 
