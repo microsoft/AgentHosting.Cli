@@ -513,7 +513,10 @@ or in AMS. The result (`agent-deployment-read`) reports the target environment, 
 (`none deployed yet` before the first deploy), the requested endpoint when it differs from the deployed one
 (the next `msagent agent deploy` without `--commit-id` puts it live, switching a package deployment to it),
 the Entra identity (none yet for a `default` identity before its first deploy), and the Azure Bot Service
-instance, if any.
+instance, if any. When AMS keeps a federated identity credential for the deployment, the JSON result
+carries it as `deployment.federatedIdentityCredential`, and the text output ends with it and the
+`az ad app federated-credential create` command that adds it, as described for
+[deploying an AMS code agent](Command_Agent.md#deploying-an-ams-code-agent-gated).
 
 ## Selecting a deployment and project
 

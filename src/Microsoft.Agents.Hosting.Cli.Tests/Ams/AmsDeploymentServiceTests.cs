@@ -243,6 +243,28 @@ public sealed class AmsDeploymentServiceTests
     }
 
     [Fact]
+    public async Task Show_ADeploymentWithAStoredCredential_PrintsItWithTheCommandThatAddsIt()
+    {
+        var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() }] };
+
+        var result = await Service(new FakeAmsAgentTransport(), deployments).ShowAsync(new AgentDeploymentAmsShowRequest { AgentId = Agent, DeploymentId = Deployment }, default);
+
+        Assert.Equivalent(FederatedCredential(), result.Deployment.FederatedIdentityCredential, strict: true);
+        Assert.Equal([$"Deployment dev-proof ({Deployment})", .. result.Deployment.DetailLines(), .. FederatedCredentialSetupLines()], result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Update_ADeploymentWithAStoredCredential_KeepsItWithoutPrintingItAgain()
+    {
+        var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { FederatedIdentityCredential = FederatedCredential() }] };
+
+        var result = await Service(new FakeAmsAgentTransport(), deployments).UpdateAsync(new AgentDeploymentAmsUpdateRequest { AgentId = Agent, DeploymentId = Deployment, NewName = "dev-renamed" }, default);
+
+        Assert.Equivalent(FederatedCredential(), result.Deployment.FederatedIdentityCredential, strict: true);
+        Assert.Equal([$"Deployment dev-renamed ({Deployment}) updated. Only its record changed.", .. result.Deployment.DetailLines()], result.ToTextLines());
+    }
+
+    [Fact]
     public async Task Show_ByName_UsesTheListEntryAndShowsARequestedEndpointThatIsNotDeployedYet()
     {
         var deployments = new FakeAmsDeploymentTransport { Deployments = [DevEndpointRecord(RuntimeEndpoint, TunnelEndpoint)] };

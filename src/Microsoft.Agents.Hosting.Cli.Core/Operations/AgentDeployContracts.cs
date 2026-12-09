@@ -72,7 +72,7 @@ public sealed record AgentDeploymentBotService
     public string? Endpoint { get; init; }
 }
 
-/// <summary>The federated identity credential that AMS returned once for a deployment's Entra application and does not keep.</summary>
+/// <summary>The federated identity credential that PPMI issued for a deployment's Entra application or blueprint, as AMS returns it.</summary>
 public sealed record AgentDeploymentFederatedIdentityCredential
 {
     private static readonly JsonSerializerOptions ParametersJson = new(JsonSerializerDefaults.Web);
@@ -87,8 +87,8 @@ public sealed record AgentDeploymentFederatedIdentityCredential
         var isBlueprint = string.Equals(deployment.EntraIdType, AmsDeploymentResult.BlueprintIdentityType, StringComparison.Ordinal);
         return
         [
-            $"Federated identity credential (shown once; AMS does not keep it): {Name}, issuer {Issuer}, subject {Subject}, audiences {string.Join(", ", Audiences)}.",
-            isBlueprint ? "Next: Add it to the blueprint that created the deployment's agent identity, not to the agent identity, so the agent needs no secret:" : "Next: Add it to the deployment's Entra application, so the agent needs no secret:",
+            $"Federated identity credential (AMS keeps it; `msagent deployment show` prints it again): {Name}, issuer {Issuer}, subject {Subject}, audiences {string.Join(", ", Audiences)}.",
+            isBlueprint ? "Add it once to the blueprint that created the deployment's agent identity, not to the agent identity, so the agent needs no secret:" : "Add it once to the deployment's Entra application, so the agent needs no secret:",
             $"  az ad app federated-credential create --id {(isBlueprint ? "<blueprint-application-id>" : deployment.EntraId is null ? "<application-id>" : CommandLineArgument.Quote(deployment.EntraId))} --parameters {CommandLineArgument.QuoteJson(JsonSerializer.Serialize(this, ParametersJson))}",
         ];
     }
@@ -134,6 +134,10 @@ public sealed record AgentDeploymentAmsRecord
     /// <summary>Whether the requested dev endpoint differs from the deployed one, so the next deploy without a commit puts it live.</summary>
     public bool EndpointChangePending { get; init; }
     public string? ManagedIdentityId { get; init; }
+
+    /// <summary>The federated identity credential that AMS returned with the deployment, or null when it returned none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentDeploymentFederatedIdentityCredential? FederatedIdentityCredential { get; init; }
     public AgentDeploymentBotService? BotService { get; init; }
 
     /// <summary>Renders deployments as a table.</summary>
@@ -201,6 +205,7 @@ public sealed record AgentDeploymentAmsResult : ITextGridRenderable
             _ => $"Deployment {Deployment.DeploymentName} ({Deployment.DeploymentId})",
         },
         .. Deployment.DetailLines(),
+        .. Status == ReadStatus && Deployment.FederatedIdentityCredential is { } credential ? credential.SetupLines(Deployment) : Array.Empty<string>(),
     ];
 }
 
@@ -268,7 +273,7 @@ public sealed record AgentDeployResult : ITextGridRenderable
     /// <summary>Whether this deploy switched the deployment between a package and a dev endpoint.</summary>
     public bool KindSwitched { get; init; }
 
-    /// <summary>The federated identity credential this deploy returned, which AMS returns only once.</summary>
+    /// <summary>The federated identity credential that this deploy's registration returned, or null when the deploy registered nothing.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentDeploymentFederatedIdentityCredential? FederatedIdentityCredential { get; init; }
 

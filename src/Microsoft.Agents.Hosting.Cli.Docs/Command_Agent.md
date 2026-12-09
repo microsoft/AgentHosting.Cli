@@ -600,10 +600,13 @@ its Azure Bot Service instance (`bot`), the endpoint it replaced (`previousEndpo
 switched the deployment between a package and a dev endpoint (`kindSwitched`).
 
 The first deploy of an App Registration or Blueprint deployment returns the federated identity credential
-that lets the agent sign in as the deployment's Entra application without a secret. AMS returns it only
-from that deploy, or from a retry while the deployment is still `Deploying`, and does not keep it; msagent
-does not store it either. The JSON result carries it as the top-level `federatedIdentityCredential`
-(`name`, `issuer`, `subject`, and `audiences`), omitted when AMS returns none. The text output ends with
+that lets the agent sign in as the deployment's Entra application without a secret. A deploy returns it
+only when it registers the deployment with PPMI: the first deploy, a retry while the deployment is still
+`Deploying`, or a deploy of a deployment that has a managed identity but no stored credential. AMS keeps it
+on the deployment record, and [`msagent deployment show`](Command_Deployment.md#msagent-deployment-show)
+prints it again; msagent stores nothing locally. The JSON result carries it as the top-level
+`federatedIdentityCredential` (`name`, `issuer`, `subject`, and `audiences`), omitted when this deploy
+registered nothing. The text output ends with
 it and with the `az ad app federated-credential create` command that adds it to the deployment's Entra
 application, quoted for PowerShell on Windows (which needs the JSON's double quotes escaped as `\"`, and
 `%`, `!`, `^`, `|`, `(` and `)` written as JSON `\u` escapes so `az.cmd` passes them on unchanged) and for a POSIX

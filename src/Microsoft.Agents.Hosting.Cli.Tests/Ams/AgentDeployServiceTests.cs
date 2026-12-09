@@ -129,21 +129,18 @@ public sealed class AgentDeployServiceTests
     }
 
     [Fact]
-    public async Task Deploy_TheFirstDeployOfAnAppRegistration_ShowsTheCredentialAmsReturnedOnceWithTheCommandThatAddsIt()
+    public async Task Deploy_TheFirstDeployOfAnAppRegistration_ShowsTheCredentialWithTheCommandThatAddsIt()
     {
         var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: AmsDeploymentResult.NotDeployedState)], OnDeploy = input => DeploymentRecord() with { ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() } }).DeployAsync(ById(), default);
 
         Assert.Equivalent(FederatedCredential(), result.FederatedIdentityCredential, strict: true);
+        Assert.Equivalent(FederatedCredential(), result.Deployment.FederatedIdentityCredential, strict: true);
         Assert.Equal(
             [
                 $"Deployment dev-proof ({Deployment}) deployed.",
                 .. result.Deployment.DetailLines(),
                 "Azure Bot Service: created ams-bot-1.",
-                $"Federated identity credential (shown once; AMS does not keep it): ams-fic, issuer https://login.microsoftonline.com/{EnvironmentFixtures.ContosoTenant}/v2.0, subject {ManagedIdentity}, audiences api://AzureADTokenExchange.",
-                "Next: Add it to the deployment's Entra application, so the agent needs no secret:",
-                OperatingSystem.IsWindows()
-                    ? $$"""  az ad app federated-credential create --id {{Entra}} --parameters '{\"name\":\"ams-fic\",\"issuer\":\"https://login.microsoftonline.com/{{EnvironmentFixtures.ContosoTenant}}/v2.0\",\"subject\":\"{{ManagedIdentity}}\",\"audiences\":[\"api://AzureADTokenExchange\"]}'"""
-                    : $$"""  az ad app federated-credential create --id {{Entra}} --parameters '{"name":"ams-fic","issuer":"https://login.microsoftonline.com/{{EnvironmentFixtures.ContosoTenant}}/v2.0","subject":"{{ManagedIdentity}}","audiences":["api://AzureADTokenExchange"]}'""",
+                .. FederatedCredentialSetupLines(),
             ],
             result.ToTextLines());
     }
@@ -154,6 +151,7 @@ public sealed class AgentDeployServiceTests
         var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { FederatedIdentityCredential = FederatedCredential() }] }).DeployAsync(ById(), default);
 
         Assert.Null(result.FederatedIdentityCredential);
+        Assert.Null(result.Deployment.FederatedIdentityCredential);
         Assert.Equal("Azure Bot Service: kept ams-bot-1.", result.ToTextLines()[^1]);
     }
 
@@ -162,7 +160,7 @@ public sealed class AgentDeployServiceTests
     {
         var text = (await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: AmsDeploymentResult.NotDeployedState) with { EntraIdType = AmsDeploymentResult.BlueprintIdentityType }], OnDeploy = input => DeploymentRecord() with { EntraIdType = AmsDeploymentResult.BlueprintIdentityType, ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() } }).DeployAsync(ById(), default)).ToTextLines();
 
-        Assert.Equal("Next: Add it to the blueprint that created the deployment's agent identity, not to the agent identity, so the agent needs no secret:", text[^2]);
+        Assert.Equal("Add it once to the blueprint that created the deployment's agent identity, not to the agent identity, so the agent needs no secret:", text[^2]);
         Assert.StartsWith("  az ad app federated-credential create --id <blueprint-application-id> --parameters '{", text[^1], StringComparison.Ordinal);
         Assert.DoesNotContain(Entra, text[^1], StringComparison.Ordinal);
     }

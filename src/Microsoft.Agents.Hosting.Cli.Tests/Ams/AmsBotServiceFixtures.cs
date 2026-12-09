@@ -101,6 +101,15 @@ internal static class AmsBotServiceFixtures
 
     public static AgentDeploymentFederatedIdentityCredential FederatedCredential() => new() { Name = "ams-fic", Issuer = $"https://login.microsoftonline.com/{EnvironmentFixtures.ContosoTenant}/v2.0", Subject = ManagedIdentity, Audiences = ["api://AzureADTokenExchange"] };
 
+    public static IReadOnlyList<string> FederatedCredentialSetupLines() =>
+    [
+        $"Federated identity credential (AMS keeps it; `msagent deployment show` prints it again): ams-fic, issuer https://login.microsoftonline.com/{EnvironmentFixtures.ContosoTenant}/v2.0, subject {ManagedIdentity}, audiences api://AzureADTokenExchange.",
+        "Add it once to the deployment's Entra application, so the agent needs no secret:",
+        OperatingSystem.IsWindows()
+            ? $$"""  az ad app federated-credential create --id {{Entra}} --parameters '{\"name\":\"ams-fic\",\"issuer\":\"https://login.microsoftonline.com/{{EnvironmentFixtures.ContosoTenant}}/v2.0\",\"subject\":\"{{ManagedIdentity}}\",\"audiences\":[\"api://AzureADTokenExchange\"]}'"""
+            : $$"""  az ad app federated-credential create --id {{Entra}} --parameters '{"name":"ams-fic","issuer":"https://login.microsoftonline.com/{{EnvironmentFixtures.ContosoTenant}}/v2.0","subject":"{{ManagedIdentity}}","audiences":["api://AzureADTokenExchange"]}'""",
+    ];
+
     public static AgentDeploymentBotService Bot(string name = "ams-bot-1") => new() { ResourceId = $"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/ams-bots/providers/Microsoft.BotService/botServices/{name}", Name = name, MsaAppId = Entra, MsaAppType = "SingleTenant", MsaAppTenantId = EnvironmentFixtures.ContosoTenant, Endpoint = RuntimeEndpoint };
 }
 
