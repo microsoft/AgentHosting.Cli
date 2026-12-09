@@ -3,6 +3,7 @@ using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
 using Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 using Microsoft.CopilotStudio.Sync.Copy;
 using Microsoft.CopilotStudio.Sync.Dataverse;
@@ -173,7 +174,7 @@ public sealed class WorkspaceCopyAdapterTests : IDisposable
         using var provider = CopilotTestFixtures.SyncServices();
         var dataverseClient = new RecordingAgentCreationClient();
         dataverseClient.EnvironmentVariables.Add(new SyncDataverseClient.EnvironmentVariableDefinitionInfo { DefinitionId = Guid.Parse("22222222-2222-2222-2222-222222222222"), SchemaName = "cr9_shared", Version = 200 });
-        var attach = new WorkspaceReattachAdapter(provider.GetRequiredService<IWorkspaceSynchronizer>(), provider.GetRequiredService<IEnvironmentVariableDependencyValidator>(), new RecordingRetargetService(), dataverseClient, new StubOperationContextProvider(), new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()));
+        var attach = new WorkspaceReattachAdapter(provider.GetRequiredService<IWorkspaceSynchronizer>(), provider.GetRequiredService<IEnvironmentVariableDependencyValidator>(), new RecordingRetargetService(), dataverseClient, new StubOperationContextProvider(), new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()), provider.GetRequiredService<IFileAccessorFactory>());
 
         var preparation = await provider.GetRequiredService<ICopilotCopyPort>().PrepareAsync(CopyCommand(), CancellationToken.None);
 

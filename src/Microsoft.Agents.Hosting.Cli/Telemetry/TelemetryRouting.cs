@@ -24,18 +24,27 @@ internal sealed record TelemetryEnvironmentTarget
 {
     private TelemetryEnvironmentTarget(
         IReadOnlyList<ResolvedEnvironmentTarget> environments,
-        bool isComplete)
+        bool isComplete,
+        bool isAbsent = false)
     {
         Environments = environments;
         IsComplete = isComplete;
+        IsAbsent = isAbsent;
     }
 
     internal static TelemetryEnvironmentTarget Unknown { get; } =
         new([], isComplete: false);
 
+    internal static TelemetryEnvironmentTarget Absent { get; } =
+        new([], isComplete: false, isAbsent: true);
+
     internal IReadOnlyList<ResolvedEnvironmentTarget> Environments { get; }
 
     internal bool IsComplete { get; }
+
+    internal bool IsAbsent { get; }
+
+    internal CommandTelemetryProfileSnapshot? ProfileSnapshot { get; init; }
 
     internal static TelemetryEnvironmentTarget Resolved(
         IEnumerable<ResolvedEnvironmentTarget> environments)
@@ -134,6 +143,7 @@ internal sealed class TelemetryDestinationResolver : ITelemetryDestinationResolv
     private readonly TimeSpan _metadataTimeout;
     private readonly TelemetryRoutingDiagnostics? _diagnostics;
     private readonly FileTelemetryCollectorCache? _collectorCache;
+    private readonly ResolvedEnvironmentTarget? _cachedProfileEnvironment;
     private readonly TimeProvider _timeProvider;
 
     internal TelemetryDestinationResolver(
@@ -168,7 +178,8 @@ internal sealed class TelemetryDestinationResolver : ITelemetryDestinationResolv
         TimeSpan? metadataTimeout = null,
         TelemetryRoutingDiagnostics? diagnostics = null,
         FileTelemetryCollectorCache? collectorCache = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ResolvedEnvironmentTarget? cachedProfileEnvironment = null)
     {
         _target = target ?? throw new ArgumentNullException(nameof(target));
         _geographyClient = geographyClient;
@@ -178,6 +189,7 @@ internal sealed class TelemetryDestinationResolver : ITelemetryDestinationResolv
         _metadataTimeout = metadataTimeout ?? DefaultMetadataTimeout;
         _diagnostics = diagnostics;
         _collectorCache = collectorCache;
+        _cachedProfileEnvironment = cachedProfileEnvironment;
         _timeProvider = timeProvider ?? TimeProvider.System;
         if (_metadataTimeout <= TimeSpan.Zero
             || _metadataTimeout > MaximumMetadataTimeout)
@@ -217,6 +229,16 @@ internal sealed class TelemetryDestinationResolver : ITelemetryDestinationResolv
             TelemetryLocation location =
                 production ? DefaultLocation : TelemetryLocation.Global;
             if (production
+                && target.IsAbsent
+                && _cachedProfileEnvironment is { } profileEnvironment
+                && _collectorCache is not null)
+            {
+                _diagnostics?.Write("profile-cache-lookup");
+                location = await _collectorCache.ReadAsync(
+                    _target, profileEnvironment, cancellationToken).ConfigureAwait(false) ?? DefaultLocation;
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            else if (production
                 && target.IsComplete
                 && target.Environments.Count > 0
                 && _geographyClient is not null)
@@ -229,11 +251,13 @@ internal sealed class TelemetryDestinationResolver : ITelemetryDestinationResolv
             {
                 _diagnostics?.Write("lookup-skipped", "reason=" + (!production
                     ? "nonproduction"
-                    : !target.IsComplete
-                        ? "target-incomplete"
-                        : target.Environments.Count == 0
-                            ? "no-environment-targets"
-                            : "geography-client-unavailable"));
+                    : target.IsAbsent
+                        ? "no-environment-targets"
+                        : !target.IsComplete
+                            ? "target-incomplete"
+                            : target.Environments.Count == 0
+                                ? "no-environment-targets"
+                                : "geography-client-unavailable"));
             }
 
             _diagnostics?.Write("destination", location == TelemetryLocation.Europe

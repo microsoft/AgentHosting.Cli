@@ -745,10 +745,14 @@ public static class McsAgentScenarios
     {
         yield return Builder.Make("MA-52", "promote dev to test", Promotion, SafetyTier.Creating, run: async context =>
         {
+            var session = await McsSteps.SessionAsync(context, PromotionSource).ConfigureAwait(false);
+            var before = TreeSnapshot.Take(session.Workspace.ProjectDirectory, ".config");
             var promoted = await PromoteAsync(context).ConfigureAwait(false);
 
-            context.Assert.Equal("retarget", promoted.Action, "promotion is a retarget");
+            context.Assert.Equal(ManagedAgentDeployResult.PromoteAction, promoted.Action, "a deploy to test promotes");
             context.Assert.Equal(context.TestEnvironmentId, promoted.TargetEnvironmentId, "the deploy targets the test environment");
+            context.Assert.Equal(context.DevEnvironmentId, promoted.WorkspaceEnvironmentId, "the workspace stays connected to dev");
+            context.Assert.NoDifferences(TreeSnapshot.Take(session.Workspace.ProjectDirectory, ".config").DifferencesFrom(before), "the promote left the workspace as it was");
             context.Assert.True(await context.Cloud.AgentExistsAsync(promoted.TargetEnvironmentId, promoted.TargetMcsAgentId!).ConfigureAwait(false), "the test agent exists");
         });
 
@@ -768,7 +772,7 @@ public static class McsAgentScenarios
             var promoted = await PromoteAsync(context).ConfigureAwait(false);
             var back = await McsSteps.DeployAsync(context, session.Workspace, session.DeploymentName).ConfigureAwait(false);
 
-            context.Assert.Equal("retarget", back.Action, "promoting back is also a retarget");
+            context.Assert.Equal("push", back.Action, "the workspace never left dev, so a dev deploy pushes");
             context.Assert.True(
                 await context.Cloud.AgentExistsAsync(promoted.TargetEnvironmentId, promoted.TargetMcsAgentId!).ConfigureAwait(false),
                 "the test agent is left intact");
@@ -787,6 +791,61 @@ public static class McsAgentScenarios
 
             AssertClonedFileContains(context, clone, "text.md", marker, "the clone from test carries the edit");
             await McsSteps.DeployAsync(context, session.Workspace, session.DeploymentName).ConfigureAwait(false);
+        });
+
+        yield return Builder.Make("MA-87", "pull and connection commands after a promote stay on dev", Promotion, SafetyTier.Creating, run: async context =>
+        {
+            var session = await McsSteps.SessionAsync(context, PromotionSource).ConfigureAwait(false);
+            await PromoteAsync(context).ConfigureAwait(false);
+
+            var pulled = await context.Msagent.RunAsync(["agent", "pull", "--agent-name", session.Workspace.AgentName, "--json", "--non-interactive"], session.Workspace.ProjectDirectory, timeout: TimeSpan.FromMinutes(10)).ConfigureAwait(false);
+
+            context.Assert.ExitZero(pulled, "agent pull after a promote");
+            context.Assert.Equal(context.DevEnvironmentId, pulled.Json<ManagedAgentPullResult>().EnvironmentId, "the pull comes from dev");
+            context.Assert.Equal(context.DevEnvironmentId, McsSteps.ConnectionProperty(session.Workspace.ProjectDirectory, "EnvironmentId"), ".mcs/conn.json still names dev");
+
+            var before = TreeSnapshot.Take(session.Workspace.ProjectDirectory, ".config");
+
+            context.Assert.ExitZero(await ShowConnectionAsync(context, session.Workspace, TestDeploymentName).ConfigureAwait(false), "connection list for the test deployment");
+            context.Assert.ExitZero(await UpdateConnectionAsync(context, session.Workspace, TestDeploymentName).ConfigureAwait(false), "connection update for the test deployment");
+            context.Assert.NoDifferences([.. TreeSnapshot.Take(session.Workspace.ProjectDirectory, ".config").DifferencesFrom(before).Where(difference => !difference.EndsWith(Path.Combine(".mcs", "workflow-state.json"), StringComparison.OrdinalIgnoreCase))], "the connection commands for test left the workspace as it was");
+        });
+
+        yield return Builder.Make("MA-88", "--retarget moves the workspace, and a dev deploy brings it back", Promotion, SafetyTier.Creating, run: async context =>
+        {
+            var session = await McsSteps.SessionAsync(context, PromotionSource).ConfigureAwait(false);
+            var moved = await PromoteAsync(context, "--retarget").ConfigureAwait(false);
+
+            context.Assert.Equal("retarget", moved.Action, "--retarget retargets the workspace");
+            context.Assert.Equal(context.TestEnvironmentId, moved.WorkspaceEnvironmentId, "the workspace moves to test");
+            context.Assert.Equal(context.TestEnvironmentId, McsSteps.ConnectionProperty(session.Workspace.ProjectDirectory, "EnvironmentId"), ".mcs/conn.json names test");
+
+            var back = await McsSteps.DeployAsync(context, session.Workspace, session.DeploymentName).ConfigureAwait(false);
+
+            context.Assert.Equal("retarget", back.Action, "a dev deploy moves the workspace back home");
+            context.Assert.Equal(context.DevEnvironmentId, back.WorkspaceEnvironmentId, "the workspace is connected to dev again");
+            context.Assert.Equal(context.DevEnvironmentId, McsSteps.ConnectionProperty(session.Workspace.ProjectDirectory, "EnvironmentId"), ".mcs/conn.json names dev again");
+        });
+
+        yield return Builder.Make("MA-89", "an unconnected copy promotes without connecting", Promotion, SafetyTier.Creating, run: async context =>
+        {
+            var session = await McsSteps.SessionAsync(context, PromotionSource).ConfigureAwait(false);
+            await PromoteAsync(context).ConfigureAwait(false);
+            var copy = context.Workspaces.CopyOf(session.Workspace, context.ScenarioId);
+            await McsSteps.InitAsync(context, copy).ConfigureAwait(false);
+            await McsSteps.CreateSlotAsync(context, copy, TestDeploymentName, context.TestEnvironmentId, "test").ConfigureAwait(false);
+
+            var promoted = await McsSteps.DeployAsync(context, copy, TestDeploymentName, "--overwrite").ConfigureAwait(false);
+
+            context.Assert.Equal(ManagedAgentDeployResult.PromoteAction, promoted.Action, "an unconnected copy promotes to test");
+            context.Assert.Equal(null, promoted.WorkspaceEnvironmentId, "the copy stays unconnected");
+            context.Assert.False(File.Exists(copy.File(".mcs", "conn.json")), "the promote connected nothing");
+
+            await McsSteps.CreateSlotAsync(context, copy, McsSteps.SessionDeploymentName, context.DevEnvironmentId).ConfigureAwait(false);
+            var connected = await McsSteps.DeployAsync(context, copy, McsSteps.SessionDeploymentName, "--overwrite").ConfigureAwait(false);
+
+            context.Assert.Equal("reattach", connected.Action, "the copy connects at home");
+            context.Assert.Equal(context.DevEnvironmentId, connected.WorkspaceEnvironmentId, "the copy is connected to dev");
         });
     }
 
@@ -881,7 +940,7 @@ public static class McsAgentScenarios
         context.Session.ConsumeAgent(session.Kind);
     }
 
-    private static async Task<ManagedAgentDeployResult> PromoteAsync(ScenarioContext context)
+    private static async Task<ManagedAgentDeployResult> PromoteAsync(ScenarioContext context, params string[] extraArguments)
     {
         var session = await McsSteps.SessionAsync(context, PromotionSource).ConfigureAwait(false);
 
@@ -895,8 +954,9 @@ public static class McsAgentScenarios
             await McsSteps.CreateSlotAsync(context, session.Workspace, TestDeploymentName, context.TestEnvironmentId, "test").ConfigureAwait(false);
         }
 
-        return await McsSteps.DeployAsync(context, session.Workspace, TestDeploymentName).ConfigureAwait(false);
+        return await McsSteps.DeployAsync(context, session.Workspace, TestDeploymentName, extraArguments).ConfigureAwait(false);
     }
+
     
     private static async Task<Workspace> SecondCopyAsync(ScenarioContext context, SessionAgent session)
     {

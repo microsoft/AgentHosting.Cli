@@ -4,6 +4,36 @@ using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Telemetry;
 
+internal sealed record CommandTelemetryProfileSnapshot
+{
+    private readonly AuthSessionContext? _sessionContext;
+
+    private CommandTelemetryProfileSnapshot(AuthProfile? profile, AuthSessionContext? sessionContext, bool isKnown)
+    {
+        Profile = profile;
+        _sessionContext = sessionContext;
+        IsKnown = isKnown;
+    }
+
+    internal AuthProfile? Profile { get; }
+    internal bool IsKnown { get; }
+    internal CommandTelemetryProfileContext? Context =>
+        CommandTelemetryProfileContext.FromProfile(Profile, _sessionContext);
+
+    internal bool MatchesProfile(AuthProfile profile) =>
+        IsKnown && Profile is { } selected
+        && selected.ProfileId == profile.ProfileId
+        && selected.AccountKey == profile.AccountKey
+        && string.Equals(selected.TenantId, profile.TenantId, StringComparison.OrdinalIgnoreCase)
+        && selected.Cloud == profile.Cloud && selected.Ring == profile.Ring;
+
+    internal static CommandTelemetryProfileSnapshot Unknown { get; } = new(null, null, false);
+
+    internal static CommandTelemetryProfileSnapshot FromProfile(
+        AuthProfile? profile, AuthSessionContext? sessionContext = null) =>
+        new(profile, sessionContext, true);
+}
+
 internal readonly record struct CommandTelemetryProfileContext(
     string AccountKey,
     Guid TenantId,
@@ -11,41 +41,24 @@ internal readonly record struct CommandTelemetryProfileContext(
 {
     internal static CommandTelemetryProfileContext? FromProfile(
         AuthProfile? profile,
+        AuthSessionContext? sessionContext = null) =>
+        FromContext(AuthProfileTelemetryContext.FromProfile(profile), sessionContext);
+
+    internal static CommandTelemetryProfileContext? FromContext(
+        AuthProfileTelemetryContext? context,
         AuthSessionContext? sessionContext = null)
     {
-        if (profile is null
-            || string.IsNullOrWhiteSpace(profile.AccountKey)
-            || sessionContext is not null
-                && (!SameOptional(
-                        profile.ClientId,
-                        sessionContext.ClientId)
-                    || !SameOptional(
-                        profile.Authority,
-                        sessionContext.Authority)
-                    || profile.Cloud != sessionContext.Cloud)
-            || !TryParseNonemptyGuid(
-                profile.AuthenticatedTenantId,
-                out Guid tenantId))
+        if (context is not { } selected)
         {
             return null;
         }
 
-        Guid? principalObjectId = null;
-        if (!string.IsNullOrWhiteSpace(profile.PrincipalObjectId))
-        {
-            if (TryParseNonemptyGuid(
-                    profile.PrincipalObjectId,
-                    out Guid parsedPrincipal))
-            {
-                principalObjectId = parsedPrincipal;
-            }
-        }
-
-        return new(profile.AccountKey, tenantId, principalObjectId);
+        bool matchesSession = sessionContext is null
+            || SameOptional(selected.ClientId, sessionContext.ClientId)
+                && SameOptional(selected.Authority, sessionContext.Authority)
+                && selected.Cloud == sessionContext.Cloud;
+        return new(selected.AccountKey, selected.TenantId, matchesSession ? selected.PrincipalObjectId : null);
     }
-
-    private static bool TryParseNonemptyGuid(string? value, out Guid parsed) =>
-        Guid.TryParse(value, out parsed) && parsed != Guid.Empty;
 
     private static bool SameOptional(string? left, string? right) =>
         string.Equals(
@@ -77,20 +90,6 @@ internal sealed class CommandTelemetryProfileContextSource(
             await _profileStore
                 .GetActiveTelemetryContextAsync(cancellationToken)
                 .ConfigureAwait(false);
-        return context is { } selected
-            && SameOptional(selected.ClientId, _sessionContext.ClientId)
-            && SameOptional(selected.Authority, _sessionContext.Authority)
-            && selected.Cloud == _sessionContext.Cloud
-            ? new CommandTelemetryProfileContext(
-                selected.AccountKey,
-                selected.TenantId,
-                selected.PrincipalObjectId)
-            : null;
+        return CommandTelemetryProfileContext.FromContext(context, _sessionContext);
     }
-
-    private static bool SameOptional(string? left, string? right) =>
-        string.Equals(
-            string.IsNullOrWhiteSpace(left) ? null : left,
-            string.IsNullOrWhiteSpace(right) ? null : right,
-            StringComparison.OrdinalIgnoreCase);
 }

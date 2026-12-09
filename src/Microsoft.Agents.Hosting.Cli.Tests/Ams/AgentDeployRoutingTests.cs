@@ -169,10 +169,25 @@ public sealed class AgentDeployRoutingTests
     }
 
     [Theory]
+    [InlineData("--retarget")]
+    [InlineData("-rt")]
+    public void Deploy_Retarget_KeepsTheMcsRoute(string option)
+    {
+        var operations = new FakeOperations();
+
+        var (exitCode, _, _) = Run(operations, "agent", "deploy", "--agent-id", "agent-1", "--deployment-name", "dev", option);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.True(operations.LastManagedAgentDeployRequest!.Retarget);
+        Assert.Null(operations.LastDeployRequest);
+    }
+
+    [Theory]
     [InlineData("--project", "./mcs-project")]
     [InlineData("--schema-name", "cr_other")]
     [InlineData("--publish", null)]
     [InlineData("--overwrite", null)]
+    [InlineData("--retarget", null)]
     [InlineData("--async", null)]
     public void Deploy_AmsRoute_RefusesOptionsOnlyMcsTakesBeforeDispatch(string option, string? value)
     {

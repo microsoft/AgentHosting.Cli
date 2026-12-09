@@ -3,6 +3,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Copilot;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
+using Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.Copilot;
 
@@ -142,5 +143,28 @@ public sealed class CopilotEnvironmentResolverTests
         var context = await resolver.ResolveAsync("env-1", CancellationToken.None);
 
         Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), context.DataverseOrganization);
+    }
+
+    [Fact]
+    public async Task ResolveFromInventory_WithoutAnEnvironment_ReadsTheActiveEnvironmentFromTheInventory()
+    {
+        var (resolver, client) = ManagedAgentFixtures.StaleSelectionResolver("https://renamed.crm.dynamics.com/", EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization));
+
+        var context = await resolver.ResolveFromInventoryAsync(null, CancellationToken.None);
+
+        Assert.Equal("env-1", context.EnvironmentId);
+        Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), context.DataverseOrganization);
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Fact]
+    public async Task ResolveFromInventory_WithAnEnvironment_ReadsTheInventoryOnce()
+    {
+        var (resolver, client) = Create(EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization));
+
+        var context = await resolver.ResolveFromInventoryAsync("env-1", CancellationToken.None);
+
+        Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), context.DataverseOrganization);
+        Assert.Equal(1, client.ListCalls);
     }
 }

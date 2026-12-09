@@ -11,6 +11,7 @@
 | [`msagent deployment update`](#msagent-deployment-update) | Rename an MCS deployment, update a CodeAgent deployment, or rename an AMS deployment or change its dev endpoint (**Gated**). |
 | [`msagent deployment delete`](#msagent-deployment-delete) | Delete a CodeAgent or MCS agent deployment record, and optionally the MCS cloud agent, or the record of an AMS deployment (**Gated**). |
 | [`msagent deployment show`](#msagent-deployment-show) | Get an existing CodeAgent or MCS agent deployment, or an AMS deployment (**Gated**). |
+| [`msagent deployment available-models`](#msagent-deployment-available-models) | **MCSAgent-only.** List selectable runtime models in an explicitly selected deployment's environment. |
 | [`msagent deployment connection`](Command_Deployment_Connection.md) | **MCS-specific.** Group: `list`, `add`, `update`, `remove`, and `connectors`. Inspect and bind connection references and create connections. See [Command_Deployment_Connection.md](Command_Deployment_Connection.md) for details. |
 | [`msagent deployment oauth`](Command_Deployment_OAuth.md) | **CodeAgent-specific.** Group: `create`, `delete`, `list`, `list-providers`, `show`, and `update`. Manage OAuth connection settings. See [Command_Deployment_OAuth.md](Command_Deployment_OAuth.md) for details. |
 | [`msagent deployment channel`](Command_Deployment_Channel.md) | **CodeAgent-specific.** Group: `create`, `update`, `show`, `list`, and `delete`, plus `types`, `token`, and `webhook` (**Gated**). Manage channels configuration. |
@@ -64,6 +65,57 @@ and fail when it does not exist. The agent is resolved in this order:
 3. Otherwise the single agent in the configuration. No agent is "not found"; more than one is "ambiguous".
 
 The MCS routes accept MCS agents and standalone MCS workflows; a CodeAgent is rejected.
+`available-models` is stricter: it accepts only `mcsagent`, not standalone workflows
+or CodeAgents, and requires an explicit deployment rather than inferring the only one.
+
+## `msagent deployment available-models`
+
+```text
+msagent deployment available-models (--agent-id <id> | --agent-name <name>) --deployment-name <name> [--project <directory>] [--json] [--non-interactive]
+msagent deployment available-models --deployment-id <id> [--project <directory>] [--json] [--non-interactive]
+```
+
+| Option | Shortcut | Meaning |
+| --- | --- | --- |
+| `--agent-id` | `-aid` | Registered agent ID; preferred over its name. |
+| `--agent-name` | `-an` | Registered agent name, used when no agent ID is supplied. |
+| `--deployment-id` | `-did` | Deployment ID; can identify its owning agent without an agent selector. |
+| `--deployment-name` | `-dn` | Deployment name; requires an agent name or ID. |
+| `--project` | `-p` | Project holding the configuration; defaults to the current directory. |
+
+Lists only models that the selected deployment environment's runtime catalog
+explicitly marks available for selection. The registered agent must be `mcsagent`;
+standalone workflows and CodeAgents are rejected before environment discovery or
+catalog requests. The command requires an explicit deployment even if the project
+holds only one. It has no `--environment-id` override or active-environment fallback.
+
+This is the **environment runtime catalog**, not a per-agent eligibility check or
+the agent's currently configured model. It applies to CLI-authored / GitHub
+Copilot-harness Copilot Studio agents and does not establish model availability
+for classic agents. JSON identifies this boundary as
+`availabilityScope: "environment-runtime-catalog"` and includes the resolved agent,
+deployment, and environment IDs.
+
+The selected profile supplies the account, tenant, cloud, and ring. Discovery
+supplies the trusted Bot Management endpoint. The command uses silent token
+acquisition and never changes configuration, the active profile, environment
+selection, agents, or model settings. If authentication or consent is required,
+it fails instead of opening sign-in. It calls the direct API, not MCP.
+
+Text output shows model identifiers, display names, providers, and independent
+runtime/new-agent defaults. JSON also preserves reported descriptions, policy,
+lifecycle, retirement, and data-retention metadata. Missing flags remain `null`,
+not `false`. Neither `isEnabled` nor a retirement date overrides
+`availability.isAvailableForSelection`.
+
+Unavailable models are excluded and counted in `unavailableModelCount`. Models
+without a confirmed verdict are excluded, counted in
+`unknownAvailabilityModelCount`, and called out in text output. Service ordering
+is preserved; the catalog is not truncated or persisted.
+
+HTTP 404, access errors, and malformed responses are failures, not empty lists.
+There is no fallback to legacy model settings, MCP, another route, or another
+environment.
 
 ## AMS code-agent deployments (Gated)
 
@@ -138,8 +190,9 @@ CodeAgent value-bearing options reject explicitly blank values.
 The agent comes from `--agent-id`, `--agent-name`, or the project configuration. A `dev` deployment targets the agent's
 home environment unless `--environment-id` is given; `test` and `prod` require `--environment-id`. The
 target environment is resolved through the signed-in session. The command adds a record (generated
-deployment ID, type, environment, creator) to `agent.config.json` and returns the deployment ID,
-name, type, environment and schema name. No cloud agent is created or adopted.
+deployment ID, type, environment, creator, and the target's Dataverse URL) to `agent.config.json` and returns the deployment ID,
+name, type, environment and schema name. No cloud agent is created or adopted, so the record holds no
+`mcsAgentId` or `mcsWorkflowId` until the first deploy.
 For a standalone workflow, no Copilot project schema is required and the schema name is omitted.
 
 ```text
@@ -445,7 +498,9 @@ msagent deployment show (--agent-id <id> | --agent-name <name>) (--deployment-id
 | `--environment-id` | `-eid` | String | **Gated** (`AmsFeatures`) | AMS agent home environment. Selects the AMS route. Defaults to the active environment. |
 
 MCS `show` reads only the local deployment record, including its enabled/quarantined state, home and
-target environments, and last-deployed time. CodeAgent `show` reads the bot from Azure and saves the
+target environments, the target's Dataverse URL, the Copilot Studio agent or workflow the target holds
+(`dataverseUrl`, `mcsAgentId`, and `mcsWorkflowId` in JSON; a dash in text until recorded), and
+last-deployed time. CodeAgent `show` reads the bot from Azure and saves the
 refreshed snapshot locally; with an agent ID and deployment name it can import an unrecorded bot.
 An Azure 404 removes a stale local record and reports not found. Existing CodeAgent records pin the
 Azure coordinates, so `--resource-group`, `--subscription`, and `--tenant` are used for discovery only

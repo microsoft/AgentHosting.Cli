@@ -110,7 +110,7 @@ public sealed class WorkflowCreateService
         var workflowId = WorkflowRegistrationGuard.ParseCloneWorkflowId(request.CloneWorkflowId!);
         AddressedAgentObservation.Observe(_agentObserver, AgentTypes.McsWorkflow);
         AddressedAgentObservation.ObserveResources(_agentObserver, AgentTypes.McsWorkflow, mcsWorkflowId: workflowId.ToString());
-        var source = await _environmentResolver.ResolveAsync(request.CloneEnvironmentId ?? request.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        var source = await _environmentResolver.ResolveFromInventoryAsync(request.CloneEnvironmentId ?? request.EnvironmentId, cancellationToken).ConfigureAwait(false);
         var target = string.IsNullOrWhiteSpace(request.EnvironmentId) ? source : await _environmentResolver.ResolveForContextAsync(source.Context!, request.EnvironmentId, cancellationToken).ConfigureAwait(false);
         target = await _principals.BindUserAsync(target, cancellationToken).ConfigureAwait(false);
 
@@ -130,7 +130,7 @@ public sealed class WorkflowCreateService
 
         var downloaded = await _workflows.DownloadAsync(source, workflowId, workspaceRoot, cancellationToken).ConfigureAwait(false);
         var stored = _registration.RegisterWorkflow(projectDirectory, displayName, request.Description ?? remote.Description, folderName, target.TenantId, target.EnvironmentId, await _principals.ResolveAsync(target, cancellationToken).ConfigureAwait(false), workflowId);
-        var deployment = _homeDeployments.Register(projectDirectory, stored, target.EnvironmentId);
+        var deployment = _homeDeployments.Register(projectDirectory, stored, source, target);
 
         return new ManagedAgentCreateResult
         {

@@ -120,7 +120,7 @@ public sealed class CommandSurfaceSnapshotTests
         Assert.Equal(["package", "commit", "create", "copy", "init", "list", "show", "update", "pull", "delete", "deploy", "share", "unshare"], Children(Help("agent")));
         Assert.Equal(["list"], Children(Help("agent", "commit")));
         Assert.Equal(["show"], Children(Help("agent", "share")));
-        Assert.Equal(["connection", "channel", "oauth", "create", "list", "show", "update", "delete"], Children(Help("deployment")));
+        Assert.Equal(["connection", "channel", "oauth", "create", "list", "show", "update", "delete", "available-models"], Children(Help("deployment")));
         Assert.Equal(["list", "add", "update", "remove", "connectors"], Children(Help("deployment", "connection")));
         Assert.Equal(["create", "delete", "list", "list-providers", "show", "update"], Children(Help("deployment", "oauth")));
         Assert.Equal(["create", "update", "delete", "show", "list", "types", "token", "webhook"], Children(Help("deployment", "channel")));
@@ -320,6 +320,7 @@ public sealed class CommandSurfaceSnapshotTests
         ["--remove-site"] = "-rms",
         ["--resource"] = "-r",
         ["--resource-group"] = "-rg",
+        ["--retarget"] = "-rt",
         ["--role"] = "-rl",
         ["--schema-name"] = "-sn",
         ["--set-page"] = "-stp",

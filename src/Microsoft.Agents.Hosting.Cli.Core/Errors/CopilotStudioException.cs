@@ -430,7 +430,7 @@ public sealed class CopilotStudioException : AgentHostingException
         $"The workspace at '{directory}' is already connected to a cloud agent.",
         ExitCodes.Usage,
         CopilotErrorKinds.WorkspaceAlreadyConnected,
-        "Deploy to the deployment this workspace is already bound to, or use a deployment in a different environment to rebind it.");
+        "Deploy to the deployment this workspace is already bound to, or deploy with --retarget to rebind it to another deployment's environment.");
 
     /// <summary>The workspace's authoring shape does not support being reattached.</summary>
     /// <param name="directory">The workspace directory.</param>

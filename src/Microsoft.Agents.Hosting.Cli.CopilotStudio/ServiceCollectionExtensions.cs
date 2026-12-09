@@ -71,7 +71,7 @@ public static class ServiceCollectionExtensions
             provider.GetService<ICommandInvocationContext>(), diagnostics));
         services.AddSingleton<IDataverseHttpClientAccessor>(provider => provider.GetRequiredService<AgentHostDataverseHttpClientAccessor>());
 
-        services.AddSyncServices(userAgent: DataverseUserAgent(), isIslandPreauthorized: false);
+        services.AddSyncServices(userAgent: DataverseUserAgent(), isIslandPreauthorized: false, storageMode: SyncStorageMode.Overlay);
         BindSyncHttpClientFactory(services);
 
         services.AddSingleton<CopilotChangeMapper>();
@@ -92,6 +92,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<DataverseWebApiClient>();
         services.AddSingleton<IAgentSharingPort>(provider => new IslandSharingAdapter(provider.GetRequiredService<ITokenProvider>(), provider.GetRequiredService<PowerPlatformCloudMap>(), CreateTransport, provider.GetService<IProfileCredentialProvider>()));
         services.AddSingleton<IAgentEvaluationPort>(provider => new MakerEvaluationAdapter(provider.GetRequiredService<ITokenProvider>(), provider.GetRequiredService<PowerPlatformCloudMap>(), CreateTransport, provider.GetService<IProfileCredentialProvider>()));
+        services.AddSingleton<IModelCatalogPort>(provider => new ModelCatalogAdapter(new HttpClient(CreateTransport()),
+            provider.GetRequiredService<ITokenProvider>(), apiTarget, provider.GetService<IProfileCredentialProvider>()));
         services.AddSingleton<IEvaluationComponentStore, DataverseEvaluationComponentStore>();
         services.AddSingleton<IDirectoryPrincipalPort, DataversePrincipalAdapter>();
         services.AddSingleton<IConnectionManagementService>(provider => (IConnectionManagementService)provider.GetRequiredService<IWorkspaceSynchronizer>());

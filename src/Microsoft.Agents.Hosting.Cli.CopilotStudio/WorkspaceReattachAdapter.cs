@@ -19,6 +19,7 @@ public sealed class WorkspaceReattachAdapter : ICopilotWorkspaceAttachPort
     private readonly ISyncDataverseClient _dataverseClient;
     private readonly IOperationContextProvider _operationContexts;
     private readonly AgentHostDataverseHttpClientAccessor _httpClientAccessor;
+    private readonly IFileAccessorFactory _fileAccessorFactory;
 
     /// <summary>Creates the adapter.</summary>
     /// <param name="synchronizer">Reads the workspace and writes its sync info.</param>
@@ -27,7 +28,8 @@ public sealed class WorkspaceReattachAdapter : ICopilotWorkspaceAttachPort
     /// <param name="dataverseClient">Resolves and creates agents.</param>
     /// <param name="operationContexts">Builds the authoring operation context.</param>
     /// <param name="httpClientAccessor">Targets the Dataverse organization.</param>
-    public WorkspaceReattachAdapter(IWorkspaceSynchronizer synchronizer, IEnvironmentVariableDependencyValidator environmentVariableValidator, IWorkspaceRetargetService retargetService, ISyncDataverseClient dataverseClient, IOperationContextProvider operationContexts, AgentHostDataverseHttpClientAccessor httpClientAccessor)
+    /// <param name="fileAccessorFactory">Opens the workspace's files the way Sync does, so a partial cache is removed wherever Sync holds it.</param>
+    public WorkspaceReattachAdapter(IWorkspaceSynchronizer synchronizer, IEnvironmentVariableDependencyValidator environmentVariableValidator, IWorkspaceRetargetService retargetService, ISyncDataverseClient dataverseClient, IOperationContextProvider operationContexts, AgentHostDataverseHttpClientAccessor httpClientAccessor, IFileAccessorFactory fileAccessorFactory)
     {
         _synchronizer = synchronizer ?? throw new ArgumentNullException(nameof(synchronizer));
         _environmentVariableValidator = environmentVariableValidator ?? throw new ArgumentNullException(nameof(environmentVariableValidator));
@@ -35,6 +37,7 @@ public sealed class WorkspaceReattachAdapter : ICopilotWorkspaceAttachPort
         _dataverseClient = dataverseClient ?? throw new ArgumentNullException(nameof(dataverseClient));
         _operationContexts = operationContexts ?? throw new ArgumentNullException(nameof(operationContexts));
         _httpClientAccessor = httpClientAccessor ?? throw new ArgumentNullException(nameof(httpClientAccessor));
+        _fileAccessorFactory = fileAccessorFactory ?? throw new ArgumentNullException(nameof(fileAccessorFactory));
     }
 
     /// <inheritdoc />
@@ -126,7 +129,7 @@ public sealed class WorkspaceReattachAdapter : ICopilotWorkspaceAttachPort
             }
             else
             {
-                RemovePartialCloudCache(command.ProjectDirectory);
+                RemovePartialCloudCache(workspaceFolder);
             }
 
             if (failure is OperationCanceledException)
@@ -216,18 +219,11 @@ public sealed class WorkspaceReattachAdapter : ICopilotWorkspaceAttachPort
                 : []);
     }
 
-    private static void RemovePartialCloudCache(string projectDirectory)
+    private void RemovePartialCloudCache(DirectoryPath workspaceFolder)
     {
-        var cloudCache = Path.Combine(projectDirectory, ".mcs");
-
-        if (!Directory.Exists(cloudCache))
-        {
-            return;
-        }
-
         try
         {
-            Directory.Delete(cloudCache, recursive: true);
+            _fileAccessorFactory.Create(workspaceFolder).DeleteDirectory(new AgentFilePath(".mcs"));
         }
         catch (IOException)
         {

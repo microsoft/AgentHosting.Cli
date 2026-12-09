@@ -48,7 +48,7 @@ public sealed class AgentDeploymentConnectionReferenceCreateService
             throw new UsageException($"`{Verb}` requires --connector. Run `{ConnectionCommandHints.ListConnectors(request, _targets.FindAgentId(request), environmentId: null)}` to find one.");
         }
 
-        var target = await _targets.ResolveAsync(request, Verb, cancellationToken).ConfigureAwait(false);
+        var target = await _targets.ResolveAsync(request, Verb, cancellationToken, changesDeclaredReferences: true).ConfigureAwait(false);
         var environment = target.Environment;
         environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
         target = target with { Environment = environment };

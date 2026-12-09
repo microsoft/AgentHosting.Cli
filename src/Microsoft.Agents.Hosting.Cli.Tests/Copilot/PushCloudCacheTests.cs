@@ -1,6 +1,7 @@
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
+using Microsoft.CopilotStudio.McsCore;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.Copilot;
 
@@ -23,7 +24,8 @@ public sealed class PushCloudCacheTests
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 
     [Fact]
     public async Task Push_WithNothingDeclared_StillRefreshesWithoutReReadingWorkflowsAndPrompts()

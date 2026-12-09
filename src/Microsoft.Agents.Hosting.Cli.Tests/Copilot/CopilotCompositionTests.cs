@@ -4,6 +4,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio;
 using Microsoft.Agents.Platform.Content;
+using Microsoft.CopilotStudio.McsCore;
 using Microsoft.CopilotStudio.Sync;
 using Microsoft.CopilotStudio.Sync.Dataverse;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,7 +39,7 @@ public sealed class CopilotCompositionTests
             typeof(ISyncAuthProvider), typeof(IWorkspaceSynchronizer), typeof(ICopilotWorkspacePort),
             typeof(ICopilotCatalogPort), typeof(ICopilotConnectionPort), typeof(IConnectorCatalogPort),
             typeof(IConnectionLifecyclePort), typeof(IIslandControlPlaneService), typeof(IWorkflowStorePort),
-            typeof(IAgentSharingPort), typeof(IAgentEvaluationPort),
+            typeof(IAgentSharingPort), typeof(IAgentEvaluationPort), typeof(IModelCatalogPort),
         })
             Assert.NotNull(provider.GetRequiredService(type));
         Assert.Equal(0, clusterResolutions);
@@ -61,7 +62,8 @@ public sealed class CopilotCompositionTests
 
         var environment = new CopilotEnvironmentContext
         {
-            EnvironmentId = "national", TenantId = EnvironmentFixtures.ContosoTenant,
+            EnvironmentId = "national",
+            TenantId = EnvironmentFixtures.ContosoTenant,
             DataverseOrganization = new Uri("https://unverified.invalid/"),
         };
         await Assert.ThrowsAsync<EndpointTrustException>(() => provider.GetRequiredService<IConnectorCatalogPort>()
@@ -69,8 +71,14 @@ public sealed class CopilotCompositionTests
         Assert.Empty(legacy.RequestedResources);
         Assert.Empty(credentials.Requests);
 
-        var profile = new AuthProfile { ProfileId = "national", AccountKey = "principal", Username = "",
-            TenantId = EnvironmentFixtures.ContosoTenant, Cloud = cloud };
+        var profile = new AuthProfile
+        {
+            ProfileId = "national",
+            AccountKey = "principal",
+            Username = "",
+            TenantId = EnvironmentFixtures.ContosoTenant,
+            Cloud = cloud
+        };
         environment = environment with { Context = new(profile, target) };
         using var sharing = new IslandSharingAdapter(legacy, PowerPlatformCloudMap.ForTarget(target),
             () => throw new InvalidOperationException("Network construction is forbidden."), credentials);
@@ -103,6 +111,7 @@ public sealed class CopilotCompositionTests
     [InlineData(typeof(IOperationContextProvider))]
     [InlineData(typeof(ICopilotWorkspacePort))]
     [InlineData(typeof(ICopilotCatalogPort))]
+    [InlineData(typeof(IModelCatalogPort))]
     [InlineData(typeof(ICopilotScaffoldPort))]
     [InlineData(typeof(ICopilotWorkspaceAttachPort))]
     [InlineData(typeof(IWorkspaceRetargetService))]
@@ -126,5 +135,28 @@ public sealed class CopilotCompositionTests
         using var provider = BuildProvider();
 
         Assert.NotNull(provider.GetRequiredService<IWorkspaceSynchronizer>());
+    }
+
+    [Fact]
+    public void AnOverlayTheWorkspacePortBegins_HoldsWhatSyncWritesThroughItsFileAccessorFactory()
+    {
+        using var provider = BuildProvider();
+        var directory = Path.Combine(Path.GetTempPath(), "ah-composition-overlay-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            using (provider.GetRequiredService<ICopilotWorkspacePort>().BeginOverlay())
+            {
+                using var stream = provider.GetRequiredService<IFileAccessorFactory>().Create(new DirectoryPath(directory.Replace('\\', '/'))).OpenWrite(new AgentFilePath("held.txt"));
+                stream.WriteByte(1);
+            }
+
+            Assert.False(File.Exists(Path.Combine(directory, "held.txt")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

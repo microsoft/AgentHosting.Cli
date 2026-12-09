@@ -34,6 +34,17 @@ public sealed class CopilotEnvironmentResolver
         EnvironmentResolutionContext context, string environmentId, CancellationToken cancellationToken) =>
         ToContext(await _environments.ResolveForProfileAsync(context.Profile, environmentId, cancellationToken).ConfigureAwait(false));
 
+    /// <summary>Resolves the explicit or the active environment from the environment inventory, so its Dataverse organization is current.</summary>
+    /// <param name="environmentId">An explicit environment id, or <see langword="null"/> for the active selection.</param>
+    /// <param name="cancellationToken">Cancels the resolution.</param>
+    /// <returns>The resolved environment context.</returns>
+    public async Task<CopilotEnvironmentContext> ResolveFromInventoryAsync(string? environmentId, CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveAsync(environmentId, cancellationToken).ConfigureAwait(false);
+
+        return environmentId is null ? await ResolveForContextAsync(resolved.Context!, resolved.EnvironmentId, cancellationToken).ConfigureAwait(false) : resolved;
+    }
+
     /// <summary>
     /// Every environment the operator can reach, resolved from one listing.
     /// </summary>

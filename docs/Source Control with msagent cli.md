@@ -20,7 +20,7 @@ What is not managed in a repo is the environment configuration and local sync st
 ```
 
 - **`.config/agent.config.json`** ties the project to your specific tenant, environment and agent IDs, and holds your deployment records. If a teammate clones the repo and runs `agent init` (or `create`), they get their own binding. Committing yours could cause confusion or accidental cross-environment deploys if someone reuses your IDs against the wrong tenant.
-- **`.mcs/`** (inside the agent folder, for example `<agent-folder>/.mcs/`) holds local sync state and caches such as `botdefinition.json`, `changetoken.txt`, `conn.json`, `.connections-cache.json` and `workflow-state.json`. The CLI creates it with its own `.gitignore`, so it is ignored by default, but adding it to your repo's `.gitignore` as well keeps it explicit.
+- **`.mcs/`** (inside the agent folder, for example `<agent-folder>/.mcs/`) holds local sync state and caches such as `botdefinition.json`, `changetoken.txt`, `conn.json`, `.connections-cache.json` and `workflow-state.json`. The CLI creates it with its own `.gitignore`, so it is ignored by default, but adding it to your repo's `.gitignore` as well keeps it explicit. `conn.json` names the one environment the workspace is connected to: cloning sets it, and among deploys only one to the agent's dev deployment, or `agent deploy --retarget`, sets or changes it. A deploy to test or production leaves it as it is.
 
 The files and folders that should be committed are the agent definition itself, for example:
 
@@ -71,7 +71,7 @@ To update local out-of-sync folders and get your local folder back in sync to wo
 2. Ensure you have got your local-out-of-sync working folder backed up with a git commit and to your remote in the scenario you ever need to roll back
 3. This path is assuming the source of truth in this scenario is on the cloud and you’re going to overwrite your local changes
 4. Ensure you are authenticated with the msagent CLI. Pull uses the environment and agent in the workspace's established cloud connection, not the current `env select` value.
-5. Confirm that the project is connected to the intended cloud agent. If it is disconnected, use the cloud-clone procedure above; running `agent init` does not reconnect it.
+5. Confirm that the project is connected to the intended cloud agent. If it is disconnected, use the cloud-clone procedure above; running `agent init` does not reconnect it. A deploy to a test or production deployment neither connects nor moves the workspace, so pull keeps reading the environment the workspace is connected to, normally dev.
 6. In the connected project, run `command: msagent agent pull -an "<agent-name>" -p <project-path>` to retrieve the cloud definition, then review any reported conflicts before continuing.
 
 Use  git diff  /  git status  to see exactly what differs between your last commit and the pulled cloud state.
@@ -89,5 +89,5 @@ records.
 ### Notes
 
 - The local  agentId  in  .config/agent.config.json  is a local tracking handle — it can differ after re-init and it's fine.
-- `agent init` registers a new disconnected record whether or not the definition was deployed previously. It does not restore `mcsAgentId` by schema name or create a cloud agent. A subsequent `agent pull` fails with `workspace-disconnected` until the project has a supported cloud connection.
+- `agent init` registers a new disconnected record whether or not the definition was deployed previously. It does not restore `mcsAgentId` by schema name or create a cloud agent. A subsequent `agent pull` fails with `workspace-disconnected` until the project has a supported cloud connection. A deploy to a test or production deployment does not connect it either.
 - Deployment records are not restored by `init`. Do not assume that creating a deployment for an initialized record will target the old cloud agent. For an existing cloud agent, use the clone-generated tracking and inspect `msagent deployment list` before selecting a deployment.

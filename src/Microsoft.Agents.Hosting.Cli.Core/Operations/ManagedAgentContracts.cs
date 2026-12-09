@@ -303,6 +303,9 @@ public sealed record ManagedAgentShowResult : ITextGridRenderable
             yield return $"        deploymentType    {deployment.DeploymentType}";
             yield return $"        homeEnvironmentId {deployment.HomeEnvironmentId}";
             yield return $"        environmentId     {TextGrid.DescribeOrDash(deployment.EnvironmentId)}";
+            yield return $"        dataverseUrl      {TextGrid.DescribeOrDash(deployment.DataverseUrl)}";
+            yield return $"        mcsAgentId        {TextGrid.DescribeOrDash(deployment.McsAgentId)}";
+            yield return $"        mcsWorkflowId     {TextGrid.DescribeOrDash(deployment.McsWorkflowId)}";
             yield return $"        createdBy         {TextGrid.DescribePrincipal(deployment.CreatedBy)}";
             yield return $"        lastDeployedBy    {TextGrid.DescribePrincipal(deployment.LastDeployedBy)}";
             yield return $"        lastDeployedTime  {TextGrid.DescribeTimestamp(deployment.LastDeployedTime)}";
@@ -818,6 +821,9 @@ public sealed record ManagedAgentDeployRequest
     /// </summary>
     public bool Overwrite { get; init; }
 
+    /// <summary>Moves the workspace's connection to the deployment's environment when it is connected elsewhere.</summary>
+    public bool Retarget { get; init; }
+
     /// <summary>
     /// The project directory the command acts on. The current directory when omitted.
     /// </summary>
@@ -827,6 +833,9 @@ public sealed record ManagedAgentDeployRequest
 /// <summary>Result of <c>msagent agent deploy</c> on the MCS path.</summary>
 public sealed record ManagedAgentDeployResult : ITextGridRenderable
 {
+    /// <summary>The action a deploy to another environment reports when it leaves the workspace as it is.</summary>
+    public const string PromoteAction = "promote";
+
     /// <summary>Output-envelope schema version.</summary>
     public int SchemaVersion { get; init; } = 1;
 
@@ -848,11 +857,14 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
     /// <summary>The deployment's stage.</summary>
     public required string DeploymentType { get; init; }
 
-    /// <summary>What the deploy did: <c>reattach</c>, <c>push</c>, or <c>retarget</c>.</summary>
+    /// <summary>What the deploy did: <c>push</c>, <c>reattach</c>, <c>retarget</c> or <c>promote</c> for an agent, and <c>create</c>, <c>replace</c> or <c>update</c> for a standalone workflow.</summary>
     public required string Action { get; init; }
 
     /// <summary>The environment the content was pushed to.</summary>
     public required string TargetEnvironmentId { get; init; }
+
+    /// <summary>The environment the agent's workspace is connected to after the deploy, or <see langword="null"/> when it is connected to none.</summary>
+    public string? WorkspaceEnvironmentId { get; init; }
 
     /// <summary>The agent that was deployed to, which is never the clone source.</summary>
     public string? TargetMcsAgentId { get; init; }
@@ -918,6 +930,11 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
                 $"  pushed     {PushedComponentCount + AuxiliaryChangeCount}{(UploadedFileCount > 0 ? $"; {UploadedFileCount} file(s) uploaded" : string.Empty)}",
                 Published ? "  published  yes — the content is live" : "  published  no — the content is a draft. Re-run with --publish to make it live.",
             };
+
+        if (Action == PromoteAction)
+        {
+            lines.Add(WorkspaceEnvironmentId is null ? "  workspace  unchanged; not connected to an environment" : $"  workspace  unchanged; still connected to {WorkspaceEnvironmentId}");
+        }
 
         lines.AddRange(Warnings.Select(warning => $"  warning    {warning}"));
 
@@ -1221,6 +1238,15 @@ public sealed record AgentDeploymentShowResult : ITextGridRenderable
     /// <summary>The agent's home environment.</summary>
     public string? HomeEnvironmentId { get; init; }
 
+    /// <summary>The target environment's Dataverse organization URL, once a command has resolved it.</summary>
+    public string? DataverseUrl { get; init; }
+
+    /// <summary>The Copilot Studio agent the target environment holds, for an MCS agent deployed there.</summary>
+    public string? McsAgentId { get; init; }
+
+    /// <summary>The workflow the target environment holds, for a standalone workflow deployed there.</summary>
+    public string? McsWorkflowId { get; init; }
+
     /// <summary>When the deployment last deployed successfully.</summary>
     public DateTimeOffset? LastDeployedOn { get; init; }
 
@@ -1247,6 +1273,9 @@ public sealed record AgentDeploymentShowResult : ITextGridRenderable
                 ["Stage", DeploymentType],
                 ["Environment", TextGrid.DescribeOrDash(EnvironmentId)],
                 ["Home environment", TextGrid.DescribeOrDash(HomeEnvironmentId)],
+                ["Dataverse URL", TextGrid.DescribeOrDash(DataverseUrl)],
+                ["MCS agent id", TextGrid.DescribeOrDash(McsAgentId)],
+                ["MCS workflow id", TextGrid.DescribeOrDash(McsWorkflowId)],
                 ["Last deployed", TextGrid.DescribeTimestamp(LastDeployedOn)],
                 ["Enabled", IsEnabled ? "yes" : "no"],
                 ["Quarantined", IsQuarantined ? QuarantinedReason ?? "yes" : "no"],

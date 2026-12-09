@@ -26,7 +26,8 @@ public sealed class SyncWorkspaceAdapterWorkflowTests
             new StubComponentCollectionClient(),
             new StubOperationContextProvider(),
             new AgentHostDataverseHttpClientAccessor(new StubSyncAuthProvider()),
-            new CopilotChangeMapper());
+            new CopilotChangeMapper(),
+            new OverlayFileAccessorFactory());
 
     private static RecordingWorkspaceSynchronizer SynchronizerWithWorkflow(string? errorMessage = null)
     {
