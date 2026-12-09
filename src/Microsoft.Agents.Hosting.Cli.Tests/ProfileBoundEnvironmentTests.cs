@@ -97,6 +97,81 @@ public sealed class ProfileBoundEnvironmentTests : IDisposable
         Assert.Equal(1, client.Calls);
     }
 
+    [Theory]
+    [InlineData("11111111-2222-3333-4444-555555555555")]
+    [InlineData("China Production")]
+    public async Task ChinaUserResolvesNonDefaultIdAndNameThroughCapturedInventory(string selector)
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        const string organization = "https://contoso.crm.dynamics.cn/";
+        var target = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.China);
+        var profile = Profile() with { ProfileId = "captured", Cloud = CloudInstance.China };
+        var endpoint = new Uri("https://advertised.api.powerplatform.partner.microsoftonline.cn/");
+        var factory = new Factory(new Inventory(() => Task.FromResult<IReadOnlyList<PowerPlatformEnvironment>>(
+            [Environment(id) with { DisplayName = "China Production", ApiEndpoint = endpoint, ApiAudience = target.Audience, InstanceUrl = organization }])));
+
+        var resolved = await FactoryService(factory).ResolveForContextAsync(new(profile, target), selector,
+            [new(selector, profile.TenantId, organization)], default);
+
+        Assert.Equal(id, resolved.EnvironmentId);
+        Assert.Equal(endpoint, resolved.ApiEndpoint);
+        Assert.True(resolved.DataverseIdentityVerified);
+        Assert.Same(profile, Assert.Single(factory.Contexts).Profile);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChinaKnownIdDiscoveryRejectsConflictingRecordedCoordinates(bool tenantConflict)
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var target = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.China);
+        var profile = Profile() with { ProfileId = "captured", Cloud = CloudInstance.China };
+        var factory = new Factory(new Inventory(() => Task.FromResult<IReadOnlyList<PowerPlatformEnvironment>>(
+            [Environment(id) with
+            {
+                ApiEndpoint = new Uri("https://advertised.api.powerplatform.partner.microsoftonline.cn/"),
+                ApiAudience = target.Audience, InstanceUrl = "https://contoso.crm.dynamics.cn/",
+            }])));
+
+        var failure = await Assert.ThrowsAnyAsync<AgentHostingException>(() => FactoryService(factory).ResolveForContextAsync(
+            new(profile, target), id,
+            [new(id, tenantConflict ? "tenant-b" : "tenant-a", tenantConflict ? "https://contoso.crm.dynamics.cn/" : "https://other.crm.dynamics.cn/")],
+            default));
+
+        Assert.IsType(tenantConflict ? typeof(EnvironmentTenantMismatchException) : typeof(EndpointTrustException), failure);
+        Assert.Single(factory.Contexts);
+    }
+
+    [Fact]
+    public async Task ChinaKnownIdCannotSelectAnotherEnvironmentWithThatDisplayName()
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        var target = PowerPlatformApiTargetSelection.TargetFor(CloudInstance.China);
+        var factory = new Factory(new Inventory(() => Task.FromResult<IReadOnlyList<PowerPlatformEnvironment>>(
+            [Environment("22222222-2222-3333-4444-555555555555") with
+            {
+                DisplayName = id, ApiEndpoint = new Uri("https://advertised.api.powerplatform.partner.microsoftonline.cn/"),
+                ApiAudience = target.Audience,
+            }])));
+
+        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() => FactoryService(factory).ResolveForContextAsync(
+            new(Profile() with { Cloud = CloudInstance.China }, target), id, [], default));
+    }
+
+    [Fact]
+    public async Task ChinaServicePrincipalCannotDiscoverMissingAdvertisedEndpoint()
+    {
+        var profile = Profile() with { Cloud = CloudInstance.China, PrincipalType = AuthPrincipalType.ServicePrincipal };
+        var factory = new Factory(new Inventory(() => throw new InvalidOperationException("Inventory must not run.")));
+
+        await Assert.ThrowsAsync<EnvironmentNotSelectedException>(() => FactoryService(factory).ResolveForContextAsync(
+            new(profile, PowerPlatformApiTargetSelection.TargetFor(CloudInstance.China)),
+            "11111111-2222-3333-4444-555555555555", [], default));
+
+        Assert.Empty(factory.Contexts);
+    }
+
     [Fact]
     public async Task SameTenantDifferentProfileCannotUseOwnedOverride()
     {

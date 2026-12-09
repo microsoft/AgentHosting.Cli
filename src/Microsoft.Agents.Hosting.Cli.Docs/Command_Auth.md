@@ -81,8 +81,10 @@ Before remote writes, an unverified ID/URL mapping is checked using Dataverse
 for the captured target within that invocation, not persisted as a verification cache.
 Deploy, activation, and publish retain the same captured profile and target. Local show/rename
 and `test ask` do not require this identity read. Ordinary supported MCS commands do not
-inventory-precheck known targets: missing/inaccessible targets are reported by the addressed
-service. User `env select` explicitly refreshes inventory. AMS-specific routes retain their
+inventory-precheck known targets, except for China user profiles that need an advertised
+environment endpoint. That discovery uses the exact ID and checks recorded tenant/organization
+coordinates; SP discovery remains disabled. Otherwise missing/inaccessible targets are reported
+by the addressed service. User `env select` explicitly refreshes inventory. AMS-specific routes retain their
 existing discovery behavior for advertised endpoints; they are not enabled for SP.
 
 SP attribution uses a validated tenant-local token `oid` and `ObjectType: ServicePrincipal`,

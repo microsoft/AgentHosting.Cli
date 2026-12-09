@@ -315,7 +315,9 @@ public sealed class EnvironmentSelectionService
         var selected = await ResolveDefaultAsync(context, required: false, cancellationToken).ConfigureAwait(false);
         var matchingDefault = selected is not null && SameId(NormalizeId(selected.EnvironmentId), id) ? selected : null;
         var hints = coordinates.Where(hint => SameId(NormalizeId(hint.EnvironmentId), id)).ToList();
-        var discovered = matchingDefault is null && !IsKnownId(environment.Trim(), id)
+        var discovered = matchingDefault is null
+            && (!IsKnownId(environment.Trim(), id)
+                || context.Target.Cloud == Auth.CloudInstance.China && context.Profile.PrincipalType == AuthPrincipalType.User)
             ? await ResolveAvailableAsync(context, environment, cancellationToken).ConfigureAwait(false)
             : null;
 
@@ -375,13 +377,14 @@ public sealed class EnvironmentSelectionService
             requestedUrl = RequireOrganizationUrl(requested, PowerPlatformCloudMap.ForTarget(context.Target));
         }
         var environments = await ListAvailableAsync(context, cancellationToken).ConfigureAwait(false);
+        var knownId = IsKnownId(requested, NormalizeId(requested));
         var exact = environments.Where(e => requestedUrl is null
             && SameId(NormalizeId(e.EnvironmentId), NormalizeId(requested))).ToList();
-        if (exact.Count == 0)
+        if (exact.Count == 0 && !knownId)
             exact = environments.Where(e => requestedUrl is not null
                 ? Uri.TryCreate(e.InstanceUrl, UriKind.Absolute, out var linkedUrl) && linkedUrl == requestedUrl
                 : SameId(e.UniqueName ?? string.Empty, requested) || SameId(e.DisplayName, requested)).ToList();
-        var matches = exact.Count > 0 || requestedUrl is not null
+        var matches = exact.Count > 0 || requestedUrl is not null || knownId
             ? exact
             : environments.Where(e => e.DisplayName.Contains(requested, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count > 1)

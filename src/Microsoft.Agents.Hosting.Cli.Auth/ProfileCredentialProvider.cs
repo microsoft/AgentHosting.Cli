@@ -231,6 +231,12 @@ public sealed class ProfileCredentialProvider : IProfileCredentialProvider, IOwn
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(profile);
         ProfileCredentialValidation.Target(profile);
+        if (profile.PrincipalType == AuthPrincipalType.ServicePrincipal && targetTenantId is not null
+            && ProfileCredentialValidation.ParseGuid(targetTenantId, "target tenant")
+                != ProfileCredentialValidation.ParseGuid(profile.TenantId, "profile tenant"))
+            throw new TokenClaimException("The destination tenant does not match the captured application profile.",
+                TokenClaimFailure.WrongTenant,
+                "Select the intended application profile and target its bound tenant.");
         if (profile.CredentialReference is null)
         {
             var legacy = _legacyClients ?? throw new AuthProfileStateException("Captured legacy credential adapters are not configured.");

@@ -60,7 +60,10 @@ Selection requires a known tenant matching the captured profile and a trusted AP
 An unknown tenant or tenant mismatch is rejected without replacing the existing selection.
 SP known IDs need not appear in inventory; the addressed service reports missing or inaccessible
 targets when subsequently used. Ordinary supported MCS commands also skip inventory for known
-targets; user `env select` deliberately remains an explicit refresh path.
+targets, except that a China user must discover an exact ID when no advertised environment
+endpoint is recorded. The result must agree with matching recorded tenant and Dataverse
+coordinates. A known ID is never matched against another environment's display name.
+SP discovery remains disabled; user `env select` deliberately remains an explicit refresh path.
 
 Matching owned stored coordinates can be reused. SP ID-only selection does not discover a
 Dataverse URL or prove access. MCS operations that require a missing URL fail with
