@@ -557,6 +557,14 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
   differently connected or skipped collections produce warnings.
 - `--overwrite` doesn't replace cloud changes that would delete or replace knowledge files changed
   locally; the deploy stops with [17025](ErrorCodes/17025.md) so you can pull first.
+- Without `--overwrite`, a dev deploy doesn't update a custom connector that changed in the
+  environment since the project last synced. When the project changed it too, the deploy stops with
+  [17009](ErrorCodes/17009.md) before pushing the workspace that reported the conflict, as for any
+  conflicting change; component collections pushed before that workspace may already have changed in
+  the environment. A deploy that creates, reattaches, or retargets the agent has no sync record for
+  the connectors the environment already holds, so it treats each one whose content differs as
+  changed: the deploy is recorded and fails with [14052](ErrorCodes/14052.md), naming each such
+  connector.
 - For an MCSAgent, deployment records are updated even when content or workflow-activation warnings remain.
   With `--publish`, content/activation blockers withhold publication and fail the command after
   recording the deploy; informational notices alone do not prevent publication.
@@ -584,7 +592,11 @@ service stored. It leaves out changes to the agent's settings and icon, its comp
 links, connection references, and environment variables. Earlier builds also counted the settings and
 icon changes, so the same push can now report a lower number. `auxiliaryChangeCount` counts the
 workflows sent that the reported changes do not already include, and `uploadedFileCount` the knowledge
-and attachment files.
+and attachment files. `pushedItemCount` counts every item the push stored, counting each component,
+custom connector, AI prompt, workflow, connection reference, and settings change once; for an
+MCSAgent it is the number the text output reports as `pushed`. A standalone workflow deploy reports a
+`pushedComponentCount` of 1 and a `pushedItemCount` of the workflow plus each connection reference it
+had to declare.
 
 For an MCSAgent, `action` is `push`, `reattach`, `retarget`, or `promote`. `workspaceEnvironmentId`
 names the environment the workspace is connected to after the deploy: the deployment's environment,

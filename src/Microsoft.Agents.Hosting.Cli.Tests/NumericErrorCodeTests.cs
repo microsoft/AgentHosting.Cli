@@ -204,6 +204,25 @@ public sealed class NumericErrorCodeTests
     }
 
     [Fact]
+    public void ACustomConnectorPushFailure_RendersTheRecordedDeployWithItsOtherWarnings()
+    {
+        const string skippedCollection = "The component collection declared as 'Shared' was not pushed: it holds no project inside this one.";
+        var deployed = new ManagedAgentDeployResult { AgentId = "agent-1", DisplayName = "Contoso", DeploymentId = "deployment-1", DeploymentName = "dev", DeploymentType = "dev", Action = "push", TargetEnvironmentId = "env-1", SchemaName = "con_agent", Warnings = [skippedCollection] };
+        var failure = ManagedAgentException.CustomConnectorPushFailed(deployed, [new CopilotConnectorFailure { SchemaName = "Mcs.Connector.Weather", Reason = "Failed to push custom connector 'Weather': denied" }]);
+        var json = new StringWriter();
+        var text = new StringWriter();
+
+        Assert.Equal(ExitCodes.Failure, new CliOutputRenderer(json, new StringWriter(), color: false).RenderFailure(failure, json: true));
+        Assert.Equal(ExitCodes.Failure, new CliOutputRenderer(new StringWriter(), text, color: false).RenderFailure(failure, json: false));
+
+        using var document = JsonDocument.Parse(json.ToString());
+        Assert.Equal(ErrorCodes.Deployment.CustomConnectorPushFailed, document.RootElement.GetProperty("errorCode").GetInt32());
+        Assert.Equal("dev", document.RootElement.GetProperty("partialResult").GetProperty("deploymentName").GetString());
+        Assert.Equal(skippedCollection, Assert.Single(document.RootElement.GetProperty("partialResult").GetProperty("warnings").EnumerateArray()).GetString());
+        Assert.Contains(skippedCollection, text.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DistinctConditions_SharingAnErrorKindHaveDifferentCodes()
     {
         var lookup = ManagedAgentException.ConnectionReferenceNotDeclared("reference", "workspace", [], "list");
