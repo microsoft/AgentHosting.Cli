@@ -5,7 +5,7 @@ namespace Microsoft.Agents.Hosting.Cli.Core.Playground;
 /// <summary>Installs the global playground package using the user's detected npm.</summary>
 public interface IPlaygroundGlobalInstaller
 {
-    Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken);
+    Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken, PlaygroundVersion? minimumVersion = null);
 }
 
 /// <summary>Safe, fixed categories for a global playground installation failure.</summary>
@@ -89,7 +89,7 @@ public sealed class PlaygroundGlobalInstaller : IPlaygroundGlobalInstaller
         _processRunner = processRunner;
     }
 
-    public async Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken)
+    public async Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken, PlaygroundVersion? minimumVersion = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -147,7 +147,7 @@ public sealed class PlaygroundGlobalInstaller : IPlaygroundGlobalInstaller
         PlaygroundToolDiscoveryResult verification;
         try
         {
-            verification = await _toolLocator.LocateAsync(cancellationToken).ConfigureAwait(false);
+            verification = await _toolLocator.LocateAsync(cancellationToken, minimumVersion).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -163,7 +163,7 @@ public sealed class PlaygroundGlobalInstaller : IPlaygroundGlobalInstaller
         }
 
         if (verification.Tool is not { } installedTool ||
-            installedTool.Version < PlaygroundToolLocator.MinimumPlaygroundVersion)
+            installedTool.Version < (minimumVersion ?? PlaygroundToolLocator.MinimumPlaygroundVersion))
         {
             throw verification.Tool is null && verification.Rejections.Any(
                     rejection => rejection.Failure.Kind == PlaygroundFailureKind.ProbeTimedOut)

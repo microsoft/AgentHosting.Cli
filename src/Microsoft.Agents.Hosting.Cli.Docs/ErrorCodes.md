@@ -342,7 +342,7 @@ cancellation omit telemetry error codes. A child or npm exit status is not a reg
 | [19016](ErrorCodes/19016.md) | Playground installation registry/network failure. |
 | [19017](ErrorCodes/19017.md) | Playground installation timed out. |
 | [19018](ErrorCodes/19018.md) | Playground installation failed. |
-| [19019](ErrorCodes/19019.md) | Playground post-install verification failed. |
+| [19019](ErrorCodes/19019.md) | Playground post-install verification failed; check `PATH` and the minimum version for the selected route. |
 | [19020](ErrorCodes/19020.md) | Invalid playground launch configuration or incompatible hosted Direct Line session. |
 | [19021](ErrorCodes/19021.md) | Playground process start or private session handoff failed. |
 | [19022](ErrorCodes/19022.md) | Playground child process exited unsuccessfully. |

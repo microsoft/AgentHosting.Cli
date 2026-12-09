@@ -125,6 +125,9 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             }
 
             var isHosted = isDirectLine && _request.IsHostedDirectLine;
+            var minimumVersion = isHosted
+                ? PlaygroundToolLocator.MinimumHostedPlaygroundVersion
+                : PlaygroundToolLocator.MinimumPlaygroundVersion;
             PlaygroundConnection connection;
             if (isDirectLine)
             {
@@ -169,7 +172,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
             PlaygroundToolDiscoveryResult discovery;
             try
             {
-                discovery = await _locator.LocateAsync(cancellationToken).ConfigureAwait(false);
+                discovery = await _locator.LocateAsync(cancellationToken, minimumVersion).ConfigureAwait(false);
                 tool = discovery.Tool;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -243,7 +246,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
 
             if (tool is null)
             {
-                var consent = await GetInstallConsentAsync(stderr, cancellationToken).ConfigureAwait(false);
+                var consent = await GetInstallConsentAsync(stderr, minimumVersion, cancellationToken).ConfigureAwait(false);
                 if (!consent)
                 {
                     installResult = PlaygroundInstallResult.Declined;
@@ -257,7 +260,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
 
                 try
                 {
-                    tool = await _installer.InstallAsync(cancellationToken).ConfigureAwait(false);
+                    tool = await _installer.InstallAsync(cancellationToken, minimumVersion).ConfigureAwait(false);
                     installResult = PlaygroundInstallResult.Installed;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -529,6 +532,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
 
     private async Task<bool> GetInstallConsentAsync(
         TextWriter stderr,
+        PlaygroundVersion minimumVersion,
         CancellationToken cancellationToken)
     {
         if (_request.NonInteractive || _isInputRedirected())
@@ -542,7 +546,7 @@ internal sealed class PlaygroundExecution : IPlaygroundStreamingResult, IStreami
         }
 
         var detail =
-            $"The playground is missing or below the required version. Install {PackageSpecifier} globally? npm install -g runs package lifecycle scripts. Type install to continue.";
+            $"The playground is missing or below the required version {minimumVersion}. Install {PackageSpecifier} globally? npm install -g runs package lifecycle scripts. Type install to continue.";
         try
         {
             return await _confirmation

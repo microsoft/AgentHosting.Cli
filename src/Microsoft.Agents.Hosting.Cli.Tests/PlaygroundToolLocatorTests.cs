@@ -120,6 +120,20 @@ public sealed class PlaygroundToolLocatorTests
     }
 
     [Fact]
+    public async Task Locate_SkipsAnOlderPlaygroundWhenHostedDirectLineRequiresARelease()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "agentsplayground");
+        var environment = EnvironmentWithDirectPlayground(path);
+        var runner = new RecordingProcessRunner(_ => new PlaygroundProcessResult(0, "0.2.30", string.Empty));
+        var locator = CreateLocator(environment, runner);
+
+        var hosted = await locator.LocateAsync(CancellationToken.None, PlaygroundToolLocator.MinimumHostedPlaygroundVersion);
+        Assert.Null(hosted.Tool);
+        Assert.Equal(PlaygroundFailureKind.BelowMinimum, Assert.Single(hosted.Rejections).Failure.Kind);
+        Assert.NotNull((await locator.LocateAsync(CancellationToken.None)).Tool);
+    }
+
+    [Fact]
     public async Task Locate_MapsProbeTimeoutToSanitizedCategorizedFailure()
     {
         var path = Path.Combine(Path.GetTempPath(), "agentsplayground");

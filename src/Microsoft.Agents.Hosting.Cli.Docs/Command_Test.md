@@ -153,9 +153,9 @@ Use CopilotStudio Client for agents requiring Microsoft sign-in. Wait for Connec
 composer in the browser rather than assuming process start means a connection is ready.
 
 The feature-controlled AMS route instead obtains a conversation token from AMS
-and hands it privately to a compatible Playground build; it does not use this
+and hands it privately to Agents Playground `0.2.31` or newer; it does not use this
 masked prompt. See the [developer reference](../Microsoft.Agents.Hosting.Cli/agent.md#hosted-code-agents-in-playground)
-for its separate selectors, prerequisites, and interim-build requirement.
+for its separate selectors and prerequisites.
 
 ### Installation and lifetime
 

@@ -887,6 +887,26 @@ public sealed class PlaygroundExecutionTests
         Assert.DoesNotContain("masked terminal prompt", doubles.Output.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task HostedDirectLineUpgradesAnOlderPlaygroundBeforeRequestingAToken()
+    {
+        var doubles = new Doubles
+        {
+            Tool = Tool("0.2.30"),
+            InstallTool = Tool("0.2.31"),
+        };
+        var request = HostedRequest() with { NonInteractive = true, InstallPlayground = true };
+        doubles.CreateConversation = (_, _) =>
+        {
+            Assert.Equal(1, doubles.InstallCalls);
+            return Task.FromResult<PlaygroundConnection>(Conversation());
+        };
+
+        Assert.Equal(0, await RenderAsync(CreateExecution(request, doubles)));
+        Assert.Equal(1, doubles.ConversationCalls);
+        Assert.Equal(1, doubles.LaunchCalls);
+    }
+
     [Theory]
     [InlineData("json")]
     [InlineData("prerequisite")]
@@ -1116,8 +1136,8 @@ public sealed class PlaygroundExecutionTests
         public IPlaygroundGlobalInstaller Installer => new DelegateInstaller(Install);
         public IPlaygroundLauncher Launcher => new DelegateLauncher(Launch, this);
         public IConfirmationPrompt Confirmation => new DelegateConfirmation(Confirm);
-        public PlaygroundTool? Tool { get; set; } = Tool("0.2.30");
-        public PlaygroundTool? InstallTool { get; set; } = Tool("0.2.30");
+        public PlaygroundTool? Tool { get; set; } = Tool("0.2.31");
+        public PlaygroundTool? InstallTool { get; set; } = Tool("0.2.31");
         public PlaygroundToolDiscoveryResult? DiscoveryResult { get; set; }
         public Exception? LocateException { get; set; }
         public bool IsInputRedirected { get; set; }
@@ -1164,7 +1184,7 @@ public sealed class PlaygroundExecutionTests
         private sealed class DelegateInstaller(
             Func<CancellationToken, Task<PlaygroundTool>> callback) : IPlaygroundGlobalInstaller
         {
-            public Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken) =>
+            public Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken, PlaygroundVersion? minimumVersion = null) =>
                 callback(cancellationToken);
         }
 
@@ -1184,8 +1204,15 @@ public sealed class PlaygroundExecutionTests
         Func<CancellationToken, Task<PlaygroundToolDiscoveryResult>> detectNpm,
         Func<PlaygroundTool?, CancellationToken, Task<PlaygroundToolDiscoveryResult>> detectNode) : IPlaygroundToolLocator
     {
-        public Task<PlaygroundToolDiscoveryResult> LocateAsync(CancellationToken cancellationToken) =>
-            locate(cancellationToken);
+        public async Task<PlaygroundToolDiscoveryResult> LocateAsync(
+            CancellationToken cancellationToken,
+            PlaygroundVersion? minimumVersion = null)
+        {
+            var result = await locate(cancellationToken);
+            return result.Tool is { } tool && minimumVersion is { } required && tool.Version < required
+                ? new PlaygroundToolDiscoveryResult(null, result.Rejections)
+                : result;
+        }
 
         public Task<PlaygroundToolDiscoveryResult> DetectNpmAsync(CancellationToken cancellationToken) =>
             detectNpm(cancellationToken);

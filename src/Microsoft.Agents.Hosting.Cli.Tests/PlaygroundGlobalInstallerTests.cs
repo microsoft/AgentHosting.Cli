@@ -37,6 +37,24 @@ public sealed class PlaygroundGlobalInstallerTests
     }
 
     [Fact]
+    public async Task InstallAsync_RejectsAnOlderMirrorPackageForHostedDirectLine()
+    {
+        var locator = new RecordingLocator
+        {
+            NpmResult = Discovery(Tool("10.9.2", "/usr/bin/npm")),
+            LocateResult = Discovery(Tool("0.2.30", "/usr/bin/agentsplayground")),
+        };
+        var runner = new RecordingRunner(_ => new PlaygroundProcessResult(0, string.Empty, string.Empty));
+        var installer = new PlaygroundGlobalInstaller(locator, runner);
+
+        var failure = await Assert.ThrowsAsync<PlaygroundInstallException>(() =>
+            installer.InstallAsync(CancellationToken.None, PlaygroundToolLocator.MinimumHostedPlaygroundVersion));
+
+        Assert.Equal(PlaygroundInstallFailureKind.PostVerification, failure.Kind);
+        Assert.Equal(["detect-npm", "locate"], locator.Calls);
+    }
+
+    [Fact]
     public async Task InstallAsync_VerifiesTheInstalledPlaygroundsNodeRuntime()
     {
         var locator = new RecordingLocator
@@ -416,7 +434,9 @@ public sealed class PlaygroundGlobalInstallerTests
             return Task.FromResult(NodeResult);
         }
 
-        public Task<PlaygroundToolDiscoveryResult> LocateAsync(CancellationToken cancellationToken)
+        public Task<PlaygroundToolDiscoveryResult> LocateAsync(
+            CancellationToken cancellationToken,
+            PlaygroundVersion? minimumVersion = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Calls.Add("locate");

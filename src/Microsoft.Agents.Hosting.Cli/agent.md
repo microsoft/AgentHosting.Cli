@@ -233,16 +233,13 @@ or telemetry. The Windows pipe is restricted to the current user; Unix uses a
 `0600` socket in a `0700` directory. The one-use UTF-8 JSON handoff is bounded
 to 8 KiB and its endpoint is removed after use or failure.
 
-This requires a Playground build containing
-[OfficeDev/microsoft-365-agents-playground#1007](https://github.com/OfficeDev/microsoft-365-agents-playground/pull/1007),
-using the protocol at revision `dd3ed319dc9a78c164f9a357e74fa4999ba97144`.
-The existing minimum version check does not prove that the interim protocol
-is present; put a compatible build on `PATH`. Installing `@latest` does not
-guarantee support until that change is released.
+This requires Agents Playground `0.2.31` or newer on `PATH`. Upgrade with
+`npm install -g @microsoft/m365agentsplayground@latest` and verify with
+`agentsplayground --version`. Other Playground routes still support `0.2.30`.
 
 Only the global public-cloud origin `https://directline.botframework.com` is
 supported. Incompatible AMS responses fail closed rather than changing the
-endpoint or account. Playground resumes the issued conversation, owns token
+endpoint or account. Playground starts the token-bound conversation, owns token
 refresh, and enforces the bound user identity. Relaunch from the CLI for an
 expired session. Startup acknowledgement confirms handoff, not a connected
 browser or a successful agent exchange.

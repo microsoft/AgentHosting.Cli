@@ -227,11 +227,9 @@ Wait for Connected and an enabled composer; process start is insufficient.
 
 #### AMS-hosted code-agent connection
 
-The separate AMS Direct Line route requires `AmsFeatures` and a compatible
-Playground build containing
-[OfficeDev/microsoft-365-agents-playground#1007](https://github.com/OfficeDev/microsoft-365-agents-playground/pull/1007)
-(protocol revision `dd3ed319dc9a78c164f9a357e74fa4999ba97144`).
-The generic `0.2.30` minimum is not a capability check for this interim feature.
+The separate AMS Direct Line route requires `AmsFeatures` and the published
+Agents Playground `0.2.31` or newer. Use the released package, not a local
+build from the upstream pull request.
 See the [hosted-code-agent reference](../../src/Microsoft.Agents.Hosting.Cli/agent.md#hosted-code-agents-in-playground)
 for configuration and selection rules.
 
@@ -266,7 +264,8 @@ revisions and approved scope when a live check is performed.
 #### Playground installation and options
 
 The command uses `agentsplayground` on `PATH`, backed by the global
-`@microsoft/m365agentsplayground` package, version `0.2.30` or newer.
+`@microsoft/m365agentsplayground` package, version `0.2.30` or newer
+(`0.2.31` or newer for AMS-hosted Direct Line).
 A working installed tool does not trigger an npm probe. For a missing or old
 tool, interactive use offers
 `npm install -g @microsoft/m365agentsplayground@latest`. This runs lifecycle scripts
