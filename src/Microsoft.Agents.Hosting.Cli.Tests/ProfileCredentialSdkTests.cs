@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -14,6 +15,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Environments;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Identity.Client;
+using Microsoft.Identity.Client.Extensibility;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests;
 
@@ -553,6 +555,165 @@ public sealed class ProfileCredentialSdkTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MacOsUnavailableBrokerUsesLoopbackBrowserWithoutDeviceCode(bool creation)
+    {
+        using var h = new Harness(platform: FakePlatformInfo.Named("macos"));
+        h.Msal.BrokerFailure = new MsalClientException("loopback_redirect_uri", "The broker redirect cannot be used by the system browser.");
+        h.Msal.BrowserResponse = CompleteBrowserSignInAsync;
+        var request = Request(AuthCredentialMethod.Broker, creation: creation, forceInteractive: !creation);
+
+        var result = await h.Adapter.AcquireAsync(request, default);
+
+        Assert.Equal(AuthCredentialMethod.Browser, result.ActualMethod);
+        Assert.Equal(ProfileCredentialTests.Tenant, result.TenantId);
+        Assert.Collection(h.Msal.PublicRequests, first => Assert.True(first.Broker), second => Assert.False(second.Broker));
+        Assert.All(h.Msal.PublicRequests, call => Assert.Same(request, call.Request));
+        var token = Assert.Single(h.Transport.Posts);
+        Assert.Equal("authorization_code", token["grant_type"]);
+        Assert.Equal(request.ClientId.ToString("D"), token["client_id"]);
+        Assert.StartsWith("http://localhost", token["redirect_uri"]);
+        Assert.True(new Uri(token["redirect_uri"]).IsLoopback);
+        Assert.All(h.Transport.RequestUris, uri => Assert.Equal("login.partner.microsoftonline.cn", uri.Host));
+        Assert.Equal("Broker sign-in failed (loopback_redirect_uri), so msagent will use the system browser.", Assert.Single(h.Messages));
+        Assert.DoesNotContain(h.Transport.RequestUris, uri => uri.AbsolutePath.EndsWith("/devicecode", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task MacOsBrokerLibraryFailureCreatesBrowserProfileThatRenewsFromItsPrivateCache()
+    {
+        using var h = new Harness(platform: FakePlatformInfo.Named("macos"));
+        h.Msal.BrokerFailure = new DllNotFoundException("synthetic broker library details");
+        h.Msal.BrowserResponse = CompleteBrowserSignInAsync;
+        var provider = h.Provider();
+        var profile = await provider.AuthenticateAsync(new()
+        {
+            Tenant = ProfileCredentialTests.Tenant,
+            Scopes = ["https://service.test/.default"],
+        }, default);
+        try
+        {
+            Assert.Equal(AuthCredentialMethod.Browser, profile.CredentialMethod);
+            Assert.Equal("interactive", profile.FlowType);
+            h.Files.Profiles.Items.Add(profile);
+            await provider.CompleteCreationAsync(profile, default);
+            h.Msal.PublicRequests.Clear();
+
+            var token = await h.Provider().AcquireAsync(profile, ["https://service.test/.default"], null, default);
+
+            Assert.False(Assert.Single(h.Msal.PublicRequests).Broker);
+            Assert.Equal(profile.HomeAccountId, h.Msal.PublicRequests[0].Request.HomeAccountId);
+            Assert.Equal(profile.TenantId, token.TenantId);
+            Assert.Single(h.Transport.Posts);
+            Assert.DoesNotContain("synthetic broker library details", Assert.Single(h.Messages));
+        }
+        finally
+        {
+            h.Files.Profiles.Items.Clear();
+            await provider.RemoveOwnedCredentialAsync(profile, default);
+        }
+    }
+
+    [Theory]
+    [InlineData("windows")]
+    [InlineData("linux")]
+    public async Task OtherPlatformsRetainDeviceCodeFallback(string platform)
+    {
+        using var h = new Harness(platform: FakePlatformInfo.Named(platform));
+        h.Msal.BrokerFailure = new DllNotFoundException();
+
+        var result = await h.Adapter.AcquireAsync(Request(AuthCredentialMethod.Broker), default);
+
+        Assert.Equal(AuthCredentialMethod.DeviceCode, result.ActualMethod);
+        Assert.Contains(h.Transport.RequestUris, uri => uri.AbsolutePath.EndsWith("/devicecode", StringComparison.Ordinal));
+        Assert.Contains(h.Messages, message => message.Contains("msagent will use a device code.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("canceled")]
+    [InlineData("denied")]
+    [InlineData("throttled")]
+    [InlineData("renewal")]
+    public async Task MacOsBrokerCancellationRejectionAndSilentRenewalNeverStartFallback(string failure)
+    {
+        using var h = new Harness(platform: FakePlatformInfo.Named("macos"));
+        h.Msal.BrokerFailure = failure switch
+        {
+            "canceled" => new MsalClientException(MsalError.AuthenticationCanceledError, "canceled"),
+            "denied" => new MsalServiceException("access_denied", "sensitive service details"),
+            "throttled" => new MsalThrottledServiceException(new MsalServiceException("temporarily_unavailable", "sensitive service details")),
+            _ => new MsalClientException("loopback_redirect_uri", "unavailable"),
+        };
+
+        var error = await Record.ExceptionAsync(() => h.Adapter.AcquireAsync(
+            Request(AuthCredentialMethod.Broker, creation: failure != "renewal"), default));
+
+        Assert.IsAssignableFrom<AgentHostingException>(error);
+        if (failure == "canceled") Assert.IsType<SignInCanceledException>(error);
+        if (failure == "throttled") Assert.IsType<TokenThrottledException>(error);
+        Assert.True(Assert.Single(h.Msal.PublicRequests).Broker);
+        Assert.Empty(h.Messages);
+        Assert.Empty(h.Transport.RequestUris);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MacOsBrowserCancellationNeverStartsDeviceCodeFallback(bool userCanceled)
+    {
+        using var h = new Harness(platform: FakePlatformInfo.Named("macos"));
+        using var ct = new CancellationTokenSource();
+        h.Msal.BrokerFailure = new MsalClientException("loopback_redirect_uri", "unavailable");
+        h.Msal.BrowserResponse = _ =>
+        {
+            if (userCanceled)
+                throw new MsalClientException(MsalError.AuthenticationCanceledError, "canceled");
+            ct.Cancel();
+            return Task.FromCanceled<Uri>(ct.Token);
+        };
+
+        if (userCanceled)
+            await Assert.ThrowsAsync<SignInCanceledException>(() => h.Adapter.AcquireAsync(Request(AuthCredentialMethod.Broker), ct.Token));
+        else
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => h.Adapter.AcquireAsync(Request(AuthCredentialMethod.Broker), ct.Token));
+
+        Assert.Equal(2, h.Msal.PublicRequests.Count);
+        Assert.Empty(h.Transport.Posts);
+    }
+
+    [Fact]
+    public async Task MacOsBrowserRejectionNeverStartsDeviceCodeFallback()
+    {
+        using var h = new Harness(platform: FakePlatformInfo.Named("macos"));
+        h.Msal.BrokerFailure = new MsalClientException("loopback_redirect_uri", "unavailable");
+        h.Msal.BrowserResponse = CompleteBrowserSignInAsync;
+        h.Transport.TokenFailure = () => new(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":"access_denied","error_description":"sensitive service details"}""", Encoding.UTF8, "application/json"),
+        };
+
+        var error = await Assert.ThrowsAsync<Microsoft.Agents.Hosting.Cli.Core.Errors.AuthenticationException>(() =>
+            h.Adapter.AcquireAsync(Request(AuthCredentialMethod.Broker), default));
+
+        Assert.DoesNotContain("sensitive service details", error.Message);
+        Assert.Equal("authorization_code", Assert.Single(h.Transport.Posts)["grant_type"]);
+        Assert.Equal(2, h.Msal.PublicRequests.Count);
+    }
+
+    [Fact]
+    public async Task MacOsBrowserFallbackRejectsNonLoopbackRedirectBeforeAuthentication()
+    {
+        using var h = new Harness(new() { BrowserRedirectUri = "https://not-loopback.test" }, platform: FakePlatformInfo.Named("macos"));
+        h.Msal.BrokerFailure = new MsalClientException("loopback_redirect_uri", "unavailable");
+
+        await Assert.ThrowsAsync<ClientApplicationConfigurationException>(() => h.Adapter.AcquireAsync(Request(AuthCredentialMethod.Broker), default));
+
+        Assert.Empty(h.Transport.RequestUris);
+        Assert.Equal(2, h.Msal.PublicRequests.Count);
+    }
+
+    [Theory]
     [InlineData(AuthCredentialMethod.Broker)]
     [InlineData(AuthCredentialMethod.Browser)]
     [InlineData(AuthCredentialMethod.DeviceCode)]
@@ -680,16 +841,24 @@ public sealed class ProfileCredentialSdkTests
 
     internal static ProfileTokenRequest Request(AuthCredentialMethod method, bool creation = true, bool interaction = true,
         string? reference = null, string? home = null, string? secret = null, ProfileAzureSourceId? source = null, string? certificatePath = null,
-        CloudInstance cloud = CloudInstance.China, string scope = "https://service.test/.default") => new()
-    {
-        Method = method, ClientId = Guid.Parse(ProfileCredentialTests.App),
-        Authority = AgentHostAuthorityResolver.Resolve(cloud, Guid.Parse(ProfileCredentialTests.Tenant)),
-        Scopes = [scope], CacheReference = reference ?? OwnedProfileReferences.New(!ProfileCredentialValidation.IsPublicUser(method)).Value,
-        IsCreation = creation, InteractionAllowed = interaction, HomeAccountId = home,
-        ClientSecret = method == AuthCredentialMethod.ClientSecret ? secret : null,
-        Password = method == AuthCredentialMethod.Password ? secret : null, Username = method == AuthCredentialMethod.Password ? "alice@example.test" : null,
-        CertificatePath = certificatePath, CertificatePassword = method == AuthCredentialMethod.Certificate ? secret : null, PinnedAzureSource = source,
-    };
+        CloudInstance cloud = CloudInstance.China, string scope = "https://service.test/.default", bool forceInteractive = false) => new()
+        {
+            Method = method,
+            ClientId = Guid.Parse(ProfileCredentialTests.App),
+            Authority = AgentHostAuthorityResolver.Resolve(cloud, Guid.Parse(ProfileCredentialTests.Tenant)),
+            Scopes = [scope],
+            CacheReference = reference ?? OwnedProfileReferences.New(!ProfileCredentialValidation.IsPublicUser(method)).Value,
+            IsCreation = creation,
+            ForceInteractive = forceInteractive,
+            InteractionAllowed = interaction,
+            HomeAccountId = home,
+            ClientSecret = method == AuthCredentialMethod.ClientSecret ? secret : null,
+            Password = method == AuthCredentialMethod.Password ? secret : null,
+            Username = method == AuthCredentialMethod.Password ? "alice@example.test" : null,
+            CertificatePath = certificatePath,
+            CertificatePassword = method == AuthCredentialMethod.Certificate ? secret : null,
+            PinnedAzureSource = source,
+        };
 
     private sealed class Harness : IDisposable
     {
@@ -702,21 +871,26 @@ public sealed class ProfileCredentialSdkTests
         internal MsalFactory Msal { get; }
         internal ProfileTokenAcquisition Adapter { get; }
         private readonly AgentHostAuthOptions _options;
+        private readonly IPlatformInfo _platform;
         internal List<string> Messages { get; } = [];
         internal ProfileCredentialProvider Provider(IAuthenticationResultObserver? observer = null) =>
-            new(_options, Files.Profiles, Backend, Adapter, FakePlatformInfo.Unknown(), observer: observer);
-        internal Harness(ProfileCredentialRuntimeOptions? runtime = null, HttpMessageHandler? assertions = null, bool interaction = true, bool realAzure = false)
+            new(_options, Files.Profiles, Backend, Adapter, _platform, observer: observer);
+        internal Harness(ProfileCredentialRuntimeOptions? runtime = null, HttpMessageHandler? assertions = null, bool interaction = true, bool realAzure = false,
+            IPlatformInfo? platform = null)
         {
             runtime ??= new ProfileCredentialRuntimeOptions();
+            _platform = platform ?? FakePlatformInfo.Unknown();
             _options = new() { ConfigDirectory = Files.Directory, InteractionAllowed = interaction };
             _federation = new(runtime, assertions);
-            Msal = new(new ProfileMsalClientFactory(FakePlatformInfo.Unknown(), runtime, _federation, Transport));
+            Msal = new(new ProfileMsalClientFactory(_platform, runtime, _federation, Transport));
             if (realAzure)
             {
                 _azureTransport = new HttpClientTransport(Transport.GetHttpClient());
                 Azure.Inner = new ProfileAzureCredentialSourceFactory(new StaticInteractionPolicy(interaction), _azureTransport);
             }
-            Adapter = new(_options, runtime, Backend, Msal, Azure, new MessagesPresenter(Messages));
+            Adapter = platform is null
+                ? new(_options, runtime, Backend, Msal, Azure, new MessagesPresenter(Messages))
+                : new(_options, runtime, Backend, Msal, Azure, new MessagesPresenter(Messages), _platform);
         }
         public void Dispose() { _azureTransport?.Dispose(); _federation.Dispose(); Transport.Dispose(); Files.Dispose(); }
     }
@@ -726,10 +900,65 @@ public sealed class ProfileCredentialSdkTests
         internal List<(ProfileTokenRequest Request, bool Broker)> PublicRequests { get; } = [];
         internal List<ProfileTokenRequest> ConfidentialRequests { get; } = [];
         internal IPublicClientApplication? BrokerClient { get; set; }
+        internal Exception? BrokerFailure { get; set; }
+        internal Func<Uri, Task<Uri>>? BrowserResponse { get; set; }
         public IPublicClientApplication CreatePublic(ProfileTokenRequest request, bool broker)
-        { PublicRequests.Add((request, broker)); return broker && BrokerClient is not null ? BrokerClient : inner.CreatePublic(request, broker); }
+        {
+            PublicRequests.Add((request, broker));
+            if (broker && BrokerFailure is not null) throw BrokerFailure;
+            var client = broker && BrokerClient is not null ? BrokerClient : inner.CreatePublic(request, broker);
+            return !broker && (request.IsCreation || request.ForceInteractive) && BrowserResponse is not null
+                ? BrowserClientProxy.Create(client, BrowserResponse) : client;
+        }
         public IConfidentialClientApplication CreateConfidential(ProfileTokenRequest request, X509Certificate2? certificate)
         { ConfidentialRequests.Add(request); return inner.CreateConfidential(request, certificate); }
+    }
+
+    public class BrowserClientProxy : DispatchProxy
+    {
+        private IPublicClientApplication _client = null!;
+        private Func<Uri, Task<Uri>> _browserResponse = null!;
+
+        internal static IPublicClientApplication Create(IPublicClientApplication client, Func<Uri, Task<Uri>> browserResponse)
+        {
+            var proxy = Create<IPublicClientApplication, BrowserClientProxy>();
+            var handler = (BrowserClientProxy)proxy;
+            handler._client = client;
+            handler._browserResponse = browserResponse;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var result = targetMethod!.Invoke(_client, args);
+            return result is AcquireTokenInteractiveParameterBuilder interactive
+                ? interactive.WithCustomWebUi(new BrowserUi(_browserResponse))
+                : result;
+        }
+    }
+
+    private sealed class BrowserUi(Func<Uri, Task<Uri>> response) : ICustomWebUi
+    {
+        public Task<Uri> AcquireAuthorizationCodeAsync(Uri authorizationUri, Uri redirectUri, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal(Uri.UriSchemeHttp, redirectUri.Scheme);
+            Assert.True(redirectUri.IsLoopback);
+            return response(authorizationUri);
+        }
+    }
+
+    private static Task<Uri> CompleteBrowserSignInAsync(Uri authorizationUri)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(authorizationUri.Query);
+        Assert.Equal("S256", query["code_challenge_method"]);
+        var callback = new UriBuilder(query["redirect_uri"]!)
+        {
+            Query = $"code=offline-authorization-code&state={Uri.EscapeDataString(query["state"]!)}",
+        };
+        Assert.Equal(Uri.UriSchemeHttp, callback.Scheme);
+        Assert.True(callback.Uri.IsLoopback);
+        return Task.FromResult(callback.Uri);
     }
 
     private sealed class AzureFactory : IProfileAzureCredentialSourceFactory

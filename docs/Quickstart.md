@@ -10,6 +10,10 @@ deployment, evaluations, and live queries use Copilot Studio cloud services.
 
 See the [Prerequisites](../README.md#prerequisites) section of the root README.
 
+On macOS, sign-in falls back to your default browser if the authentication broker
+is unavailable; browser sign-in does not require Company Portal or an SSO plug-in.
+Your organization's authentication policies still apply. See [macOS sign-in](../README.md#macos-sign-in).
+
 # Authenticate & Select Environment
 
 It is recommended to start in a new directory on your local machine. Sign in and select the environment you want to work in. 

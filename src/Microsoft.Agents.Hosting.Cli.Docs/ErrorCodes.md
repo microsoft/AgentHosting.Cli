@@ -129,6 +129,9 @@ mean a change partially completed or its result is uncertain.
 
 ## Authentication
 
+For macOS broker failures or `loopback_redirect_uri`, see the
+[browser fallback and broker recovery guidance](ErrorCodes/12010.md#how-to-fix-it).
+
 | Code | Description |
 | --- | --- |
 | [12001](ErrorCodes/12001.md) | The CLI could not complete authentication or account selection; live-test recovery distinguishes user consent from application credentials and permissions. |

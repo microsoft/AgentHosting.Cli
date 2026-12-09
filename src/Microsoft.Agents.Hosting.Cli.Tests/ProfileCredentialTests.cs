@@ -656,6 +656,71 @@ public sealed class ProfileCredentialTests
         Assert.Empty(h.Backend.Values);
     }
 
+    [Theory]
+    [InlineData("macos", AuthCredentialMethod.Browser)]
+    [InlineData("macos", AuthCredentialMethod.DeviceCode)]
+    [InlineData("windows", AuthCredentialMethod.DeviceCode)]
+    public async Task BrokerFallbackStoresTheActualCredentialMethod(string platform, AuthCredentialMethod actual)
+    {
+        using var h = new Harness();
+        h.Acquisition.Next = new()
+        {
+            AccessToken = "opaque-user-token",
+            HomeAccountId = Home,
+            Username = "alice",
+            TenantId = Tenant,
+            ActualMethod = actual,
+        };
+        var provider = h.NewProvider(platform: FakePlatformInfo.Named(platform));
+
+        var profile = await provider.AuthenticateAsync(new() { Tenant = Tenant }, default);
+        try
+        {
+            Assert.Equal(AuthCredentialMethod.Broker, Assert.Single(h.Acquisition.Requests).Method);
+            Assert.Equal(actual, profile.CredentialMethod);
+            Assert.False(profile.IsActive);
+            Assert.Equal(0, h.Profiles.Writes);
+        }
+        finally { await provider.RemoveOwnedCredentialAsync(profile, default); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MacOsBrowserFallbackPreservesCorporateAccountRestriction(bool consent)
+    {
+        using var h = new Harness();
+        const string tenant = MicrosoftCorporateAccountPolicy.MicrosoftTenantId;
+        h.Acquisition.Next = new()
+        {
+            AccessToken = "opaque-user-token",
+            HomeAccountId = Home,
+            Username = "alice@microsoft.com",
+            TenantId = tenant,
+            ActualMethod = AuthCredentialMethod.Browser,
+        };
+        var provider = h.NewProvider(platform: FakePlatformInfo.Named("macos"));
+        var profile = PublicProfile() with
+        {
+            CredentialMethod = AuthCredentialMethod.Broker,
+            TenantId = tenant,
+            Username = "alice@microsoft.com",
+            Authority = AgentHostAuthorityResolver.Resolve(CloudInstance.Public, Guid.Parse(tenant)).AuthorityUrl.AbsoluteUri,
+        };
+
+        await Assert.ThrowsAsync<CorporateAccountRequiresBrokerException>(async () =>
+        {
+            if (consent)
+                await provider.AcquireConsentAsync(profile, AgentHostClientAppConfiguration.DefaultClientId,
+                    AgentHostClientAppConfiguration.MacOsBrokerRedirectUri.AbsoluteUri, ["delegated"], tenant, default, trySilentFirst: false);
+            else
+                await provider.AuthenticateAsync(new() { Tenant = tenant }, default);
+        });
+
+        Assert.Equal(0, h.Profiles.Writes);
+        Assert.Empty(h.Backend.Values);
+    }
+
     [Fact]
     public async Task SecretStageIsDurableRenewalUsesSnapshotAndOwnerProtectsSharedReference()
     {
@@ -995,8 +1060,8 @@ public sealed class ProfileCredentialTests
             _options = new AgentHostAuthOptions { ConfigDirectory = Directory, InteractionAllowed = interaction, AllowUnprotectedCache = true };
             Provider = NewProvider();
         }
-        internal ProfileCredentialProvider NewProvider(ProfileCredentialRuntimeOptions? runtime = null, bool? interaction = null) =>
-            new(_options with { InteractionAllowed = interaction ?? _options.InteractionAllowed }, Profiles, Backend, Acquisition, FakePlatformInfo.Unknown(), runtime);
+        internal ProfileCredentialProvider NewProvider(ProfileCredentialRuntimeOptions? runtime = null, bool? interaction = null, IPlatformInfo? platform = null) =>
+            new(_options with { InteractionAllowed = interaction ?? _options.InteractionAllowed }, Profiles, Backend, Acquisition, platform ?? FakePlatformInfo.Unknown(), runtime);
         public void Dispose() => System.IO.Directory.Delete(Directory, true);
     }
 
