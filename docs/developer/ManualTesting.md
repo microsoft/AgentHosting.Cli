@@ -21,6 +21,22 @@ PR package requires review and approval; a downloadable artifact alone is not
 authorization to run it. Do not install helpers, open authentication prompts,
 or enable shipped-off features without the relevant approval.
 
+### Service-principal evidence boundaries
+
+Use the [SP support matrix](../../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support)
+and [app-only invocation prerequisites](../../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Test.md#application-invocation).
+Offline evidence covers CLI contracts, not tenant least privilege or live service acceptance.
+The approved SP design/implementation alone authorizes **no** live tenant check, deployment,
+publication, query, or workflow activation.
+
+Any separately approved SP run must identify the exact profile/application, tenant, environment,
+existing coordinate source, agent/deployment, and permitted effects. Record organization-identity
+verification scope and actual workflow readiness/activation and publication outcomes; a partial
+deployment or withheld publish is not success. Do not fill missing URLs through SP inventory,
+switch to a user implicitly, or edit generated state. Pre-bound workflow tests do not authorize
+connector execution. Public-cloud app-only ask needs separately approved invocation permissions,
+sharing, agent authentication, and tools usable without end-user authentication.
+
 ## Telemetry geography diagnostic capture
 
 After approval for the intended existing account/profile, public production

@@ -2,12 +2,100 @@ using System.Text.Json;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
+using Microsoft.Agents.Hosting.Cli.CopilotStudio.AskClient;
 using Microsoft.Agents.Hosting.Cli.Rendering;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests;
 
 public sealed class LiveTestExecutionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuthenticationConfigurationUsagePreservesSafeMessageAndExitCode(bool jsonOutput)
+    {
+        const string message = "Live testing supports only public-cloud production authentication profiles.";
+        var execution = new LiveTestExecution(
+            new LiveTestRequest { Query = "hello", Json = jsonOutput },
+            _ => new LiveTestDestination("synthetic", "tenant", "schema", "explicit"),
+            (_, _, _) => throw new UsageException(message),
+            (_, _, _) => throw new InvalidOperationException("SDK session must not be created."));
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        Assert.Equal(ExitCodes.Usage, await execution.RenderAsync(output, error, false, default));
+        Assert.Equal(ErrorCodes.General.Usage, ((IStreamingFailureResult)execution).ErrorCode);
+        if (jsonOutput)
+        {
+            using var json = JsonDocument.Parse(output.ToString());
+            Assert.Equal("invalid-configuration", json.RootElement.GetProperty("errorKind").GetString());
+            Assert.Equal(message, json.RootElement.GetProperty("errorMessage").GetString());
+            Assert.Equal("not-attempted", json.RootElement.GetProperty("queryDelivery").GetString());
+            Assert.Equal(0, json.RootElement.GetProperty("activityCount").GetInt32());
+            Assert.Empty(error.ToString());
+        }
+        else
+        {
+            Assert.Contains(message, error.ToString(), StringComparison.Ordinal);
+            Assert.Empty(output.ToString());
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "credential")]
+    [InlineData(true, "credential")]
+    [InlineData(false, "token")]
+    [InlineData(true, "token")]
+    [InlineData(false, "401")]
+    [InlineData(true, "401")]
+    [InlineData(false, "403")]
+    [InlineData(true, "403")]
+    [InlineData(false, "interaction")]
+    [InlineData(true, "interaction")]
+    [InlineData(false, "signed-out")]
+    [InlineData(true, "signed-out")]
+    public async Task AuthenticationRecoveryCoversUserAndApplicationWithoutLeakingFailures(bool jsonOutput, string failureKind)
+    {
+        const string sensitive = "synthetic-secret-response";
+        Exception failure = failureKind switch
+        {
+            "credential" => new AuthenticationException(sensitive),
+            "token" => new McsLiveTestTokenException(sensitive),
+            "401" => new HttpRequestException(sensitive, null, System.Net.HttpStatusCode.Unauthorized),
+            "403" => new HttpRequestException(sensitive, null, System.Net.HttpStatusCode.Forbidden),
+            "interaction" => new InteractionRequiredException(sensitive),
+            _ => new NotSignedInException(sensitive),
+        };
+        var required = failureKind is "interaction" or "signed-out";
+        var expectedKind = required ? "authentication-required"
+            : failureKind is "401" or "403" ? "authorization-failed" : "authentication-failed";
+        var execution = new LiveTestExecution(
+            new LiveTestRequest { Query = "hello", Json = jsonOutput },
+            _ => new LiveTestDestination("synthetic", "tenant", "schema", "explicit"),
+            (_, _, _) => throw failure,
+            (_, _, _) => throw new InvalidOperationException("SDK session must not be created."));
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        Assert.Equal(required ? 3 : 1, await execution.RenderAsync(output, error, false, default));
+        var guidance = error.ToString();
+        if (jsonOutput)
+        {
+            using var json = JsonDocument.Parse(output.ToString());
+            Assert.Equal(expectedKind, json.RootElement.GetProperty("errorKind").GetString());
+            Assert.Equal("not-attempted", json.RootElement.GetProperty("queryDelivery").GetString());
+            guidance = json.RootElement.GetProperty("remediation").GetString()!;
+            Assert.Empty(error.ToString());
+        }
+        else
+        {
+            Assert.Empty(output.ToString());
+        }
+        Assert.Contains("application", guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user", guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(sensitive, output.ToString() + error.ToString(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(5)]

@@ -5,6 +5,7 @@ using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.CopilotStudio.Client;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Agents.Hosting.Cli.Core.Http;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
@@ -14,7 +15,11 @@ namespace Microsoft.Agents.Hosting.Cli.CopilotStudio.AskClient;
 public sealed record McsLiveTestTarget(
     string EnvironmentId,
     string TenantId,
-    string SchemaName);
+    string SchemaName)
+{
+    /// <summary>The principal mode captured for this invocation.</summary>
+    public AuthPrincipalType PrincipalType { get; init; } = AuthPrincipalType.User;
+}
 
 /// <summary>A single, non-retrying Copilot Studio conversation invocation.</summary>
 public sealed class McsLiveTestSession : IDisposable, IAsyncDisposable, ILiveTestSession
@@ -275,18 +280,19 @@ public sealed class McsLiveTestSession : IDisposable, IAsyncDisposable, ILiveTes
         }
 
         var result = await _tokenProvider
-            .AcquireTokenSilentAsync([CopilotStudioInvokeScope], _target.TenantId, _cancellationToken)
+            .AcquireTokenSilentAsync([_target.PrincipalType == AuthPrincipalType.ServicePrincipal
+                ? "https://api.powerplatform.com/.default" : CopilotStudioInvokeScope], _target.TenantId, _cancellationToken)
             .ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.AccessToken))
         {
-            throw new McsLiveTestTokenException("The delegated token provider returned an empty token.");
+            throw new McsLiveTestTokenException("The live-test token provider returned an empty token.");
         }
 
         if (!Guid.TryParse(result.TenantId, out var tokenTenantId) ||
             !Guid.TryParse(_target.TenantId, out var targetTenantId) ||
             tokenTenantId != targetTenantId)
         {
-            throw new McsLiveTestTokenException("The delegated token does not match the selected tenant.");
+            throw new McsLiveTestTokenException("The live-test token does not match the selected tenant.");
         }
 
         return result.AccessToken;

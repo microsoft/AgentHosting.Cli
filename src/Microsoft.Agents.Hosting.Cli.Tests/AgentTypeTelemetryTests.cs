@@ -940,7 +940,7 @@ public sealed class AgentTypeTelemetryTests
         }
         else
         {
-            await Assert.ThrowsAsync<Microsoft.Agents.Hosting.Cli.Core.Errors.CopilotStudioException>(
+            await Assert.ThrowsAsync<Microsoft.Agents.Hosting.Cli.Core.Errors.EndpointTrustException>(
                 () => service.PullAsync(new ManagedAgentPullRequest { Project = project.Root }, CancellationToken.None));
         }
         session.RecordOutcome(trusted ? CommandTelemetryOutcome.Success : CommandTelemetryOutcome.Failure);

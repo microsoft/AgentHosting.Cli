@@ -69,16 +69,29 @@ public sealed class AgentDeploymentDeleteService
         {
             _resolver.ObserveMcsAgentSchemaName(schemaName);
         }
-        var planned = new List<(AgentDeploymentRecord Deployment, string? TargetAgentId)>();
+        var planned = new List<(AgentDeploymentRecord Deployment, DeleteTarget? Target)>();
+        EnvironmentResolutionContext? context = null;
 
         foreach (var deployment in deployments)
         {
-            var targetAgentId = schemaName is null ? null : await FindTargetAgentIdAsync(deployment, schemaName, cancellationToken).ConfigureAwait(false);
-            if (targetAgentId is not null)
+            DeleteTarget? target = null;
+            if (schemaName is not null)
             {
-                _resolver.ObserveMcsAgentTarget(targetAgentId, deployment.EnvironmentId);
+                var environment = context is null
+                    ? await _environmentResolver.ResolveAsync(deployment.EnvironmentId, McsDeploymentFields.Coordinates(deployment),
+                        cancellationToken, requireUser: true).ConfigureAwait(false)
+                    : await _environmentResolver.ResolveForContextAsync(context, deployment.McsEnvironmentId(),
+                        McsDeploymentFields.Coordinates(deployment), cancellationToken).ConfigureAwait(false);
+                context = environment.Context;
+                environment = await _environmentResolver.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
+                var targetAgentId = await _catalog.ResolveAgentIdAsync(environment, schemaName, cancellationToken).ConfigureAwait(false);
+                if (targetAgentId is not null)
+                {
+                    target = new(environment, targetAgentId);
+                    _resolver.ObserveMcsAgentTarget(targetAgentId, environment.EnvironmentId);
+                }
             }
-            planned.Add((deployment, targetAgentId));
+            planned.Add((deployment, target));
         }
 
         var outcome = await ConfirmationPolicy.ConfirmAsync(_confirmations, request.NonInteractive, Describe(agent, planned, request.DeleteDeployedMcsAgent), deployments.Count == 1 ? deployments[0].DeploymentName : agent.DisplayName, cancellationToken).ConfigureAwait(false);
@@ -88,20 +101,20 @@ public sealed class AgentDeploymentDeleteService
             return Result(outcome == ConfirmationOutcome.Mismatched ? "name-mismatch" : "cancelled", agent, planned, request.DeleteDeployedMcsAgent, null);
         }
 
-        foreach (var (deployment, targetAgentId) in planned)
+        foreach (var (deployment, target) in planned)
         {
-            if (targetAgentId is not null)
+            if (target is not null)
             {
-                await DeleteTargetAgentOrFailAsync(agent, deployment, targetAgentId, cancellationToken).ConfigureAwait(false);
+                await DeleteTargetAgentOrFailAsync(agent, deployment, target, cancellationToken).ConfigureAwait(false);
             }
 
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 _deployments.Remove(projectDirectory, deployment.DeploymentId, deployment.EntityTag);
-                agent = ForgetDeletedCloudAgent(projectDirectory, agent, targetAgentId);
+                agent = ForgetDeletedCloudAgent(projectDirectory, agent, target?.AgentId);
             }
-            catch (Exception failure) when (targetAgentId is not null && failure is not OperationCanceledException)
+            catch (Exception failure) when (target is not null && failure is not OperationCanceledException)
             {
                 throw ManagedAgentException.RecordsSurvivedCloudDelete(agent.AgentId, deployment.McsEnvironmentId(), failure.Message);
             }
@@ -112,24 +125,24 @@ public sealed class AgentDeploymentDeleteService
 
     private ManagedAgentRecord ForgetDeletedCloudAgent(string projectDirectory, ManagedAgentRecord agent, string? deletedAgentId) => deletedAgentId is not null && string.Equals(agent.McsAgentId, deletedAgentId, StringComparison.OrdinalIgnoreCase) ? _agents.Update(projectDirectory, agent with { McsAgentId = null }) : agent;
 
-    private async Task<string?> FindTargetAgentIdAsync(AgentDeploymentRecord deployment, string schemaName, CancellationToken cancellationToken) => await _catalog.ResolveAgentIdAsync(await _environmentResolver.ResolveAsync(deployment.EnvironmentId, cancellationToken).ConfigureAwait(false), schemaName, cancellationToken).ConfigureAwait(false);
+    private sealed record DeleteTarget(CopilotEnvironmentContext Environment, string AgentId);
 
-    private async Task DeleteTargetAgentOrFailAsync(ManagedAgentRecord agent, AgentDeploymentRecord deployment, string targetAgentId, CancellationToken cancellationToken)
+    private async Task DeleteTargetAgentOrFailAsync(ManagedAgentRecord agent, AgentDeploymentRecord deployment, DeleteTarget target, CancellationToken cancellationToken)
     {
         try
         {
-            await _catalog.DeleteAgentAsync(await _environmentResolver.ResolveAsync(deployment.EnvironmentId, cancellationToken).ConfigureAwait(false), targetAgentId, cancellationToken).ConfigureAwait(false);
+            await _catalog.DeleteAgentAsync(target.Environment, target.AgentId, cancellationToken).ConfigureAwait(false);
         }
         catch (CopilotStudioException failure) when (failure.ErrorKind == CopilotErrorKinds.AgentNotFound)
         {
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
-            throw ManagedAgentException.DeploymentTargetDeleteFailed(agent.DisplayName, deployment.DeploymentName, deployment.McsEnvironmentId(), targetAgentId, failure);
+            throw ManagedAgentException.DeploymentTargetDeleteFailed(agent.DisplayName, deployment.DeploymentName, deployment.McsEnvironmentId(), target.AgentId, failure);
         }
     }
 
-    private static AgentDeploymentDeleteResult Result(string status, ManagedAgentRecord agent, IReadOnlyList<(AgentDeploymentRecord Deployment, string? TargetAgentId)> planned, bool deleteTargetAgent, string? configPath) => new()
+    private static AgentDeploymentDeleteResult Result(string status, ManagedAgentRecord agent, IReadOnlyList<(AgentDeploymentRecord Deployment, DeleteTarget? Target)> planned, bool deleteTargetAgent, string? configPath) => new()
     {
         Status = status,
         AgentId = agent.AgentId,
@@ -141,12 +154,12 @@ public sealed class AgentDeploymentDeleteService
             DeploymentName = entry.Deployment.DeploymentName,
             DeploymentType = entry.Deployment.DeploymentType,
             EnvironmentId = entry.Deployment.McsEnvironmentId(),
-            DeletedMcsAgentId = status == "deployment-deleted" ? entry.TargetAgentId : null,
-            McsAgentAlreadyAbsent = status == "deployment-deleted" && deleteTargetAgent && entry.TargetAgentId is null,
+            DeletedMcsAgentId = status == "deployment-deleted" ? entry.Target?.AgentId : null,
+            McsAgentAlreadyAbsent = status == "deployment-deleted" && deleteTargetAgent && entry.Target is null,
         })],
     };
 
-    private static string Describe(ManagedAgentRecord agent, List<(AgentDeploymentRecord Deployment, string? TargetAgentId)> planned, bool deleteTargetAgent)
+    private static string Describe(ManagedAgentRecord agent, List<(AgentDeploymentRecord Deployment, DeleteTarget? Target)> planned, bool deleteTargetAgent)
     {
         var lines = new List<string>
         {
@@ -155,13 +168,13 @@ public sealed class AgentDeploymentDeleteService
                 : $"This deletes all {planned.Count} deployments of agent {agent.DisplayName}.",
         };
 
-        foreach (var (deployment, targetAgentId) in planned)
+        foreach (var (deployment, target) in planned)
         {
             lines.Add($"  {deployment.DeploymentName} ({deployment.DeploymentType}) in {deployment.EnvironmentId}");
             lines.Add(deleteTargetAgent
-                ? targetAgentId is null
+                ? target is null
                     ? "    cloud agent  none found there — only the record will be removed"
-                    : $"    cloud agent  {targetAgentId} will be deleted from Copilot Studio"
+                    : $"    cloud agent  {target.AgentId} will be deleted from Copilot Studio"
                 : "    cloud agent  left in place — pass --delete-deployed-mcs-agent to delete it too");
         }
 

@@ -30,7 +30,7 @@ public sealed record ValidatedResourceToken
     public string TenantId { get; }
 }
 
-/// <summary>A validated tenant-local user identity reusable within one operation.</summary>
+/// <summary>A validated tenant-local user or application identity reusable within one operation.</summary>
 public sealed record ResourceTenantPrincipal
 {
     internal ResourceTenantPrincipal(EnvironmentResolutionContext context, string tenantId, string objectId, string? username)

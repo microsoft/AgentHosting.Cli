@@ -10,7 +10,7 @@ For an in-app text pane in GitHub Copilot, the optional
 [chat canvas](../.github/plugins/msagent-assistant/extensions/copilot-studio-chat/README.md)
 in the `msagent-assistant` plugin wraps `test ask`
 without a separate chat browser or terminal. It reuses the CLI sign-in from
-`msagent auth create`; cards are not interactive in this renderer.
+the selected CLI profile; cards are not interactive in this renderer.
 
 ## Billing and channel IDs in usage telemetry
 
@@ -115,7 +115,17 @@ sign-in using delegated access. It may still need user action with
 
 ### Testing using Terminal commands non-interactively (including with AI coding agents)
 
-If you want to test your agent in a terminal, typically using non-interactive with GitHub Copilot, use `msagent test ask`. Non-interactive commands for testing only support direct (using copilot studio client) using Entra ID and does not support directline. The agent will run using the signed in users’ credentials that agree to the interaction. If you require testing the agent in annon mode, directline must be used via the agent playground.
+For terminal testing, including GitHub Copilot automation, use `msagent test ask`. It uses
+CopilotStudio Client with Entra user or application authentication, not Direct Line.
+Anonymous/no-auth Direct Line testing requires the interactive Playground.
+
+Application invocation requires a published public-cloud production agent configured for app invocation,
+the Invoke application permission/admin consent, the same tenant, sharing with the application,
+and appropriate agent authentication. Tools must not require end-user auth; only supported
+shared-account tools are eligible. See the authoritative
+[application invocation requirements](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Test.md#application-invocation)
+and [SP support matrix](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support).
+This does not enable SP Playground, evaluations, or any test-set command.
 
 ```
 msagent test ask --project <project-path> --agent-name <agentname> --deployment-name <deploymentname> --query "<your question>" --non-interactive --json
@@ -135,8 +145,8 @@ msagent test ask --project <project-path> --agent-name <agentname> --deployment-
 In human-readable output, a specific failure and its recovery guidance appear
 on stderr without an additional generic SDK completion error.
 
-Sign in interactively with `msagent auth create` before running unattended
-queries, or select the intended existing profile with `msagent auth select --name <name>`.
+For user profiles, sign in with `msagent auth create` when needed before unattended queries,
+or select the intended existing user/application profile with `msagent auth select --name <name>`.
 `--json` does not itself prevent authentication prompts, and `--plain`
 cannot be combined with `--json`. The JSON result is one incrementally streamed
 activity/result document, not the ordinary command envelope. Check its final
@@ -155,7 +165,8 @@ Example:
 msagent test ask --agent-name agentname --deployment-name develop --query "What is your return policy?"
 ```
 
-Expect a browser to open if this is the first time you have used this to agree to using your credentials to run the copilot studio agent.
+A user profile may need browser consent on its first interactive invocation.
+SP credential/authorization failures never trigger delegated fallback or browser consent.
 
 Use `--conversation-id <returned-id>` with the same destination to continue a
 conversation. Without it, each command starts a new conversation. The CLI does
@@ -173,7 +184,12 @@ activities may still have run actions, and a greeting is not guaranteed.
 
 ### How it works
 
-`test ask` brokers delegated Entra authentication for the selected CLI profile.
+`test ask` captures one profile for both preflight and SDK callbacks. User profiles retain
+delegated Entra scope/consent; application profiles request
+`https://api.powerplatform.com/.default` without delegated fallback. Conversation endpoint
+discovery still runs, but environment inventory is not needed. Non-public-cloud and nonproduction-ring
+authentication profiles are rejected before credentials (99002). Public-cloud and SDK resource
+restrictions remain enforced. Offline verification is not proof of tenant permissions or live support.
 For `test playground`, the native playground owns the connection: DirectEngine
 uses browser/device-code Entra sign-in, while Direct Line uses the credential
 entered into its masked terminal prompt. Direct Line does not require Entra

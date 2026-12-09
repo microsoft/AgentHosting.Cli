@@ -60,7 +60,8 @@ public sealed class ManagedAgentPullService
 
     private async Task<ManagedAgentPullResult> PullConnectedAsync(string projectDirectory, string workspaceDirectory, ManagedAgentRecord agent, CopilotWorkspaceInfo workspace, bool overwrite, CancellationToken cancellationToken)
     {
-        var environment = await _environmentResolver.ResolveAsync(workspace.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveAsync(workspace.EnvironmentId,
+            McsDeploymentFields.Coordinates(workspace: workspace), cancellationToken).ConfigureAwait(false);
         WorkspaceConnectionVerifier.RequireOriginMatches(workspace, environment);
         _resolver.ObserveMcsAgentTarget(workspace.AgentId, environment.EnvironmentId);
 

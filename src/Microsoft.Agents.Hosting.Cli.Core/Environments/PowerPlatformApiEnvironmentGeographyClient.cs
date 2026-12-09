@@ -63,6 +63,12 @@ public sealed class PowerPlatformApiEnvironmentGeographyClient :
         ResolvedEnvironmentTarget target,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_context?.Profile.PrincipalType == AuthPrincipalType.ServicePrincipal)
+        {
+            Report(EnvironmentGeographyStage.TokenProfileUnsupported);
+            return null;
+        }
         if (string.IsNullOrWhiteSpace(target.EnvironmentId)
             || string.IsNullOrWhiteSpace(target.TenantId))
         {

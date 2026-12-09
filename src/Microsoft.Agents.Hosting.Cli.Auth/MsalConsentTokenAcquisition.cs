@@ -44,7 +44,8 @@ public sealed class MsalConsentTokenAcquisition
         string interactionRemediation,
         InteractionRequiredResource interactionResource,
         CancellationToken cancellationToken,
-        bool trySilentFirst = true)
+        bool trySilentFirst = true,
+        AuthProfile? capturedProfile = null)
     {
         ArgumentNullException.ThrowIfNull(scopes);
         AuthenticationResultObservation? observation =
@@ -59,7 +60,7 @@ public sealed class MsalConsentTokenAcquisition
             throw new ArgumentException("At least one scope is required for token acquisition.", nameof(scopes));
         }
 
-        var active = await _profileStore.GetActiveProfileAsync(cancellationToken).ConfigureAwait(false);
+        var active = capturedProfile ?? await _profileStore.GetActiveProfileAsync(cancellationToken).ConfigureAwait(false);
         if (active is null)
         {
             throw new NotSignedInException(

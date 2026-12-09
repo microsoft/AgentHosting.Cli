@@ -9,6 +9,33 @@ namespace Microsoft.Agents.Hosting.Cli.Tests;
 
 public sealed class NumericErrorCodeTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UserPrincipalRequired_RendersSharedAuthenticationFailure(bool json)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exitCode = new CliOutputRenderer(stdout, stderr, color: false)
+            .RenderFailure(new UserPrincipalRequiredException(), json);
+
+        Assert.Equal(ExitCodes.Usage, exitCode);
+        if (json)
+        {
+            using var document = JsonDocument.Parse(stdout.ToString());
+            Assert.Equal(12019, document.RootElement.GetProperty("errorCode").GetInt32());
+            Assert.Equal("user-principal-required", document.RootElement.GetProperty("errorKind").GetString());
+            Assert.Contains("This operation requires a user authentication profile", stdout.ToString(), StringComparison.Ordinal);
+            Assert.Empty(stderr.ToString());
+        }
+        else
+        {
+            Assert.Contains("This operation requires a user authentication profile", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Contains("Select a user authentication profile before retrying.", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Empty(stdout.ToString());
+        }
+    }
+
     [Fact]
     public void OwnedCleanupOnlyHasItsOwnCodeAndPreservesPrimaryFailures()
     {

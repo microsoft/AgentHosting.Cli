@@ -1,4 +1,5 @@
 using Microsoft.Agents.Hosting.Cli.Core.Copilot;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
@@ -97,6 +98,33 @@ public sealed class AgentDeploymentCreateServiceTests
 
         Assert.Equal("env-2", result.TargetEnvironmentId);
         Assert.Equal("env-2", result.EnvironmentId);
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData(CopilotTestFixtures.DataverseOrganization)]
+    public async Task Create_StoresTheCanonicalEnvironmentIdRatherThanTheSelector(string selector)
+    {
+        const string id = "11111111-2222-3333-4444-555555555555";
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent());
+        var resolver = ManagedAgentFixtures.Resolver(EnvironmentFixtures.Environment(id,
+            instanceUrl: CopilotTestFixtures.DataverseOrganization) with { DisplayName = "Production" });
+
+        var result = await Create(store, resolver).CreateAsync(
+            new AgentDeploymentCreateRequest
+            {
+                AgentId = "agent-1", DeploymentType = "prod", DeploymentName = "production",
+                EnvironmentId = selector,
+            }, default);
+
+        Assert.Equal(id, result.EnvironmentId);
+        Assert.Equal(id, result.TargetEnvironmentId);
+        var stored = Assert.Single(store.Read(workspace.Root).AgentDeployments);
+        Assert.Equal(id, stored.EnvironmentId);
+        Assert.Equal(CopilotTestFixtures.DataverseOrganization, stored.DataverseUrl);
     }
 
     [Fact]
@@ -982,6 +1010,158 @@ public sealed class AgentDeploymentDeleteServiceTests
             CancellationToken.None);
 
         Assert.Empty(catalog.ResolvedValues);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_ServicePrincipalCanRemoveLocalRecordsButCannotRequestCloudDeletion(bool deleteCloud)
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var inventory = new FakeEnvironmentClient();
+        var identity = new RecordingEnvironmentIdentity();
+        var (environments, _, tokens) = await ProfilePrincipalPreflightTests.ContextAsync(
+            AuthPrincipalType.ServicePrincipal, inventory: inventory, identity: identity);
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "cloud-1" };
+        var prompt = new ScriptedConfirmationPrompt();
+        var operation = Create(store, catalog, prompt, environments).DeleteAsync(
+            new AgentDeploymentDeleteRequest
+            {
+                AgentId = "agent-1", DeploymentName = "dev", DeleteDeployedMcsAgent = deleteCloud,
+            }, default);
+
+        if (deleteCloud)
+        {
+            await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => operation);
+            Assert.Single(store.Read(workspace.Root).AgentDeployments);
+            Assert.Equal(0, prompt.Calls);
+        }
+        else
+        {
+            Assert.Equal("deployment-deleted", (await operation).Status);
+            Assert.Empty(store.Read(workspace.Root).AgentDeployments);
+        }
+        Assert.Empty(catalog.ResolvedValues);
+        Assert.Equal(0, catalog.DeleteCalls);
+        Assert.Empty(identity.Targets);
+        Assert.Empty(tokens.Resources);
+        Assert.Equal(0, inventory.ListCalls);
+    }
+
+    [Fact]
+    public async Task Delete_RejectsUnverifiedOrganizationBeforeLookupOrRemovingRecords()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var identity = new RecordingEnvironmentIdentity
+        {
+            Failure = new EndpointTrustException("The organization does not match the environment."),
+        };
+        var (environments, _, _) = await ProfilePrincipalPreflightTests.ContextAsync(AuthPrincipalType.User, identity: identity);
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "cloud-1" };
+        var prompt = new ScriptedConfirmationPrompt();
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => Create(store, catalog, prompt, environments).DeleteAsync(
+            new AgentDeploymentDeleteRequest
+            {
+                AgentId = "agent-1", DeploymentName = "dev", DeleteDeployedMcsAgent = true,
+            }, default));
+
+        Assert.Single(identity.Targets);
+        Assert.Empty(catalog.ResolvedValues);
+        Assert.Equal(0, catalog.DeleteCalls);
+        Assert.Equal(0, prompt.Calls);
+        Assert.Single(store.Read(workspace.Root).AgentDeployments);
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("https://fabrikam.crm.dynamics.com/")]
+    public async Task Delete_RejectsLegacyTargetRedirectBeforeLookupOrConfirmation(string selector)
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var deployment = store.Read(workspace.Root).AgentDeployments.Single();
+        store.Update(workspace.Root, deployment with
+        {
+            EnvironmentId = selector,
+            DataverseUrl = CopilotTestFixtures.DataverseOrganization,
+        });
+        var environments = ManagedAgentFixtures.Resolver(
+            EnvironmentFixtures.Environment("11111111-2222-3333-4444-555555555555",
+                instanceUrl: "https://fabrikam.crm.dynamics.com/") with { DisplayName = "Production" });
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "cloud-with-the-same-schema" };
+        var prompt = new ScriptedConfirmationPrompt();
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => Create(store, catalog, prompt, environments).DeleteAsync(
+            new AgentDeploymentDeleteRequest
+            {
+                AgentId = "agent-1", DeploymentName = "dev", DeleteDeployedMcsAgent = true,
+            }, default));
+
+        Assert.Empty(catalog.ResolvedValues);
+        Assert.Equal(0, catalog.DeleteCalls);
+        Assert.Equal(0, prompt.Calls);
+        Assert.Single(store.Read(workspace.Root).AgentDeployments);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_RetainsTheVerifiedLookupContextWhenTheProfileChangesAtConfirmation(bool multiple)
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var profiles = new InMemoryAuthProfileStore();
+        var identity = new RecordingEnvironmentIdentity();
+        var (environments, _, _) = await ProfilePrincipalPreflightTests.ContextAsync(
+            AuthPrincipalType.User, identity: identity, profileStore: profiles);
+        if (multiple)
+        {
+            store.Add(workspace.Root, ManagedAgentFixtures.Deployment("slot-2", name: "test",
+                environmentId: "11111111-2222-3333-4444-555555555555") with
+            {
+                DataverseUrl = "https://fabrikam.crm.dynamics.com/",
+            });
+        }
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "cloud-1" };
+        var prompt = new ProfileSwitchingConfirmationPrompt(profiles);
+
+        await Create(store, catalog, prompt, environments).DeleteAsync(new AgentDeploymentDeleteRequest
+        {
+            AgentId = "agent-1", DeleteDeployedMcsAgent = true,
+        }, default);
+
+        Assert.Equal(multiple ? 2 : 1, identity.Targets.Count);
+        Assert.Equal(identity.Targets.Count, catalog.ResolvedEnvironments.Count);
+        Assert.Equal(identity.Targets.Count, catalog.DeletedEnvironments.Count);
+        for (var index = 0; index < catalog.ResolvedEnvironments.Count; index++)
+        {
+            var lookup = catalog.ResolvedEnvironments[index];
+            Assert.True(lookup.DataverseIdentityVerified);
+            Assert.Same(lookup, catalog.DeletedEnvironments[index]);
+            Assert.Equal("captured-a", lookup.Context?.Profile.ProfileId);
+        }
+        if (multiple)
+        {
+            Assert.Equal(new Uri("https://fabrikam.crm.dynamics.com/"), catalog.DeletedEnvironments[1].DataverseOrganization);
+        }
+        Assert.Equal("replacement", (await profiles.GetActiveProfileAsync(default))?.ProfileId);
+    }
+
+    private sealed class ProfileSwitchingConfirmationPrompt(InMemoryAuthProfileStore profiles) : IConfirmationPrompt
+    {
+        public async Task<ConfirmationOutcome> ConfirmAsync(string detail, string expectedResponse, CancellationToken cancellationToken)
+        {
+            var profile = (await profiles.GetActiveProfileAsync(cancellationToken))!;
+            await profiles.UpsertAsync(profile with { ProfileId = "replacement", AccountKey = "replacement" }, cancellationToken);
+            return ConfirmationOutcome.Confirmed;
+        }
     }
 
     [Fact]

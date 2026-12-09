@@ -6,6 +6,17 @@ namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 /// <summary>Reads and records the fields an MCS deployment carries, which are nullable only because a CodeAgent deployment shares the record.</summary>
 public static class McsDeploymentFields
 {
+    internal static IReadOnlyList<EnvironmentCoordinates> Coordinates(
+        AgentDeploymentRecord? deployment = null, CopilotWorkspaceInfo? workspace = null)
+    {
+        var coordinates = new List<EnvironmentCoordinates>();
+        if (deployment?.EnvironmentId is { } id)
+            coordinates.Add(new(id, deployment.TenantId, deployment.DataverseUrl));
+        if (workspace is not null)
+            coordinates.Add(new(workspace.EnvironmentId, workspace.TenantId, workspace.DataverseOrganization.AbsoluteUri));
+        return coordinates;
+    }
+
     /// <summary>The environment an MCS deployment targets, which the store guarantees is present.</summary>
     /// <param name="deployment">The stored deployment.</param>
     public static string McsEnvironmentId(this AgentDeploymentRecord deployment)

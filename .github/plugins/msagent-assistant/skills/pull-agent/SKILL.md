@@ -126,8 +126,17 @@ has no cloud-ID option.
 msagent auth status --json
 ```
 
-If no active account is signed in, tell the user that pull requires authentication and ask before
-running `msagent auth login`. Wait for sign-in to finish before continuing.
+Status is metadata, not proof of token freshness or downstream access. Existing application
+profiles can pull using the matching connected workspace coordinates; do not require interactive
+user login or switch identity to make them work. If the intended profile is missing or needs
+renewal, stop and obtain approval for separate profile setup. User sign-in uses `msagent auth create`.
+SP cannot discover a missing Dataverse URL through `env list`/selection.
+Use existing matching workspace/deployment/profile coordinates; never edit generated state
+to repair them. Report missing coordinates rather than guessing a URL.
+
+`agent list` requires a user profile for every scope/type. With SP, stop if a supplied schema
+constraint requires this lookup; do not run it, silently switch profiles, or skip the constraint.
+Ask the user to revise the request or separately authorize user-profile verification.
 
 When a `schemaName` constraint was supplied, verify `msagent agent list --help` includes
 `--environment-id`, `--limit`, and `--json`, then run:

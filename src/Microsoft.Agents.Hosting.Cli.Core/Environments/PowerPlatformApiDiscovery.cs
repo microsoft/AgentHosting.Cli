@@ -3,6 +3,14 @@ namespace Microsoft.Agents.Hosting.Cli.Core.Environments;
 /// <summary>Derives trusted environment-scoped Power Platform API endpoints.</summary>
 public static class PowerPlatformApiDiscovery
 {
+    /// <summary>Removes the supported provider-resource prefix without changing the environment identifier.</summary>
+    public static string NormalizeEnvironmentId(string environmentId)
+    {
+        ArgumentNullException.ThrowIfNull(environmentId);
+        const string prefix = "/providers/Microsoft.PowerApps/environments/";
+        return environmentId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? environmentId[prefix.Length..] : environmentId;
+    }
+
     /// <summary>
     /// Resolves the environment-scoped front door using the platform's normalized identifier split.
     /// Public production uses a two-character suffix; other verified targets use one.
@@ -13,11 +21,8 @@ public static class PowerPlatformApiDiscovery
         string environmentId)
     {
         ArgumentNullException.ThrowIfNull(target);
-        const string resourcePrefix = "/providers/Microsoft.PowerApps/environments/";
-        if (environmentId?.StartsWith(resourcePrefix, StringComparison.OrdinalIgnoreCase) == true)
-        {
-            environmentId = environmentId[resourcePrefix.Length..];
-        }
+        if (environmentId is not null)
+            environmentId = NormalizeEnvironmentId(environmentId);
 
         if (string.IsNullOrWhiteSpace(environmentId)
             || environmentId.Any(character =>
