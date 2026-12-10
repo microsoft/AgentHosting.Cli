@@ -44,7 +44,11 @@ the `channel` and `oauth` groups are **CodeAgent-specific**. The `connection` gr
 > Gated features are enabled through the `AH_CLI_FEATURES` environment variable.
 
 Deployment records for both agent types are stored locally in the project's `.config\agent.config.json`.
-Environment resolution for MCS create uses the signed-in session; reselecting the environment refreshes older selections.
+MCS create reuses matching workspace, deployment, or owned profile coordinates for known IDs.
+SP cannot discover a missing Dataverse URL; see [coordinate requirements and recovery](Command_Auth.md#known-target-coordinates-and-writes).
+MCS list/show and update (local rename only) do not acquire credentials. SP support does not
+extend to cloud deletion, Azure Bot Service, or AMS-specific routes; see the
+[support matrix](Command_Auth.md#service-principal-support).
 
 CodeAgent lifecycle, channel, and OAuth mutations contact Azure before saving their local result.
 A later local-save failure does not roll back the cloud change. Inspect the deployment or connection
@@ -131,7 +135,8 @@ does so with `--target-environment-id`. The agent and deployment may be named by
 ## `msagent deployment create`
 
 Creates a named deployment record. An MCS agent's record is stored in the local project configuration
-(`agent.config.json`); it resolves the environment through the signed-in session but does not mutate the cloud. A CodeAgent deployment provisions an Azure
+(`agent.config.json`); it resolves the environment using the captured profile and existing matching
+coordinates (user discovery only when needed) but does not mutate the cloud. A CodeAgent deployment provisions an Azure
 Bot Service resource and is **Gated**. The route is chosen from the resolved agent type, or AMS by
 `--target-environment-id` (**Gated**).
 
@@ -189,7 +194,13 @@ CodeAgent value-bearing options reject explicitly blank values.
 
 The agent comes from `--agent-id`, `--agent-name`, or the project configuration. A `dev` deployment targets the agent's
 home environment unless `--environment-id` is given; `test` and `prod` require `--environment-id`. The
-target environment is resolved through the signed-in session. The command adds a record (generated
+target environment is resolved with the captured profile and matching stored coordinates
+(user discovery only when needed). The record stores the resolved environment ID, not a supplied
+display name or Dataverse URL. Existing name- or URL-based records require user inventory
+to resolve their canonical IDs; matching local coordinates do not bypass discovery.
+The discovered target must agree with the record's tenant and Dataverse organization; a reused
+display name or conflicting URL is rejected before cloud lookup or deletion.
+The command adds a record (generated
 deployment ID, type, environment, creator, and the target's Dataverse URL) to `agent.config.json` and returns the deployment ID,
 name, type, environment and schema name. No cloud agent is created or adopted, so the record holds no
 `mcsAgentId` or `mcsWorkflowId` until the first deploy.
@@ -431,6 +442,10 @@ By default only the records are removed from `agent.config.json`; the agent reco
 Copilot Studio agent is left in place. With `--delete-deployed-mcs-agent`, the Copilot Studio agent in the
 deployment's environment is deleted first. If it is already absent the delete continues; if deletion fails
 the record is preserved for retry.
+Cloud deletion requires a user authentication profile; SP is rejected with
+[12019](ErrorCodes/12019.md) before remote lookup. The organization identity is verified before
+lookup, and lookup and deletion use the same captured context even if the active profile changes
+at confirmation. Deleting only local deployment records does not require user authentication.
 
 ```text
 msagent deployment delete --deployment-name "Development"

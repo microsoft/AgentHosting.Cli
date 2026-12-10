@@ -94,7 +94,8 @@ public sealed class ManagedAgentInitService
 
         AddressedAgentObservation.Observe(_agentObserver, AgentTypes.McsAgent, schemaName);
         var workspace = await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false);
-        var environment = await _environmentResolver.ResolveAsync(workspace?.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveIdentityAsync(workspace?.EnvironmentId,
+            McsDeploymentFields.Coordinates(workspace: workspace), cancellationToken).ConfigureAwait(false);
 
         var stored = _agents.Add(projectDirectory, new ManagedAgentRecord
         {

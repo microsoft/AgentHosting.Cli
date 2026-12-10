@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.Hosting.Cli.CopilotStudio.AskClient;
 using Microsoft.Agents.Hosting.Cli.Core.Http;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
@@ -22,6 +23,25 @@ public sealed class McsLiveTestSessionTests
         "00000000-0000-0000-0000-000000000001",
         "11111111-2222-3333-4444-555555555555",
         "contoso_schema");
+
+    [Fact]
+    public async Task ServicePrincipalSessionUsesApplicationScopeForDiscoveryAndSdkCallbacks()
+    {
+        var handler = new RecordingHandler(
+            JsonResponse("""{"activities":[{"type":"message","text":"ready","conversation":{"id":"c"}}]}"""),
+            JsonResponse("""{"activities":[{"type":"message","text":"reply","conversation":{"id":"c"}}]}"""));
+        var tokens = new RecordingTokenProvider("app-token");
+        await using var session = new McsLiveTestSession(Target with { PrincipalType = AuthPrincipalType.ServicePrincipal }, tokens, handler);
+
+        await session.DiscoverEndpointAsync();
+        await ReadAsync(session.StartAsync());
+        await ReadAsync(session.QueryAsync("question", "c"));
+
+        Assert.Equal(["https://api.powerplatform.com/.default"], tokens.Scopes);
+        Assert.All(handler.Requests, request => Assert.Equal("app-token", request.Headers.Authorization?.Parameter));
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.DiscoveryRequests, request => Assert.Equal("app-token", request.Headers.Authorization?.Parameter));
+    }
 
     [Fact]
     public async Task QuerySendsFileBytesOnceWithTheSelectedConversation()

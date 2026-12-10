@@ -26,6 +26,8 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public int GetAgentCalls { get; private set; }
 
+    public List<CopilotEnvironmentContext> GetAgentEnvironments { get; } = [];
+
     public int DeleteCalls { get; private set; }
 
     public int CreateCalls { get; private set; }
@@ -43,6 +45,10 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
     public bool IsManagedReturns { get; init; }
 
     public List<string> ResolvedValues { get; } = [];
+
+    public List<CopilotEnvironmentContext> ResolvedEnvironments { get; } = [];
+
+    public List<CopilotEnvironmentContext> DeletedEnvironments { get; } = [];
 
     public Dictionary<string, List<CopilotAgentSummary>> AgentsByEnvironment { get; } = [];
 
@@ -89,6 +95,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
     public Task<string?> ResolveAgentIdAsync(CopilotEnvironmentContext environment, string botIdOrSchemaName, CancellationToken cancellationToken)
     {
         ResolvedValues.Add(botIdOrSchemaName);
+        ResolvedEnvironments.Add(environment);
         return Task.FromResult(ResolveReturns);
     }
 
@@ -96,6 +103,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public Task<CopilotAgentSummary> GetAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
+        GetAgentEnvironments.Add(environment);
         GetAgentCalls++;
 
         if (GetAgentThrows is not null)
@@ -109,6 +117,7 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
 
     public Task DeleteAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
+        DeletedEnvironments.Add(environment);
         DeleteCalls++;
 
         if (DeleteThrows is not null)
@@ -132,10 +141,12 @@ internal sealed class FakeCopilotCatalogPort : ICopilotCatalogPort
         Task.FromResult(PublishedOnSequence.Count > 0 ? PublishedOnSequence.Dequeue() : PublishedOn);
 
     public Queue<Exception> PublishThrowsSequence { get; } = new();
+    public List<CopilotEnvironmentContext> PublishedTargets { get; } = [];
 
     public Task PublishAgentAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
         PublishCalls++;
+        PublishedTargets.Add(environment);
 
         return PublishThrowsSequence.Count > 0 ? Task.FromException(PublishThrowsSequence.Dequeue()) : Task.CompletedTask;
     }
@@ -162,6 +173,8 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
     public bool? LastPushOverwrite { get; private set; }
 
     public bool? LastPushOverwriteSharedEnvironmentVariables { get; private set; }
+
+    public bool? LastPushOverwriteCustomConnectors { get; private set; }
 
     public int PullCalls { get; private set; }
 
@@ -275,7 +288,11 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public List<string> PushWarnings { get; } = [];
 
+    public Dictionary<string, IReadOnlyList<CopilotConnectorFailure>> PushConnectorFailuresByDirectory { get; } = [];
+
     public int AuxiliaryChangeCountReturns { get; init; }
+
+    public int? PushedItemCountReturns { get; init; } = 0;
 
     public int? ComponentCountReturns { get; init; }
 
@@ -283,7 +300,10 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
 
     public Dictionary<string, IReadOnlyList<CopilotChange>> PushedChangesByDirectory { get; } = [];
 
-    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken)
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken) =>
+        PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, overwrite, cancellationToken);
+
+    public Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken)
     {
         PushCalls++;
         PushOverlayStates.Add(OverlayActive);
@@ -291,6 +311,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         PushedWorkspaces.Add(workspace);
         LastPushOverwrite = overwrite;
         LastPushOverwriteSharedEnvironmentVariables = overwriteSharedEnvironmentVariables;
+        LastPushOverwriteCustomConnectors = overwriteCustomConnectors;
         PushedDirectories.Add(workspace.WorkspacePath);
 
         if (PushThrows is not null)
@@ -304,7 +325,7 @@ internal sealed class FakeCopilotWorkspacePort : ICopilotWorkspacePort
         }
 
         var changes = PushedChangesByDirectory.TryGetValue(workspace.WorkspacePath, out var selected) ? selected : LocalChanges;
-        return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings });
+        return Task.FromResult(new CopilotPushOutcome { Changes = changes, ComponentCount = ComponentCountReturns ?? changes.Count, AuxiliaryChangeCount = AuxiliaryChangeCountReturns, PushedItemCount = PushedItemCountReturns, UploadedFileNames = UploadedFileNamesReturns, Warnings = PushWarnings, ConnectorFailures = PushConnectorFailuresByDirectory.TryGetValue(workspace.WorkspacePath, out var connectorFailures) ? connectorFailures : [] });
     }
 
     public List<RecordingWorkspaceOverlay> Overlays { get; } = [];
@@ -451,6 +472,21 @@ internal sealed class WorkspaceFileAccessorFactory : IFileAccessorFactory
     }
 }
 
+internal sealed class RecordingEnvironmentIdentity : ICopilotEnvironmentIdentityPort
+{
+    public List<CopilotEnvironmentContext> Targets { get; } = [];
+    public Exception? Failure { get; init; }
+    public Action<CopilotEnvironmentContext>? OnVerify { get; init; }
+
+    public Task VerifyAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Targets.Add(environment);
+        OnVerify?.Invoke(environment);
+        return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
+    }
+}
+
 internal static class CopilotTestFixtures
 {
     public const string DataverseOrganization = "https://contoso.crm.dynamics.com/";
@@ -464,11 +500,14 @@ internal static class CopilotTestFixtures
 
         service.SelectAsync("env-1", CancellationToken.None).GetAwaiter().GetResult();
 
-        return new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public));
+        return new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new RecordingEnvironmentIdentity());
     }
 
     public static CopilotChange Change(string schemaName, string kind = "updated", string componentType = "topic") =>
         new() { Kind = kind, ComponentType = componentType, SchemaName = schemaName };
+
+    public static CopilotConnectorFailure ConnectorFailure(string connectorName, string? schemaName = null) =>
+        new() { SchemaName = schemaName ?? $"Mcs.Connector.{connectorName}", Reason = $"Failed to push custom connector '{connectorName}': denied" };
 
     public const string DuplicateConnectionReferenceMessage = "[0x80072013:ExportKeyInvalidCreate] Cannot complete the creation of connectionreference because it violates a database constraint. The violation happens on the key connectionreferencelogicalname: cre98_AgentC1.cr.WX3p-EQ4.";
 

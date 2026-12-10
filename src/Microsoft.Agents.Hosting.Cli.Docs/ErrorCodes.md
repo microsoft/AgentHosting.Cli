@@ -131,7 +131,7 @@ mean a change partially completed or its result is uncertain.
 
 | Code | Description |
 | --- | --- |
-| [12001](ErrorCodes/12001.md) | The CLI could not complete authentication or account selection. |
+| [12001](ErrorCodes/12001.md) | The CLI could not complete authentication or account selection; live-test recovery distinguishes user consent from application credentials and permissions. |
 | [12002](ErrorCodes/12002.md) | No usable active sign-in profile is available for this command. |
 | [12003](ErrorCodes/12003.md) | The client application ID is missing, invalid, or not permitted. |
 | [12004](ErrorCodes/12004.md) | Saved authentication profiles could not be safely read or written, including invalid stored profile names. |
@@ -145,22 +145,22 @@ mean a change partially completed or its result is uncertain.
 | [12012](ErrorCodes/12012.md) | The Power Platform API token's claims could not be read. |
 | [12013](ErrorCodes/12013.md) | The token audience does not match the selected environment's API audience. |
 | [12014](ErrorCodes/12014.md) | The token's client application does not match the application the CLI expects. |
-| [12015](ErrorCodes/12015.md) | The acquired token does not match the operation's required tenant. |
+| [12015](ErrorCodes/12015.md) | The acquired token does not match the operation's required tenant, or an SP destination differs from its profile tenant before credential access. |
 | [12016](ErrorCodes/12016.md) | The token does not carry the delegated permission needed for the operation. |
 | [12017](ErrorCodes/12017.md) | The token's user/application mode differs from the captured profile. |
 | [12018](ErrorCodes/12018.md) | A required directory object ID is missing from the token. |
-| [12019](ErrorCodes/12019.md) | The operation requires a user principal, not an application profile. |
+| [12019](ErrorCodes/12019.md) | This operation requires a user authentication profile: SP authentication was rejected by a user-principal check for agent listing, environment inventory/discovery, explicit MCS create/clone, remote MCS agent/workflow deletion, deployment cloud-agent deletion, sharing, maker evaluation/test-set, user-bound connection operations, or delegated consent. |
 | [12020](ErrorCodes/12020.md) | Owned credential finalization or cleanup is incomplete without another primary error. |
 
 ## Environment
 
 | Code | Description |
 | --- | --- |
-| [13001](ErrorCodes/13001.md) | An endpoint or inventory identifier failed destination trust validation for the selected cloud and API ring. |
+| [13001](ErrorCodes/13001.md) | Destination trust failed, recorded Dataverse URLs conflict with each other or a discovered target, or organization identity disagrees with the captured environment/tenant. |
 | [13002](ErrorCodes/13002.md) | The active cloud changed after this process created its service clients. |
-| [13003](ErrorCodes/13003.md) | The command requires an environment but no active selection is available. |
-| [13004](ErrorCodes/13004.md) | The requested environment is absent from the active account's inventory. |
-| [13005](ErrorCodes/13005.md) | The selected environment is not bound to the active account's tenant. |
+| [13003](ErrorCodes/13003.md) | The command requires an environment but no active selection is available, or China requires an advertised endpoint that cannot be derived. |
+| [13004](ErrorCodes/13004.md) | User discovery/selection did not find the environment, including an exact China ID needing an advertised endpoint; other ordinary supported MCS commands do not inventory-precheck known targets. |
+| [13005](ErrorCodes/13005.md) | The selected environment or matching local coordinates, including a legacy target's recorded tenant, are not bound to the captured profile's tenant. |
 | [13006](ErrorCodes/13006.md) | The persisted environment selection could not be read, validated, or saved. |
 | [13007](ErrorCodes/13007.md) | The target API rejected a missing, invalid, or expired authentication token. |
 | [13008](ErrorCodes/13008.md) | The target API rejected a token issued for another resource. |
@@ -216,6 +216,7 @@ mean a change partially completed or its result is uncertain.
 | [14047](ErrorCodes/14047.md) | The channel response does not contain a usable configuration. |
 | [14050](ErrorCodes/14050.md) | The agent was created or connected, but its record could not be updated before the push. |
 | [14051](ErrorCodes/14051.md) | A deploy to an environment the workspace is not connected to created the agent under another schema name, so it deleted the agent and stopped. |
+| [14052](ErrorCodes/14052.md) | The deploy was recorded, but one or more custom connectors did not reach the target environment. |
 
 ## Package
 
@@ -260,7 +261,7 @@ mean a change partially completed or its result is uncertain.
 | Code | Description |
 | --- | --- |
 | [17001](ErrorCodes/17001.md) | The Copilot Studio operation has no selected or explicit environment. |
-| [17002](ErrorCodes/17002.md) | The environment does not provide the Dataverse organization URL this operation needs. |
+| [17002](ErrorCodes/17002.md) | Matching target coordinates lack the required Dataverse URL; SP cannot discover it, so use existing connected coordinates or user-profile setup. |
 | [17003](ErrorCodes/17003.md) | Environment inventory did not advertise the required Copilot Studio endpoint. |
 | [17004](ErrorCodes/17004.md) | The service did not return a complete readable sharing snapshot. |
 | [17005](ErrorCodes/17005.md) | The recipient selector does not uniquely identify an account in the environment. |
@@ -275,7 +276,7 @@ mean a change partially completed or its result is uncertain.
 | [17014](ErrorCodes/17014.md) | Attachment failed and the cloud-state check confirmed nothing was left behind. |
 | [17015](ErrorCodes/17015.md) | Attachment failed and the CLI could not confirm whether an agent now exists. |
 | [17016](ErrorCodes/17016.md) | Readiness polling ended before the agent became ready. |
-| [17017](ErrorCodes/17017.md) | A service operation failed or the requested result could not be confirmed. |
+| [17017](ErrorCodes/17017.md) | A service operation failed or its result could not be confirmed, including missing/malformed Dataverse organization identity before writes. |
 | [17018](ErrorCodes/17018.md) | The CLI could not confirm publish completion within its wait window. |
 | [17019](ErrorCodes/17019.md) | A requested component collection could not be resolved in the target environment. |
 | [17020](ErrorCodes/17020.md) | The quarantine API rejected the request for insufficient administrative access. |
@@ -357,7 +358,7 @@ cancellation omit telemetry error codes. A child or npm exit status is not a reg
 | Code | Description |
 | --- | --- |
 | [99001](ErrorCodes/99001.md) | An unexpected error occurred without a more specific classification. |
-| [99002](ErrorCodes/99002.md) | Invalid command usage, arguments, or required context, including channel/OAuth JSON inputs, authentication profile options, incompatible start-only/query options, or invalid, unreadable, or oversized `test ask` attachments. |
+| [99002](ErrorCodes/99002.md) | Invalid command usage, arguments, or required context, including non-public/nonproduction `test ask` profiles (rejected before credentials with exit 2 and a safe configuration diagnostic), channel/OAuth JSON inputs, authentication profile options, incompatible start-only/query options, or invalid, unreadable, or oversized `test ask` attachments. |
 | [99003](ErrorCodes/99003.md) | This CLI build does not implement the requested operation. |
 | [99004](ErrorCodes/99004.md) | The target did not return a response before the operation timed out. |
 | [99005](ErrorCodes/99005.md) | An internal authentication context is missing or inconsistent, or required token-provider wiring is unavailable. |

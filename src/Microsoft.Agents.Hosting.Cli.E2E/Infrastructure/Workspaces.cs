@@ -26,6 +26,9 @@ public sealed record Workspace
     /// <summary>The local record <c>agent init</c> registered for the workspace, once it has.</summary>
     public string? RecordId { get; init; }
 
+    /// <summary>The custom connector ids this copy was given, which cleanup deletes wherever the copy gets a deployment.</summary>
+    public IReadOnlyList<string> ConnectorIds { get; init; } = [];
+
     /// <summary>The file holding the local records, once <c>agent init</c> has written it.</summary>
     public string ConfigPath => Path.Combine(ProjectDirectory, ".config", "agent.config.json");
 
@@ -40,8 +43,7 @@ public sealed class Workspaces
     private const string ClassicFixture = "MCSClassicAgent";
     private const string WorkflowFixture = "MCSWorkflow";
 
-    private static readonly string[] LocalState = [".config", ".mcs"];
-    private static readonly string[] CorpusExclusions = [.. LocalState, ".git"];
+    private static readonly string[] CorpusExclusions = [.. FixtureCopies.LocalStateFolders, ".git"];
 
     private readonly string _fixturesDirectory;
     private readonly string _workspaceRoot;
@@ -149,7 +151,7 @@ public sealed class Workspaces
     {
         var root = Path.Combine(_workspaceRoot, Name(scenarioId, label));
         var destination = Path.Combine(root, fixtureName);
-        FixtureCopies.CopyTree(Source(scenarioId, configured, fixtureName), destination, keepLocalState: true);
+        var connectorIds = FixtureCopies.CopyAgent(Source(scenarioId, configured, fixtureName), destination, keepLocalState: true);
 
         var uniqueName = UniqueAgentName(fixtureName, scenarioId);
         Rebrand(destination, fixtureName, uniqueName);
@@ -161,6 +163,7 @@ public sealed class Workspaces
             ProjectDirectory = destination,
             AgentName = uniqueName,
             SchemaName = $"ahe2e_{uniqueName}",
+            ConnectorIds = connectorIds,
         };
     }
 
@@ -195,10 +198,7 @@ public sealed class Workspaces
     /// </summary>
     private static void Rebrand(string directory, string fixtureName, string uniqueName)
     {
-        foreach (var file in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
-        {
-            RebrandContent(file, fixtureName, uniqueName);
-        }
+        FileTree.RewriteText(directory, [], text => text.Replace(fixtureName, uniqueName, StringComparison.Ordinal));
 
         foreach (var file in Directory.GetFiles(directory, $"*{fixtureName}*", SearchOption.AllDirectories))
         {
@@ -207,21 +207,6 @@ public sealed class Workspaces
                 Path.GetFileName(file).Replace(fixtureName, uniqueName, StringComparison.Ordinal));
 
             File.Move(file, renamed);
-        }
-    }
-
-    private static void RebrandContent(string file, string fixtureName, string uniqueName)
-    {
-        if (FileTree.IsBinary(file))
-        {
-            return;
-        }
-
-        var original = File.ReadAllText(file);
-
-        if (original.Contains(fixtureName, StringComparison.Ordinal))
-        {
-            File.WriteAllText(file, original.Replace(fixtureName, uniqueName, StringComparison.Ordinal));
         }
     }
 

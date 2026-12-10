@@ -9,6 +9,33 @@ namespace Microsoft.Agents.Hosting.Cli.Tests;
 
 public sealed class NumericErrorCodeTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UserPrincipalRequired_RendersSharedAuthenticationFailure(bool json)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exitCode = new CliOutputRenderer(stdout, stderr, color: false)
+            .RenderFailure(new UserPrincipalRequiredException(), json);
+
+        Assert.Equal(ExitCodes.Usage, exitCode);
+        if (json)
+        {
+            using var document = JsonDocument.Parse(stdout.ToString());
+            Assert.Equal(12019, document.RootElement.GetProperty("errorCode").GetInt32());
+            Assert.Equal("user-principal-required", document.RootElement.GetProperty("errorKind").GetString());
+            Assert.Contains("This operation requires a user authentication profile", stdout.ToString(), StringComparison.Ordinal);
+            Assert.Empty(stderr.ToString());
+        }
+        else
+        {
+            Assert.Contains("This operation requires a user authentication profile", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Contains("Select a user authentication profile before retrying.", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Empty(stdout.ToString());
+        }
+    }
+
     [Fact]
     public void OwnedCleanupOnlyHasItsOwnCodeAndPreservesPrimaryFailures()
     {
@@ -174,6 +201,25 @@ public sealed class NumericErrorCodeTests
             Assert.Equal(ExitCodes.NotSignedIn, exitCode);
             Assert.Same(original, failure.InnerException);
         }
+    }
+
+    [Fact]
+    public void ACustomConnectorPushFailure_RendersTheRecordedDeployWithItsOtherWarnings()
+    {
+        const string skippedCollection = "The component collection declared as 'Shared' was not pushed: it holds no project inside this one.";
+        var deployed = new ManagedAgentDeployResult { AgentId = "agent-1", DisplayName = "Contoso", DeploymentId = "deployment-1", DeploymentName = "dev", DeploymentType = "dev", Action = "push", TargetEnvironmentId = "env-1", SchemaName = "con_agent", Warnings = [skippedCollection] };
+        var failure = ManagedAgentException.CustomConnectorPushFailed(deployed, [new CopilotConnectorFailure { SchemaName = "Mcs.Connector.Weather", Reason = "Failed to push custom connector 'Weather': denied" }]);
+        var json = new StringWriter();
+        var text = new StringWriter();
+
+        Assert.Equal(ExitCodes.Failure, new CliOutputRenderer(json, new StringWriter(), color: false).RenderFailure(failure, json: true));
+        Assert.Equal(ExitCodes.Failure, new CliOutputRenderer(new StringWriter(), text, color: false).RenderFailure(failure, json: false));
+
+        using var document = JsonDocument.Parse(json.ToString());
+        Assert.Equal(ErrorCodes.Deployment.CustomConnectorPushFailed, document.RootElement.GetProperty("errorCode").GetInt32());
+        Assert.Equal("dev", document.RootElement.GetProperty("partialResult").GetProperty("deploymentName").GetString());
+        Assert.Equal(skippedCollection, Assert.Single(document.RootElement.GetProperty("partialResult").GetProperty("warnings").EnumerateArray()).GetString());
+        Assert.Contains(skippedCollection, text.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

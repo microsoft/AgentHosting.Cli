@@ -117,10 +117,19 @@ a verified promote-only workspace (step 6). Never silently choose the first agen
 msagent auth status --json
 ```
 
-If no active account is signed in, tell the user that push requires authentication and ask before
-running `msagent auth login`. Wait for sign-in to finish.
+Status is metadata, not proof of token freshness or downstream access. Existing application
+profiles can deploy with matching stored target coordinates; do not require interactive user
+login or switch identity to make them work. If the intended profile is missing or needs renewal,
+stop and obtain approval for separate profile setup. User sign-in uses `msagent auth create`.
+SP cannot discover a missing Dataverse URL through `env list`/selection or browser consent.
+Use existing matching workspace/deployment/profile coordinates; never edit generated state
+to repair them. Report missing coordinates rather than guessing a URL.
 
 #### Verify a supplied cloud target before synchronization
+
+`agent list` requires a user profile for every scope/type. With SP, stop if a supplied cloud
+target requires this lookup; do not run it, silently switch profiles, or skip the constraint.
+Ask the user to revise the request or separately authorize user-profile verification.
 
 When a cloud `mcsAgentId` was supplied, run:
 

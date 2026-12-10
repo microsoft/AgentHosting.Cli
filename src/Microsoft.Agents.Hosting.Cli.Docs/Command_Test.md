@@ -9,7 +9,11 @@ The removed `--agent-harness` option is not accepted; endpoint discovery selects
 ## Target selection
 
 `test ask` and the default CopilotStudio Client playground use the same selection rules.
-Only public-cloud MCS targets are supported, not CodeAgent/AHRG targets.
+Only public-cloud production MCS targets are supported, not CodeAgent/AHRG targets.
+`test ask` rejects a non-public-cloud or nonproduction-ring authentication profile before
+credential acquisition (99002); target selectors do not override the profile's cloud/ring.
+Human and JSON output preserve this safe configuration diagnostic with exit code `2`
+and `invalid-configuration`, not `internal-error`.
 
 | Option | Alias | Description |
 | --- | --- | --- |
@@ -36,10 +40,36 @@ The fully explicit route requires `--schema-name`, `--environment-id`, `--tenant
 does not require a local configuration file. The deployment selector is a label for the
 selection, not a verified association with a local deployment record.
 
-CopilotStudio Client uses the selected CLI account and an authorized public/native client configuration
-with delegated `CopilotStudio.Copilots.Invoke` consent. The agent must be published and shared
-with that account.
+For user profiles, CopilotStudio Client uses the selected CLI account and an authorized
+public/native client configuration with delegated `CopilotStudio.Copilots.Invoke` consent.
+The agent must be published and shared with that account. `test ask` also supports application
+profiles under the requirements below; Playground does not gain SP support.
 Endpoint discovery failure stops the command; it does not guess a fallback endpoint.
+
+### Application invocation
+
+App-only `test ask` requires a published public-cloud MCS agent configured for application
+invocation, the application's `CopilotStudio.Copilots.Invoke` application permission with
+administrator consent, and the same tenant for the application profile and agent. The agent
+must be shared with that application and have authentication appropriate for application
+invocation. Configure these prerequisites outside SP CLI sharing; CLI sharing remains user-only.
+Tools must not require end-user authentication: only supported shared-account tools are eligible.
+
+Preflight and SDK token callbacks share one captured profile. SP requests
+for a tenant other than the profile's bound tenant are rejected with [12015](ErrorCodes/12015.md)
+before credential access or token acquisition. Delegated users retain guest-tenant acquisition.
+SP requests
+`https://api.powerplatform.com/.default`; credential or authorization failure never falls back
+to delegated scopes, another account, or browser consent. User profiles retain delegated scope
+and consent behavior. Conversation endpoint discovery still runs; this is not environment
+inventory. Public-cloud and SDK resource allowlists remain enforced.
+
+Authentication and authorization diagnostics cover both principal types: check user sign-in
+and delegated consent for user profiles, or credentials and application permissions for SP.
+Delegated user consent cannot repair an application credential or application permission.
+
+See the [SP support matrix](Command_Auth.md#service-principal-support). Offline tests do not prove
+tenant least privilege, agent configuration, or successful live application invocation.
 
 ## `msagent test ask`
 

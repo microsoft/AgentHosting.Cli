@@ -711,7 +711,6 @@ public sealed class ManagedAgentDeployServiceTests
 
     [Theory]
     [InlineData(null, null)]
-    [InlineData("https://renamed.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
     [InlineData(CopilotTestFixtures.DataverseOrganization, "11111111-1111-1111-1111-111111111111")]
     public async Task Deploy_RecordsTheTargetOrganizationAndTheAttachedAgentOnTheSlot(string? recordedUrl, string? recordedAgentId)
     {
@@ -729,6 +728,27 @@ public sealed class ManagedAgentDeployServiceTests
         Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
         Assert.Equal(attach.AgentId, deployment.McsAgentId);
         Assert.Null(deployment.McsWorkflowId);
+    }
+
+    [Fact]
+    public async Task Deploy_RefusesConflictingStoredOrganizationBeforeAnyMutation()
+    {
+        var (workspace, store) = Registered();
+        using var disposable = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        store.Update(workspace.Root, store.Read(workspace.Root).AgentDeployments.Single() with
+        {
+            DataverseUrl = "https://renamed.crm.dynamics.com/",
+        });
+        var before = File.ReadAllText(new AgentConfigLocator().ConfigFilePath(workspace.Root));
+        var attach = Connecting(Fresh(out var workspaces));
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => Create(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = "dev" }, default));
+
+        Assert.Equal(0, attach.Calls);
+        Assert.Equal(0, workspaces.PushCalls);
+        Assert.Equal(before, File.ReadAllText(new AgentConfigLocator().ConfigFilePath(workspace.Root)));
     }
 
     [Fact]
@@ -1192,6 +1212,28 @@ public sealed class ManagedAgentDeployServiceTests
 
         Assert.True(attach.LastCommand!.OverwriteSharedEnvironmentVariables);
         Assert.True(workspaces.LastPushOverwriteSharedEnvironmentVariables);
+    }
+
+    [Theory]
+    [InlineData(DeploymentStages.Dev, false, false)]
+    [InlineData(DeploymentStages.Dev, true, true)]
+    [InlineData(DeploymentStages.Prod, false, true)]
+    public async Task Deploy_WhenItCreatesTheCloudAgent_LetsTheAttachAndThePushOverwriteCustomConnectorsOnlyWithOverwriteOrBeyondDev(string stage, bool overwrite, bool overwritesCustomConnectors)
+    {
+        var (workspace, store) = Registered(stage);
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = false };
+        var attach = Connecting(workspaces);
+
+        var result = await Create(store, workspaces, attach).DeployAsync(
+            new ManagedAgentDeployRequest { AgentId = "agent-1", DeploymentName = stage, Overwrite = overwrite },
+            CancellationToken.None);
+
+        Assert.True(result.TargetAgentCreated);
+        Assert.True(workspaces.LastPushOverwrite);
+        Assert.Equal(overwritesCustomConnectors, attach.LastCommand!.OverwriteCustomConnectors);
+        Assert.Equal(overwritesCustomConnectors, workspaces.LastPushOverwriteCustomConnectors);
     }
 
     [Fact]

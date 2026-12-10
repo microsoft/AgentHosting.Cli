@@ -31,6 +31,16 @@ public static class CopilotChangeKinds
     public const string Deleted = "deleted";
 }
 
+/// <summary>A custom connector a push sent that the environment did not save.</summary>
+public sealed record CopilotConnectorFailure
+{
+    /// <summary>The connector's schema name, which identifies it across workspaces and pushes, or null when the push gave a reason without naming the connector.</summary>
+    public string? SchemaName { get; init; }
+
+    /// <summary>Why the environment did not save the connector.</summary>
+    public required string Reason { get; init; }
+}
+
 /// <summary>One agent as the environment inventory reports it. Carries no token material.</summary>
 public sealed record CopilotAgentSummary
 {
@@ -119,6 +129,9 @@ public sealed record CopilotPushRequest
 
     /// <summary>Whether the push may replace the values of shared environment variables the target environment already holds.</summary>
     public bool OverwriteSharedEnvironmentVariables { get; init; }
+
+    /// <summary>Whether the push may replace custom connectors the target environment already holds, or null to follow <see cref="Microsoft.Agents.Hosting.Cli.Core.Operations.CopilotPushRequest.Overwrite"/>.</summary>
+    public bool? OverwriteCustomConnectors { get; init; }
 }
 
 /// <summary>Result of <c>msagent agent deploy</c>.</summary>
@@ -156,8 +169,14 @@ public sealed record CopilotPushResult
     /// <summary>Workflows sent alongside the authored components.</summary>
     public int AuxiliaryChangeCount { get; init; }
 
+    /// <summary>How many items the push stored, components and everything else such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once.</summary>
+    public int PushedItemCount { get; init; }
+
     /// <summary>Resources the service declined without failing the push.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>Why each custom connector the push sent did not reach the environment.</summary>
+    public IReadOnlyList<CopilotConnectorFailure> ConnectorFailures { get; init; } = [];
 }
 
 /// <summary>Input for <c>msagent agent create</c>.</summary>

@@ -129,6 +129,37 @@ selected profile's default; select the intended profile first when changing a
 different profile. Foreign or incompatible overrides are not silently adopted.
 See the [environment command reference](../Microsoft.Agents.Hosting.Cli.Docs/Command_Env.md).
 
+### Application-profile targeting
+
+The [SP support matrix](../Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support)
+is authoritative for supported routes and exclusions. For known IDs, ordinary supported MCS commands reuse matching
+workspace/deployment/owned-profile coordinates without inventory. SP inventory, friendly-name/URL
+discovery, and every `agent list` scope/type fail before credential acquisition with
+[12019](../Microsoft.Agents.Hosting.Cli.Docs/ErrorCodes/12019.md), error kind `user-principal-required`,
+exit code `2`, and message "This operation requires a user authentication profile". Keep these
+user-principal rejections distinct from general usage code 99002; never silently switch profiles.
+Telemetry geography
+also skips SP. Missing Dataverse URLs require existing connected coordinates or explicit user-profile
+setup, not a new URL flag, SP discovery, or manual `.mcs` repair.
+User `env select` deliberately refreshes inventory even for known IDs; SP known-ID selection
+remains local and identity-only. AMS-specific routes retain discovery for advertised endpoints
+and are not enabled for SP.
+
+Remote writes verify unverified Dataverse environment/tenant correspondence with
+`RetrieveCurrentOrganization` once for the captured target per invocation. Deploy, workflow
+activation, and publish retain that profile/target; local show/rename remains acquisition-free.
+SP attribution uses checked tenant-local `oid` / `ServicePrincipal`, never a username.
+Pre-bound workflows are preserved without user connection auto-selection or browser consent;
+readiness/catalog/activation failures retain partial-deploy and publish-withheld semantics.
+
+Public-cloud production `test ask` shares one captured profile across preflight and SDK token callbacks:
+SP uses `https://api.powerplatform.com/.default` without delegated fallback; users retain
+delegated scope/consent. Keep SDK resource restrictions and Playground's existing delegated
+behavior. Application permission, sharing, supported tools, and agent authentication remain
+[external prerequisites](../Microsoft.Agents.Hosting.Cli.Docs/Command_Test.md#application-invocation),
+not proof supplied by offline tests.
+Non-public-cloud and nonproduction-ring profiles are rejected before credential acquisition.
+
 ## Feature controls
 
 `featureflags.json` is copied beside the CLI assembly and packed with the tool.

@@ -472,7 +472,8 @@ public sealed class ManagedAgentCommandHostTests
                 TargetMcsAgentId = "cloud-1",
                 SchemaName = "con_agent",
                 PushedComponentCount = 3,
-                AuxiliaryChangeCount = 2,
+                AuxiliaryChangeCount = 1,
+                PushedItemCount = 5,
                 DeployedOn = DateTimeOffset.UnixEpoch,
             },
         };
