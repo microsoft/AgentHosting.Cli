@@ -262,15 +262,21 @@ an AMS deployment. `msagent agent commit list` lists the uploads, newest first,
 with the deployments that run each.
 
 ```powershell
-msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type <dev|test|prod> --entra-id <application-id> --entra-id-type <app-reg|blueprint|default>
-msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type dev --entra-id <application-id> --entra-id-type <app-reg|blueprint|default> --endpoint-url <https-dev-tunnel-url>/api/messages
+msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type <dev|test|prod> --entra-id <application-id> --entra-id-type <app-reg|blueprint>
+msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type <dev|test|prod> --entra-id-type default
+msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type dev --entra-id <application-id> --entra-id-type <app-reg|blueprint> --endpoint-url <https-dev-tunnel-url>/api/messages
 msagent agent deploy --agent-name <agent-name> --deployment-name <name> [--commit-id <commit>]
 ```
 
 `deployment create` writes only the record, with the agent's language read
 from AMS; nothing runs until `agent deploy` puts it live. With `--commit-id` (Dev and Test only) AMS deploys that
 upload; without it, the requested or deployed dev endpoint when the record has
-one, else the newest upload. 
+one, else the newest upload. A `default` identity takes no `--entra-id`: AMS
+creates its Entra application and managed identity at the first deploy. The
+first deploy of an `app-reg` or `blueprint` deployment returns the federated
+identity credential once; msagent shows it, never stores it, and prints the
+`az ad app federated-credential create` command that adds it to the
+application (for `blueprint`, to the blueprint that created the agent identity).
 
 ```powershell
 msagent deployment show --agent-name <agent-name> --deployment-name <name>

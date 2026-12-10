@@ -23,7 +23,7 @@ public sealed class DeploymentCreateCommand : CommandBase<AgentDeploymentCreateR
         OptionCatalog.Value("--deployment-type", "Stage: dev, test, or prod."),
         OptionCatalog.Value("--environment-id", "Target environment of an MCS deployment, required for test and prod and defaulting to the agent's home environment. On AMS, the agent's home environment, defaulting to the active one."),
         OptionCatalog.Value("--target-environment-id", "Target environment of an AMS code-agent deployment, which selects the AMS route.") with { RequiredFeatures = [FeatureName.AmsFeatures] },
-        OptionCatalog.Value("--entra-id", "Entra application (client) id the deployment binds to; for blueprint, the id of an agent identity created from the blueprint. CodeAgent only.") with { AnyOfFeatures = [FeatureName.AzureBotServiceFeatures, FeatureName.AmsFeatures] },
+        OptionCatalog.Value("--entra-id", "Entra application (client) id the deployment binds to; for blueprint, the id of an agent identity created from the blueprint; omitted for default, whose application AMS creates. CodeAgent only.") with { AnyOfFeatures = [FeatureName.AzureBotServiceFeatures, FeatureName.AmsFeatures] },
         OptionCatalog.Value("--entra-id-type", "Entra identity kind: app-reg, blueprint, or default. Azure Bot Service supports only app-reg. CodeAgent only.") with { AnyOfFeatures = [FeatureName.AzureBotServiceFeatures, FeatureName.AmsFeatures] },
         OptionCatalog.Value("--sku", "Deployment SKU: F0 or S1. Defaults to F0. CodeAgent only.") with { RequiredFeatures = [FeatureName.AzureBotServiceFeatures] },
         OptionCatalog.Value("--location", "Azure region. Defaults to global. CodeAgent only.") with { RequiredFeatures = [FeatureName.AzureBotServiceFeatures] },
@@ -53,7 +53,7 @@ public sealed class DeploymentCreateCommand : CommandBase<AgentDeploymentCreateR
             Summary = "Provision an Azure Bot Service deployment",
             RequiredFeatures = [FeatureName.AzureBotServiceFeatures],
         },
-        AmsRoute.Usage("Record an AMS code-agent deployment", withDeployment: false, "--target-environment-id", "--deployment-name", "--deployment-type", "--entra-id", "--entra-id-type"),
+        AmsRoute.Usage("Record an AMS code-agent deployment", withDeployment: false, "--target-environment-id", "--deployment-name", "--deployment-type", "(--entra-id <entra-id> --entra-id-type <app-reg|blueprint> | --entra-id-type default)"),
     ];
 
     /// <inheritdoc />
@@ -80,13 +80,10 @@ public sealed class DeploymentCreateCommand : CommandBase<AgentDeploymentCreateR
         if (AmsRoute.IsSelected(input, services, AmsRules))
         {
             AmsRoute.Validate(input, AmsRules);
-            return UsageMessages.RequiredOptions(
-                ("--deployment-name", input.GetString("--deployment-name")),
-                ("--deployment-type", input.GetString("--deployment-type")),
-                ("--entra-id", input.GetString("--entra-id")),
-                ("--entra-id-type", input.GetString("--entra-id-type"))) is { } amsMissing
+            var request = AmsRoute.Address(input, new AgentDeploymentAmsCreateRequest { TargetEnvironmentId = input.GetString("--target-environment-id"), DeploymentName = input.GetString("--deployment-name"), DeploymentType = input.GetString("--deployment-type"), EntraId = input.GetString("--entra-id"), EntraIdType = input.GetString("--entra-id-type"), EndpointUrl = input.GetString("--endpoint-url") });
+            return UsageMessages.RequiredOptions([("--deployment-name", request.DeploymentName), ("--deployment-type", request.DeploymentType), .. request.HasDefaultIdentity ? Array.Empty<(string, string?)>() : [("--entra-id", request.EntraId)], ("--entra-id-type", request.EntraIdType)]) is { } amsMissing
                 ? throw new CommandUsageException(amsMissing)
-                : InvokeAsync<AgentDeploymentAmsCreateRequest, AgentDeploymentAmsResult>(services, AmsRoute.Address(input, new AgentDeploymentAmsCreateRequest { TargetEnvironmentId = input.GetString("--target-environment-id"), DeploymentName = input.GetString("--deployment-name"), DeploymentType = input.GetString("--deployment-type"), EntraId = input.GetString("--entra-id"), EntraIdType = input.GetString("--entra-id-type"), EndpointUrl = input.GetString("--endpoint-url") }), cancellationToken);
+                : InvokeAsync<AgentDeploymentAmsCreateRequest, AgentDeploymentAmsResult>(services, request, cancellationToken);
         }
 
         var resolved = Resolve(input, services);

@@ -116,6 +116,7 @@ public sealed class AmsDeploymentAdapter : IAmsDeploymentTransport
         var isDeleting = GetOptionalBoolean(root, "isDeleting") ?? false;
         var state = GetOptionalOpenEnum(root, "state", DeploymentStates) ?? (isDeleting ? AmsDeploymentResult.DeletingState : AmsDeploymentResult.DeployedState);
         var hasPackage = !isCustomEndpoint && state == AmsDeploymentResult.DeployedState;
+        var entraIdType = GetEnum(root, "entraAppIdType", EntraIdTypes);
         return new AmsDeploymentResult
         {
             DeploymentId = GetRequiredString(root, "id"),
@@ -132,8 +133,8 @@ public sealed class AmsDeploymentAdapter : IAmsDeploymentTransport
             AgentType = GetOptionalOpenEnum(root, "agentType", AgentTypes) ?? throw new FormatException("agentType is missing."),
             DeploymentName = GetRequiredString(root, "deploymentName"),
             DeploymentType = GetEnum(root, "deploymentType", DeploymentTypes),
-            EntraId = GetRequiredString(root, "entraAppId"),
-            EntraIdType = GetEnum(root, "entraAppIdType", EntraIdTypes),
+            EntraId = string.Equals(entraIdType, AmsDeploymentResult.DefaultIdentityType, StringComparison.Ordinal) ? GetOptionalString(root, "entraAppId") : GetRequiredString(root, "entraAppId"),
+            EntraIdType = entraIdType,
             Language = GetEnum(root, "language", Languages),
             LanguageVersion = GetRequiredString(root, "languageVersion"),
             RuntimeEndpoint = GetOptionalString(root, "endpoint"),
@@ -142,16 +143,21 @@ public sealed class AmsDeploymentAdapter : IAmsDeploymentTransport
             IsQuarantined = GetRequiredBoolean(root, "isQuarantined"),
             IsDeleting = isDeleting,
             ManagedIdentityId = GetOptionalString(root, "managedIdentityId"),
-            BotService = ParseBotService(root),
+            FederatedIdentityCredential = ParseOptionalObject(root, "federatedIdentityCredential", ParseFederatedIdentityCredential),
+            BotService = ParseOptionalObject(root, "botService", ParseBotService),
         };
     }
 
-    private static AgentDeploymentBotService? ParseBotService(JsonElement root) => GetOptionalProperty(root, "botService") switch
+    private static T? ParseOptionalObject<T>(JsonElement root, string name, Func<JsonElement, T> parse) where T : class => GetOptionalProperty(root, name) switch
     {
         null => null,
-        { ValueKind: JsonValueKind.Object } binding => new AgentDeploymentBotService { ResourceId = GetRequiredString(binding, "resourceId"), Name = GetRequiredString(binding, "name"), MsaAppId = GetRequiredString(binding, "msaAppId"), MsaAppType = GetOptionalString(binding, "msaAppType"), MsaAppTenantId = GetOptionalString(binding, "msaAppTenantId"), Location = GetOptionalString(binding, "location"), Sku = GetOptionalString(binding, "sku"), Endpoint = GetOptionalString(binding, "endpoint") },
-        _ => throw new FormatException("botService is invalid."),
+        { ValueKind: JsonValueKind.Object } value => parse(value),
+        _ => throw new FormatException($"{name} is invalid."),
     };
+
+    private static AgentDeploymentFederatedIdentityCredential ParseFederatedIdentityCredential(JsonElement credential) => new() { Name = GetRequiredString(credential, "name"), Issuer = GetRequiredString(credential, "issuer"), Subject = GetRequiredString(credential, "subject"), Audiences = GetOptionalStrings(credential, "audiences") is { Count: > 0 } audiences ? audiences : throw new FormatException("audiences is missing.") };
+
+    private static AgentDeploymentBotService ParseBotService(JsonElement binding) => new() { ResourceId = GetRequiredString(binding, "resourceId"), Name = GetRequiredString(binding, "name"), MsaAppId = GetRequiredString(binding, "msaAppId"), MsaAppType = GetOptionalString(binding, "msaAppType"), MsaAppTenantId = GetOptionalString(binding, "msaAppTenantId"), Location = GetOptionalString(binding, "location"), Sku = GetOptionalString(binding, "sku"), Endpoint = GetOptionalString(binding, "endpoint") };
 
     private static AgentAmsKeptBot ParseKeptBot(JsonElement item) => new() { DeploymentId = GetRequiredString(item, "deploymentId"), DeploymentName = GetOptionalString(item, "deploymentName"), EnvironmentId = GetOptionalString(item, "environmentId"), DeploymentType = GetOptionalOpenEnum(item, "deploymentType", DeploymentTypes), EntraAppId = GetOptionalString(item, "entraAppId"), BotName = GetOptionalString(item, "botName"), DeletedTime = GetOptionalDate(item, "deletedTime") };
 
@@ -161,7 +167,7 @@ public sealed class AmsDeploymentAdapter : IAmsDeploymentTransport
         public required string DeploymentType { get; init; }
         public required string DeploymentName { get; init; }
         public required string EnvironmentId { get; init; }
-        public required string Audience { get; init; }
+        public string? Audience { get; init; }
         public required string EntraAppIdType { get; init; }
         public required string Language { get; init; }
         public required string LanguageVersion { get; init; }

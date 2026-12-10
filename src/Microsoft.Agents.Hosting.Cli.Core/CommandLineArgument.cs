@@ -14,6 +14,10 @@ public static partial class CommandLineArgument
     /// <returns>The value, quoted so the shell passes it on unchanged.</returns>
     public static string Quote(string value) => Quote(value, OperatingSystem.IsWindows());
 
+    internal static string QuoteJson(string json) => QuoteJson(json, OperatingSystem.IsWindows());
+
+    internal static string QuoteJson(string json, bool forWindows) => Quote(forWindows ? EmbeddedDoubleQuote().Replace(CommandProcessorCharacter().Replace(json, match => $"\\u{(int)match.Value[0]:x4}"), "$1$1\\\"") : json, forWindows);
+
     internal static string Quote(string value, bool forWindows)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -28,4 +32,10 @@ public static partial class CommandLineArgument
 
     [GeneratedRegex("['\u2018-\u201B]", RegexOptions.CultureInvariant)]
     private static partial Regex PowerShellSingleQuote();
+
+    [GeneratedRegex(@"(\\*)""", RegexOptions.CultureInvariant)]
+    private static partial Regex EmbeddedDoubleQuote();
+
+    [GeneratedRegex("[%!^|()]", RegexOptions.CultureInvariant)]
+    private static partial Regex CommandProcessorCharacter();
 }
