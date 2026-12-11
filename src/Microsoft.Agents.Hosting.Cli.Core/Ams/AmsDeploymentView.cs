@@ -29,6 +29,7 @@ internal static class AmsDeploymentView
         RequestedEndpoint = deployment.RequestedEndpoint,
         EndpointChangePending = deployment.RequestedEndpoint is not null && !string.Equals(deployment.RequestedEndpoint, deployment.RuntimeEndpoint, StringComparison.Ordinal),
         ManagedIdentityId = deployment.ManagedIdentityId,
+        FederatedIdentityCredential = deployment.FederatedIdentityCredential,
         BotService = deployment.BotService,
     };
 

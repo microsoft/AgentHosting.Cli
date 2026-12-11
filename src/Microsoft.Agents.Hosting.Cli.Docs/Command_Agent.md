@@ -508,7 +508,8 @@ Deploys an agent or standalone workflow to an existing named deployment. There i
 active-environment fallback on these MCS routes: both require `--deployment-id` or
 `--deployment-name`. Create a slot first with `msagent deployment create` (cloning already creates
 a `dev` slot). A deployment selector can identify its owning record without an agent selector.
-With `AmsFeatures` on, the AMS route (**Gated**) puts an existing deployment of a code agent live.
+With `AmsFeatures` on, the AMS route (**Gated**) puts an existing deployment of a code agent live (see
+[Deploying an AMS code agent](#deploying-an-ams-code-agent-gated)).
 
 ```text
 # MCS agent
@@ -622,6 +623,31 @@ fits stays unbound: bind it with `msagent deployment connection update` and depl
 SP preserves pre-bound references without user-owned connection auto-selection or browser consent.
 An unbound copied workflow needs approved user setup; denied catalog/activation or unresolved
 readiness remains a warning/blocker or partial deployment, and does not permit publication.
+
+### Deploying an AMS code agent (Gated)
+
+The AMS route reads the deployment and has AMS put it live with the entity tag of that read. The result
+(`agent-deployment-deployed`) shows the deployment as AMS returned it, whether this deploy created or kept
+its Azure Bot Service instance (`bot`), the endpoint it replaced (`previousEndpoint`), and whether it
+switched the deployment between a package and a dev endpoint (`kindSwitched`).
+
+The first deploy of an App Registration or Blueprint deployment returns the federated identity credential
+that lets the agent sign in as the deployment's Entra application without a secret. A deploy returns it
+only when it registers the deployment with PPMI: the first deploy, a retry while the deployment is still
+`Deploying`, or a deploy of a deployment that has a managed identity but no stored credential. AMS keeps it
+on the deployment record, and [`msagent deployment show`](Command_Deployment.md#msagent-deployment-show)
+prints it again; msagent stores nothing locally. The JSON result carries it as the top-level
+`federatedIdentityCredential` (`name`, `issuer`, `subject`, and `audiences`), omitted when this deploy
+registered nothing. The text output ends with
+it and with the `az ad app federated-credential create` command that adds it to the deployment's Entra
+application, quoted for PowerShell on Windows (which needs the JSON's double quotes escaped as `\"`, and
+`%`, `!`, `^`, `|`, `(` and `)` written as JSON `\u` escapes so `az.cmd` passes them on unchanged) and for a POSIX
+shell elsewhere. A Blueprint deployment's Entra id is the agent identity created from the blueprint, while
+the blueprint holds the credential, so for Blueprint the command names `<blueprint-application-id>` for you
+to replace with that blueprint's application id. Without a credential, the output is unchanged.
+
+A Default deployment returns no credential: its first deploy has AMS create the Default identity, and the
+result shows the Entra application id and managed identity AMS created.
 
 ## `msagent agent share` - MCS-specific
 
