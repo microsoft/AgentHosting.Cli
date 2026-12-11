@@ -180,6 +180,36 @@ An equal authentication identity replaces its profile while retaining its opaque
 creation appends a profile. Only validated/acquired state is activated. A failed precommit operation
 does not replace the active profile. Cancellation after commit does not imply rollback.
 
+### macOS broker sign-in
+
+The default interactive `msagent auth create` flow tries the macOS broker first.
+If the broker cannot be used locally, including `loopback_redirect_uri` or a broker
+library that cannot load, the CLI reports the reason and uses a separate MSAL
+system-browser client with an HTTP loopback redirect (`http://localhost`).
+Browser sign-in does not require Company Portal, device enrollment, or the
+Enterprise SSO plug-in. It requires a working default browser and permission to
+listen for the local callback. The application registration must allow the loopback
+redirect; changing the broker redirect URI is not the fix.
+
+The fallback preserves the requested application, cloud, tenant, scopes, and login
+hint. A successful browser sign-in creates a Browser credential profile whose
+subsequent token renewal uses its private cache. Broker cancellation, service
+rejection, and throttling do not trigger browser fallback; browser failure does not
+automatically start device-code authentication. Silent renewal never opens a browser
+or changes the stored profile's authentication method.
+
+Your organization's authentication and device policies still apply. The existing
+restriction on Microsoft corporate accounts using browser authentication is
+unchanged. Accounts that require the broker need a working broker configuration;
+see the [MSAL.NET macOS broker prerequisites](https://learn.microsoft.com/en-us/entra/msal/dotnet/acquiring-tokens/desktop-mobile/macos-broker-dotnet-sdk#enabling-the-macos-broker)
+and [Enterprise SSO configuration](https://learn.microsoft.com/en-us/intune/device-configuration/templates/configure-enterprise-sso-plugin-macos#create-a-single-sign-on-app-extension-configuration-policy).
+
+Use `msagent auth create --deviceCode` only when your organization's policy permits
+device-code authentication. [Microsoft Entra security defaults block device-code flow](https://learn.microsoft.com/en-us/entra/fundamentals/security-defaults#block-device-code-flow).
+If it is blocked, resolve the broker configuration with your administrator rather
+than disabling security defaults. Username/password authentication is not a
+replacement for broker setup when MFA or interactive Conditional Access is required.
+
 ## `msagent auth list`
 
 ```text

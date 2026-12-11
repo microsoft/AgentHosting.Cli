@@ -80,7 +80,8 @@ public sealed class ProfileCredentialProvider : IProfileCredentialProvider, IOwn
             ct.ThrowIfCancellationRequested();
             if (result.ActualMethod is { } actual && actual != method)
             {
-                if (method != AuthCredentialMethod.Broker || actual != AuthCredentialMethod.DeviceCode)
+                if (method != AuthCredentialMethod.Broker ||
+                    actual != AuthCredentialMethod.DeviceCode && !(_platform.IsMacOs && actual == AuthCredentialMethod.Browser))
                     throw new AuthProfileStateException("The acquisition changed the requested credential method.");
                 method = actual;
             }
@@ -222,6 +223,13 @@ public sealed class ProfileCredentialProvider : IProfileCredentialProvider, IOwn
         { result = await _acquisition.AcquireAsync(Request(true), ct).ConfigureAwait(false); }
         ct.ThrowIfCancellationRequested();
         EnsurePublicIdentity(result, profile.HomeAccountId ?? profile.AccountKey, authority.TenantId);
+        if (broker && result.ActualMethod == AuthCredentialMethod.Browser)
+            MicrosoftCorporateAccountPolicy.EnforceAfterLogin(AuthLoginFlow.BrowserInteractive, new AuthAccount
+            {
+                HomeAccountId = result.HomeAccountId!,
+                Username = result.Username ?? "",
+                TenantId = result.TenantId,
+            });
         Observe(result, observation, clientId.ToString("D"));
         return new() { AccessToken = result.AccessToken, TenantId = result.TenantId, ExpiresOn = result.ExpiresOn };
     }

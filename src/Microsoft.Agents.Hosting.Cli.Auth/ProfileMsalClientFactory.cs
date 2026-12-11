@@ -27,7 +27,7 @@ public sealed class ProfileMsalClientFactory(
     {
         var redirect = broker ? null : request.RedirectUri ?? runtime.BrowserRedirectUri ?? "http://localhost";
         var app = AgentHostClientAppConfiguration.Create(request.ClientId.ToString("D"), platform, redirect);
-        if (!broker && request.Method == AuthCredentialMethod.Browser && !AgentHostClientAppConfiguration.IsLoopbackRedirect(app.RedirectUri.AbsoluteUri))
+        if (!broker && request.Method is AuthCredentialMethod.Browser or AuthCredentialMethod.Broker && !AgentHostClientAppConfiguration.IsLoopbackRedirect(app.RedirectUri.AbsoluteUri))
             throw new ClientApplicationConfigurationException("Private public clients require an HTTP loopback browser redirect URI.");
         var builder = PublicClientApplicationBuilder.Create(app.ClientId.ToString("D"))
             .WithRedirectUri(app.RedirectUri.AbsoluteUri)

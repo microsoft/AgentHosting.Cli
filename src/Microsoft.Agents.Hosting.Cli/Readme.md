@@ -42,6 +42,12 @@ Verify that both runtimes are present (look for `Microsoft.NETCore.App 10.x` and
 dotnet --list-runtimes
 ```
 
+On macOS, sign-in tries the authentication broker and falls back to your default
+system browser if the broker is unavailable. Browser sign-in does not require
+Company Portal or the Enterprise SSO plug-in, but needs an HTTP loopback callback
+on your Mac. Account policies that require broker authentication still apply.
+See [macOS sign-in](https://github.com/microsoft/AgentHosting.Cli/blob/main/src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#macos-broker-sign-in).
+
 Install the tool as a global .NET tool:
 
 ```bash

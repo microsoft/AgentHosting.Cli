@@ -16,6 +16,20 @@ public sealed class ProfileTokenAcquisition(
     IProfileAzureCredentialSourceFactory azure,
     IInteractiveMessagePresenter messages) : IProfileTokenAcquisition
 {
+    private readonly IPlatformInfo _platform = new RuntimePlatformInfo();
+
+    internal ProfileTokenAcquisition(
+        AgentHostAuthOptions options,
+        ProfileCredentialRuntimeOptions runtime,
+        IOwnedProtectedStorageBackend backend,
+        IProfileMsalClientFactory msal,
+        IProfileAzureCredentialSourceFactory azure,
+        IInteractiveMessagePresenter messages,
+        IPlatformInfo platform) : this(options, runtime, backend, msal, azure, messages)
+    {
+        _platform = platform ?? throw new ArgumentNullException(nameof(platform));
+    }
+
     public void Validate(ProfileTokenRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -72,10 +86,18 @@ public sealed class ProfileTokenAcquisition(
             try { return await AcquirePublicAsync(request, reference, request.Method == AuthCredentialMethod.Broker, ct).ConfigureAwait(false); }
             catch (BrokerUnavailableException unavailable) when ((request.IsCreation || request.ForceInteractive) && request.Method == AuthCredentialMethod.Broker)
             {
+                ct.ThrowIfCancellationRequested();
+                if (_platform.IsMacOs)
+                {
+                    await messages.PresentAsync($"Broker sign-in failed ({unavailable.Reason}), so msagent will use the system browser.", ct).ConfigureAwait(false);
+                    return await AcquirePublicAsync(request, reference, broker: false, ct, fallbackMethod: AuthCredentialMethod.Browser).ConfigureAwait(false);
+                }
                 await messages.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason), ct).ConfigureAwait(false);
-                return await AcquirePublicAsync(request, reference, broker: false, ct, deviceFallback: true).ConfigureAwait(false);
+                return await AcquirePublicAsync(request, reference, broker: false, ct, fallbackMethod: AuthCredentialMethod.DeviceCode).ConfigureAwait(false);
             }
         }
+        catch (MsalException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
+        catch (MsalException ex) when (ex.ErrorCode == MsalError.AuthenticationCanceledError) { throw new SignInCanceledException(ex.ErrorCode); }
         catch (MsalUiRequiredException) { throw new InteractionRequiredException("The profile requires explicit sign-in to renew its token."); }
         catch (MsalServiceException ex) when (ex.StatusCode == 429 || ex is MsalThrottledServiceException)
         { throw new TokenThrottledException("Microsoft Entra ID is throttling credential token acquisition.", ex.Headers?.RetryAfter?.Delta); }
@@ -98,14 +120,14 @@ public sealed class ProfileTokenAcquisition(
         catch (MsalException) { throw new AuthProfileStateException("The private account cache could not be read."); }
     }
 
-    private async Task<ProfileTokenResult> AcquirePublicAsync(ProfileTokenRequest request, OwnedProtectedStorageReference reference, bool broker, CancellationToken ct, bool deviceFallback = false)
+    private async Task<ProfileTokenResult> AcquirePublicAsync(ProfileTokenRequest request, OwnedProtectedStorageReference reference, bool broker, CancellationToken ct, AuthCredentialMethod? fallbackMethod = null)
     {
         async Task<ProfileTokenResult> ExecuteAsync()
         {
             var client = msal.CreatePublic(request, broker);
             ProfileMsalTokenCache.Attach(client.UserTokenCache, backend, reference, ct);
             AuthenticationResult result;
-            var method = deviceFallback ? AuthCredentialMethod.DeviceCode : request.Method;
+            var method = fallbackMethod ?? request.Method;
             if (!request.IsCreation && !request.ForceInteractive)
             {
                 // Broker-only accounts without local refresh tokens require a broker-enabled cache reader.
@@ -145,6 +167,10 @@ public sealed class ProfileTokenAcquisition(
             catch (MsalServiceException ex) when (ex.StatusCode == 429 || ex is MsalThrottledServiceException)
             {
                 throw new TokenThrottledException("Microsoft Entra ID is throttling credential token acquisition.", ex.Headers?.RetryAfter?.Delta);
+            }
+            catch (MsalServiceException) when (_platform.IsMacOs)
+            {
+                throw new AuthenticationException("Broker authentication failed; check the credential, tenant and requested permissions.");
             }
         }).ConfigureAwait(false);
     }

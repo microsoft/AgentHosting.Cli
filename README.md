@@ -29,6 +29,16 @@ Apply update (use this to pick up the current version after you have installed i
 ```text
 dotnet tool update microsoft.agents.hosting.cli --prerelease -g
 ```
+
+### macOS sign-in
+
+`msagent auth create` tries the macOS authentication broker, then uses your default
+system browser if the broker is unavailable. Browser sign-in does not require
+Company Portal or the Enterprise SSO plug-in. It requires an available browser and
+an HTTP loopback callback on your Mac. Your organization's account and device
+policies still apply; accounts that require broker authentication cannot use this
+fallback. See [macOS sign-in](src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#macos-broker-sign-in).
+
 ### Note:
 - The CLI checks NuGet for newer versions when you run it interactively and displays an update command when one is available. To disable these notifications, set `AH_CLI_SKIP_UPDATE_CHECK=true`. If you installed the CLI locally or with `--tool-path`, use the same installation scope when updating.
 

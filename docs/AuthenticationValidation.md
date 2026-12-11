@@ -236,6 +236,13 @@ Installed MSAL runtime library loading is an ABI/dependency check, not evidence
 of an installed/working broker, desktop UI or account. Browser/broker readiness
 and actual sign-in are explicitly reported **UNVERIFIED**.
 
+On macOS, interactive profile sign-in falls back to a separate system-browser
+client when the broker is locally unavailable. Company Portal and its SSO extension
+are not prerequisites for browser sign-in. Offline SDK tests inject the browser
+callback and fake identity-service responses; they verify fallback, private-cache
+renewal, cancellation, and account restrictions, not native browser launch,
+loopback listener readiness, or the live application's registered redirect URIs.
+
 - [System browser](https://learn.microsoft.com/en-us/entra/msal/dotnet/acquiring-tokens/using-web-browsers):
   registered `http://localhost` redirect, a usable default browser and permitted
   loopback listener are needed for actual interactive work.
