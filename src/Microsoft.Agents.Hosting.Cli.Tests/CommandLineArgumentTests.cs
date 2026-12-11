@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Agents.Hosting.Cli.Core;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests;
@@ -65,5 +66,44 @@ public sealed class CommandLineArgumentTests
     public void Quote_UsesTheShellOfThisPlatform()
     {
         Assert.Equal(OperatingSystem.IsWindows() ? "'it''s'" : @"'it'\''s'", CommandLineArgument.Quote("it's"));
+    }
+
+    [Theory]
+    [InlineData("""{"name":"fic","audiences":["api://AzureADTokenExchange"]}""", """'{\"name\":\"fic\",\"audiences\":[\"api://AzureADTokenExchange\"]}'""")]
+    [InlineData("""{"path":"C:\\dir\\"}""", """'{\"path\":\"C:\\dir\\\\\"}'""")]
+    [InlineData("""{"owner":"O'Brien"}""", """'{\"owner\":\"O''Brien\"}'""")]
+    public void QuoteJson_ForWindows_EscapesTheDoubleQuotesInAPowerShellLiteral(string json, string expected)
+    {
+        Assert.Equal(expected, CommandLineArgument.QuoteJson(json, forWindows: true));
+    }
+
+    [Theory]
+    [InlineData("""{"name":"fic","audiences":["api://AzureADTokenExchange"]}""", """'{"name":"fic","audiences":["api://AzureADTokenExchange"]}'""")]
+    [InlineData("""{"path":"/dir\\"}""", """'{"path":"/dir\\"}'""")]
+    [InlineData("""{"owner":"O'Brien"}""", """'{"owner":"O'\''Brien"}'""")]
+    public void QuoteJson_OutsideWindows_WrapsTheJsonInSingleQuotes(string json, string expected)
+    {
+        Assert.Equal(expected, CommandLineArgument.QuoteJson(json, forWindows: false));
+    }
+
+    [Fact]
+    public void QuoteJson_UsesTheShellOfThisPlatform()
+    {
+        Assert.Equal(OperatingSystem.IsWindows() ? """'{\"a\":1}'""" : """'{"a":1}'""", CommandLineArgument.QuoteJson("""{"a":1}"""));
+    }
+
+    [Fact]
+    public void QuoteJson_ForWindows_EscapesTheCharactersCmdInterpretsSoTheJsonArrivesUnchanged()
+    {
+        var quoted = CommandLineArgument.QuoteJson("""{"subject":"%USERNAME%!PATH!^a|b (c)"}""", forWindows: true);
+
+        Assert.Equal("""'{\"subject\":\"\u0025USERNAME\u0025\u0021PATH\u0021\u005ea\u007cb \u0028c\u0029\"}'""", quoted);
+        Assert.Equal("%USERNAME%!PATH!^a|b (c)", JsonDocument.Parse(quoted[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal)).RootElement.GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void QuoteJson_OutsideWindows_KeepsTheCharactersCmdWouldInterpret()
+    {
+        Assert.Equal("""'{"subject":"%USERNAME%!^|()"}'""", CommandLineArgument.QuoteJson("""{"subject":"%USERNAME%!^|()"}""", forWindows: false));
     }
 }

@@ -61,7 +61,7 @@ public sealed class UsageRouteTests
                 "Provision an Azure Bot Service deployment",
                 "msagent deployment create --agent-id <agent-id> --deployment-name <deployment-name> --deployment-type <deployment-type> --entra-id <entra-id> --entra-id-type <entra-id-type> [options]",
                 "Record an AMS code-agent deployment",
-                "msagent deployment create (--agent-id <agent-id> | --agent-name <agent-name>) --target-environment-id <target-environment-id> --deployment-name <deployment-name> --deployment-type <deployment-type> --entra-id <entra-id> --entra-id-type <entra-id-type> [options]",
+                "msagent deployment create (--agent-id <agent-id> | --agent-name <agent-name>) --target-environment-id <target-environment-id> --deployment-name <deployment-name> --deployment-type <deployment-type> (--entra-id <entra-id> --entra-id-type <app-reg|blueprint> | --entra-id-type default) [options]",
             ],
             usage);
     }
