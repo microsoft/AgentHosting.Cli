@@ -36,7 +36,14 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ProfileFederationAssertionProvider>();
         services.AddSingleton<IProfileMsalClientFactory, ProfileMsalClientFactory>();
         services.AddSingleton<IProfileAzureCredentialSourceFactory, ProfileAzureCredentialSourceFactory>();
-        services.AddSingleton<IProfileTokenAcquisition, ProfileTokenAcquisition>();
+        services.AddSingleton<IProfileTokenAcquisition>(sp => new ProfileTokenAcquisition(
+            sp.GetRequiredService<AgentHostAuthOptions>(),
+            sp.GetRequiredService<ProfileCredentialRuntimeOptions>(),
+            sp.GetRequiredService<OwnedStorage.IOwnedProtectedStorageBackend>(),
+            sp.GetRequiredService<IProfileMsalClientFactory>(),
+            sp.GetRequiredService<IProfileAzureCredentialSourceFactory>(),
+            sp.GetRequiredService<IInteractiveMessagePresenter>(),
+            sp.GetRequiredService<IPlatformInfo>()));
         services.AddSingleton<ProfileCredentialProvider>();
         services.AddSingleton<IProfileCredentialProvider>(sp => sp.GetRequiredService<ProfileCredentialProvider>());
         services.AddSingleton<IOwnedProfileCredentialCleanup>(sp => sp.GetRequiredService<ProfileCredentialProvider>());
