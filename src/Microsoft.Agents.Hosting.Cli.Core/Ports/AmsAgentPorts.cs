@@ -56,12 +56,14 @@ public sealed record AmsAgentPackage
     public DateTimeOffset? CreatedTime { get; init; }
 }
 
-/// <summary>What AMS removed when it deleted an agent with its deployments.</summary>
+/// <summary>What AMS removed when it deleted an agent with its deployments, and what it still keeps.</summary>
 public sealed record AmsAgentCascadeDeleteResult
 {
     public required string AgentId { get; init; }
     public required IReadOnlyList<AgentAmsRemovedDeployment> Deployments { get; init; }
     public required IReadOnlyList<AgentAmsRemovedDeployment> KeptBots { get; init; }
+    public IReadOnlyList<AgentAmsKeptResource> RuntimeCopiesKept { get; init; } = [];
+    public IReadOnlyList<AgentAmsKeptResource> PpmiRegistrationsKept { get; init; } = [];
 }
 
 /// <summary>Reads the agents of an AMS home environment.</summary>

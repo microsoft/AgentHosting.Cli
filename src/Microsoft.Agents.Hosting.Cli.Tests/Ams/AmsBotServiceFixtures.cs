@@ -121,8 +121,9 @@ internal sealed class FakeAmsAgentTransport : IAmsAgentReadTransport, IAmsAgentT
     public List<object> Requests { get; } = [];
     public Func<AmsAgentUpdateTransportRequest, AmsAgentReadResult>? OnUpdate { get; init; }
     public Func<AmsAgentCascadeDeleteTransportRequest, AmsAgentCascadeDeleteResult>? OnCascadeDelete { get; init; }
+    public Exception? GetFailure { get; init; }
 
-    public Task<AmsAgentReadResult> GetAsync(AmsAgentReadTransportRequest request, CancellationToken cancellationToken) => Answer("get", request, () => Agents.Single(agent => string.Equals(agent.AgentId, request.AgentId, StringComparison.OrdinalIgnoreCase)));
+    public Task<AmsAgentReadResult> GetAsync(AmsAgentReadTransportRequest request, CancellationToken cancellationToken) => Answer("get", request, () => GetFailure is null ? Agents.Single(agent => string.Equals(agent.AgentId, request.AgentId, StringComparison.OrdinalIgnoreCase)) : throw GetFailure);
 
     public Task<IReadOnlyList<AmsAgentReadResult>> ListAsync(AmsServiceTarget serviceTarget, CancellationToken cancellationToken) => Answer<IReadOnlyList<AmsAgentReadResult>>("list", serviceTarget, () => Agents);
 

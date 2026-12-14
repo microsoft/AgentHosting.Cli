@@ -100,7 +100,21 @@ public sealed class AmsAgentAdapter : IAmsAgentReadTransport, IAmsAgentTransport
         AgentId = GetRequiredString(root, "agentId"),
         Deployments = [.. (GetOptionalArray(root, "deployments") ?? []).Select(ParseRemovedDeployment)],
         KeptBots = [.. (GetOptionalArray(root, "keptBots") ?? []).Select(ParseRemovedDeployment)],
+        RuntimeCopiesKept = ParseKept(root, "runtimeCopiesKept"),
+        PpmiRegistrationsKept = ParseKept(root, "ppmiRegistrationsKept"),
     };
+
+    private static IReadOnlyList<AgentAmsKeptResource> ParseKept(JsonElement root, string name)
+    {
+        try
+        {
+            return [.. (GetOptionalArray(root, name) ?? []).Select(item => new AgentAmsKeptResource { DeploymentId = GetRequiredString(item, "deploymentId"), EnvironmentId = GetOptionalString(item, "environmentId"), ManagedIdentityId = GetOptionalString(item, "managedIdentityId") })];
+        }
+        catch (Exception exception) when (exception is FormatException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
 
     private static AgentAmsRemovedDeployment ParseRemovedDeployment(JsonElement item) => new() { DeploymentId = GetRequiredString(item, "deploymentId"), DeploymentName = GetOptionalString(item, "deploymentName"), EnvironmentId = GetOptionalString(item, "environmentId"), DeploymentType = GetOptionalOpenEnum(item, "deploymentType", DeploymentTypes), BotName = GetOptionalString(item, "botName"), BotDeleted = GetOptionalBoolean(item, "botDeleted") ?? false };
 

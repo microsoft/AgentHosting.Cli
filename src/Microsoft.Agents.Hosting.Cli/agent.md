@@ -288,7 +288,12 @@ msagent agent delete --agent-name <agent-name>
 first says what keeps running (the deployment keeps answering, and AMS keeps its
 bot until `agent delete`) and asks for confirmation;
 `--non-interactive` supplies consent. `agent delete` lists the deployments and
-kept bots it removes, asks for the agent's name, sends one cascade delete.
+kept bots it removes, asks for the agent's name, sends one cascade delete, and
+lists the hosting runtime copies and managed identity registrations that AMS
+still keeps (`runtimeCopiesKept`, `ppmiRegistrationsKept`). When AMS doesn't
+find the agent, `agent delete --agent-id` sends the cascade delete without an
+entity tag and without asking, which finishes what an earlier delete kept
+(`agent-delete-finished`); with nothing kept, it fails with `agent-not-found`.
 
 For current identity, deployment, channel, and OAuth command options, use the
 [command reference](../Microsoft.Agents.Hosting.Cli.Docs/ReadMe.md) and command
