@@ -121,12 +121,10 @@ public sealed class AmsAgentAdapterTests
         Assert.Equal([new AgentAmsKeptResource { DeploymentId = Deployment, ManagedIdentityId = "mi-1" }], result.PpmiRegistrationsKept);
     }
 
-    [Theory]
-    [InlineData("{}", "\"pending\"")]
-    [InlineData("""[{ "environmentId": "env-2" }]""", """["pending"]""")]
-    public async Task CascadeDelete_KeptListsInAnyShape_DoNotFailTheDeleteAndReadAsNothingKept(string runtimeCopiesKept, string ppmiRegistrationsKept)
+    [Fact]
+    public async Task CascadeDelete_KeptListsAbsentOrNull_ReadAsNothingKept()
     {
-        var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, $$"""{ "agentId": "{{Agent}}", "runtimeCopiesKept": {{runtimeCopiesKept}}, "ppmiRegistrationsKept": {{ppmiRegistrationsKept}} }"""));
+        var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, $$"""{ "agentId": "{{Agent}}", "runtimeCopiesKept": null }"""));
 
         var result = await Adapter(handler, AgentOperationTokens()).CascadeDeleteAsync(new AmsAgentCascadeDeleteTransportRequest { ServiceTarget = ControlPlane(), AgentId = Agent, ETag = EntityTag }, default);
 
@@ -239,6 +237,10 @@ public sealed class AmsAgentAdapterTests
     [InlineData("packages", """{"value":[{"packageRevisionId":"p","sizeInBytes":"big"}]}""")]
     [InlineData("cascadeDelete", "{}")]
     [InlineData("cascadeDelete", """{"agentId":"a","deployments":[{}]}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","runtimeCopiesKept":{}}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","runtimeCopiesKept":[{"deploymentId":"d"},{"environmentId":"private-response-detail"}]}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","ppmiRegistrationsKept":"private-response-detail"}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","ppmiRegistrationsKept":[{"deploymentId":"d"},"private-response-detail"]}""")]
     public async Task MalformedSuccess_IsRejectedWithoutServiceDetail(string operation, string body)
     {
         var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body));

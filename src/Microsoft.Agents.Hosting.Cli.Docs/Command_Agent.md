@@ -506,11 +506,13 @@ registrations that AMS keeps until it can remove them, and `environmentId`, the 
 later `msagent agent delete --agent-id <id> --environment-id <environmentId>` tries again.
 
 When AMS doesn't find the agent that `--agent-id` names, which is also how it answers for an agent it deleted
-after a delete that kept a copy, the command sends the delete again, without an entity tag and without asking,
-because AMS can no longer show the agent's name to confirm. AMS then finishes what it kept, and the result is
-`agent-delete-finished` with what AMS still keeps. When AMS keeps nothing of the agent, or the id or environment
+after a delete that kept a copy, the command offers to send the delete again, without an entity tag. AMS can no
+longer show the agent's name, so you confirm by typing the agent id; `--non-interactive` supplies consent, and a
+mismatch (`name-mismatch`) or decline (`cancelled`) deletes nothing. AMS then finishes what it kept, and the result
+is `agent-delete-finished` with what AMS still keeps. When AMS keeps nothing of the agent, or the id or environment
 is wrong, the command fails with `agent-not-found` as before. `--agent-name` cannot name such an agent: AMS no
-longer lists it, and another agent may already use its name.
+longer lists it, and another agent may already use its name. A delete result whose lists msagent cannot read
+fails with `invalid-ams-response`, even though AMS may have deleted; run the command again to see what AMS keeps.
 
 `--project`, `--deployment-id`, `--deployment-name`, and `--all-resources` keep the MCS route.
 

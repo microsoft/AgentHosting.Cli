@@ -74,7 +74,7 @@ public sealed class AmsAgentService :
         return new AgentAmsUpdateResult { Status = AgentAmsUpdateResult.UpdatedStatus, Agent = ToRecord(updated) };
     }
 
-    /// <summary>Deletes the agent with every deployment record and bot it owns after the operator confirms with the agent's name, or, for an agent id AMS no longer reads, finishes what an earlier delete kept.</summary>
+    /// <summary>Deletes the agent with every deployment record and bot it owns after the operator confirms with the agent's name, or, for an agent id AMS no longer reads, finishes what an earlier delete kept after the operator confirms with that id.</summary>
     public async Task<AgentAmsDeleteResult> DeleteAsync(AgentAmsDeleteRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -87,15 +87,19 @@ public sealed class AmsAgentService :
         }
         catch (AgentDeployException exception) when (request.AgentId is not null && exception.ErrorKind == AmsRefusals.AgentNotFound.ErrorKind)
         {
+            if (await StoppedDeleteAsync(agent, request.NonInteractive, FinishPlan(agent), agent.AgentId, displayName: null, cancellationToken).ConfigureAwait(false) is { } declined)
+            {
+                return declined;
+            }
+
             var finished = await CascadeDeleteAsync(agent, eTag: null, cancellationToken).ConfigureAwait(false);
             return ToDeleteResult(AgentAmsDeleteResult.FinishedStatus, finished.AgentId, agent.Home.Environment.EnvironmentId, displayName: null, finished);
         }
 
         var deployments = await _addresses.ListDeploymentsAsync(agent, cancellationToken).ConfigureAwait(false);
-        var name = current.DisplayName ?? current.AgentId;
-        if (await AmsConfirmation.StoppedStatusAsync(_confirmations, request.NonInteractive, DeletePlan(current, deployments), name, cancellationToken).ConfigureAwait(false) is { } stopped)
+        if (await StoppedDeleteAsync(agent, request.NonInteractive, DeletePlan(current, deployments), current.AgentId, current.DisplayName, cancellationToken).ConfigureAwait(false) is { } stopped)
         {
-            return new AgentAmsDeleteResult { Status = stopped, AgentId = current.AgentId, EnvironmentId = agent.Home.Environment.EnvironmentId, DisplayName = current.DisplayName };
+            return stopped;
         }
 
         return ToDeleteResult(AgentAmsDeleteResult.DeletedStatus, current.AgentId, agent.Home.Environment.EnvironmentId, current.DisplayName, await CascadeDeleteAsync(agent, current.ETag, cancellationToken).ConfigureAwait(false));
@@ -136,7 +140,15 @@ public sealed class AmsAgentService :
         return string.Equals(deleted.AgentId, agent.AgentId, StringComparison.OrdinalIgnoreCase) ? deleted : throw AgentDeployException.ResponseMismatch("Agent delete", "agentId");
     }
 
+    private async Task<AgentAmsDeleteResult?> StoppedDeleteAsync(AmsAgentAddress agent, bool nonInteractive, IEnumerable<string> plan, string agentId, string? displayName, CancellationToken cancellationToken) => await AmsConfirmation.StoppedStatusAsync(_confirmations, nonInteractive, plan, displayName ?? agentId, cancellationToken).ConfigureAwait(false) is { } stopped ? new AgentAmsDeleteResult { Status = stopped, AgentId = agentId, EnvironmentId = agent.Home.Environment.EnvironmentId, DisplayName = displayName } : null;
+
     private static AgentAmsDeleteResult ToDeleteResult(string status, string agentId, string environmentId, string? displayName, AmsAgentCascadeDeleteResult deleted) => new() { Status = status, AgentId = agentId, EnvironmentId = environmentId, DisplayName = displayName, Deployments = deleted.Deployments, KeptBots = deleted.KeptBots, RuntimeCopiesKept = deleted.RuntimeCopiesKept, PpmiRegistrationsKept = deleted.PpmiRegistrationsKept };
+
+    private static IEnumerable<string> FinishPlan(AmsAgentAddress agent) =>
+    [
+        $"AMS has no code agent {agent.AgentId} in environment {agent.Home.Environment.EnvironmentId}.",
+        "About to finish its earlier delete, removing what AMS kept, such as hosting runtime copies and managed identity registrations.",
+    ];
 
     private static IEnumerable<string> DeletePlan(AmsAgentReadResult agent, AmsDeploymentListResult deployments) =>
     [

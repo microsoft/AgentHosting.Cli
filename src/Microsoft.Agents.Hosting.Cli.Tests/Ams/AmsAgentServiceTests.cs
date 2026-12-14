@@ -263,9 +263,9 @@ public sealed class AmsAgentServiceTests
     }
 
     [Fact]
-    public async Task Delete_AnAgentAmsNoLongerReads_FinishesWithoutAskingOrTheEntityTag()
+    public async Task Delete_AnAgentAmsNoLongerReads_AsksForItsIdAndFinishesWithoutTheEntityTag()
     {
-        var prompt = new ScriptedConfirmationPrompt { Throws = true };
+        var prompt = new ScriptedConfirmationPrompt();
         var agents = new FakeAmsAgentTransport
         {
             GetFailure = AgentNotFound(),
@@ -282,7 +282,12 @@ public sealed class AmsAgentServiceTests
 
         var result = await Service(agents, deployments, prompt).DeleteAsync(new AgentAmsDeleteRequest { AgentId = Agent }, default);
 
-        Assert.Equal(0, prompt.Calls);
+        Assert.Equal(Agent, prompt.LastExpected);
+        Assert.Equal(
+            string.Join(Environment.NewLine, [
+                $"AMS has no code agent {Agent} in environment {HomeEnvironment}.",
+                "About to finish its earlier delete, removing what AMS kept, such as hosting runtime copies and managed identity registrations."]),
+            prompt.LastDetail);
         Assert.Equal(["get", "cascadeDelete"], agents.Calls);
         Assert.Empty(deployments.Calls);
         var sent = Assert.IsType<AmsAgentCascadeDeleteTransportRequest>(agents.Requests[1]);
@@ -300,6 +305,23 @@ public sealed class AmsAgentServiceTests
                 $"  managed identity registration of deployment {OtherDeployment} in {TargetEnvironment}",
             ],
             result.ToTextLines());
+    }
+
+    [Theory]
+    [InlineData(ConfirmationOutcome.Declined, AgentAmsConfirmation.CancelledStatus, "Delete cancelled; nothing was deleted.")]
+    [InlineData(ConfirmationOutcome.Mismatched, AgentAmsConfirmation.NameMismatchStatus, $"The name typed did not match '{Agent}'; nothing was deleted.")]
+    public async Task Delete_AnAgentAmsNoLongerReadsThatIsNotConfirmed_FinishesNothing(ConfirmationOutcome outcome, string status, string text)
+    {
+        var agents = new FakeAmsAgentTransport { GetFailure = AgentNotFound() };
+
+        var result = await Service(agents, new FakeAmsDeploymentTransport(), new ScriptedConfirmationPrompt { Outcome = outcome }).DeleteAsync(new AgentAmsDeleteRequest { AgentId = Agent }, default);
+
+        Assert.Equal(["get"], agents.Calls);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(Agent, result.AgentId);
+        Assert.Equal(HomeEnvironment, result.EnvironmentId);
+        Assert.Null(result.DisplayName);
+        Assert.Equal([text], result.ToTextLines());
     }
 
     [Fact]
