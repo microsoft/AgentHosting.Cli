@@ -67,6 +67,16 @@ public sealed record AgentAmsRemovedDeployment
     public bool BotDeleted { get; init; }
 }
 
+/// <summary>A hosting runtime copy or managed identity registration of a deployment that AMS keeps until it can remove it.</summary>
+public sealed record AgentAmsKeptResource
+{
+    public required string DeploymentId { get; init; }
+    public string? EnvironmentId { get; init; }
+
+    /// <summary>The managed identity of a kept registration, or null for a hosting runtime copy.</summary>
+    public string? ManagedIdentityId { get; init; }
+}
+
 /// <summary>An AMS agent as the agent commands show it.</summary>
 public sealed record AgentAmsRecord
 {
@@ -145,32 +155,54 @@ public sealed record AgentAmsUpdateResult : ITextGridRenderable
     public IReadOnlyList<string> ToTextLines() => [$"Agent {TextGrid.DescribeOrDash(Agent.DisplayName)} ({Agent.AgentId}) updated.", .. Agent.DetailLines()];
 }
 
-/// <summary>What an AMS agent delete removed, or why nothing was deleted.</summary>
+/// <summary>What an AMS agent delete removed and what AMS still keeps, or why nothing was deleted.</summary>
 public sealed record AgentAmsDeleteResult : ITextGridRenderable
 {
     /// <summary>The status of an agent that AMS deleted.</summary>
     public const string DeletedStatus = "agent-deleted";
 
+    /// <summary>The status of an agent that AMS had already deleted and whose delete it finished.</summary>
+    public const string FinishedStatus = "agent-delete-finished";
+
     public int SchemaVersion { get; init; } = 1;
     public required string Status { get; init; }
     public required string AgentId { get; init; }
+
+    /// <summary>The agent's home environment, where a later agent delete finishes what AMS keeps.</summary>
+    public required string EnvironmentId { get; init; }
+
     public string? DisplayName { get; init; }
     public IReadOnlyList<AgentAmsRemovedDeployment> Deployments { get; init; } = [];
     public IReadOnlyList<AgentAmsRemovedDeployment> KeptBots { get; init; } = [];
 
+    /// <summary>The hosting runtime copies that AMS keeps until it can remove them.</summary>
+    public IReadOnlyList<AgentAmsKeptResource> RuntimeCopiesKept { get; init; } = [];
+
+    /// <summary>The managed identity registrations that AMS keeps until it can remove them.</summary>
+    public IReadOnlyList<AgentAmsKeptResource> PpmiRegistrationsKept { get; init; } = [];
+
     /// <inheritdoc />
-    public IReadOnlyList<string> ToTextLines() => Status != DeletedStatus
-        ? AgentAmsConfirmation.StoppedLines(Status, DisplayName ?? AgentId)
-        :
-        [
-            $"Agent {TextGrid.DescribeOrDash(DisplayName)} ({AgentId}) deleted.",
-            "Removed:",
-            .. Deployments.Select(deployment => $"  deployment {TextGrid.DescribeOrDash(deployment.DeploymentName)} ({deployment.DeploymentId}, {TextGrid.DescribeOrDash(deployment.DeploymentType)}) in {TextGrid.DescribeOrDash(deployment.EnvironmentId)}{BotText(deployment)}"),
-            .. KeptBots.Select(bot => $"  kept bot of deleted deployment {TextGrid.DescribeOrDash(bot.DeploymentName)} ({bot.DeploymentId}){BotText(bot)}"),
-            "  the agent record",
-        ];
+    public IReadOnlyList<string> ToTextLines() => Status switch
+    {
+        DeletedStatus => [$"Agent {TextGrid.DescribeOrDash(DisplayName)} ({AgentId}) deleted.", "Removed:", .. RemovedLines(), "  the agent record", .. KeptLines()],
+        FinishedStatus => [$"Agent {AgentId} was already deleted; AMS finished its delete.", .. Deployments.Count + KeptBots.Count == 0 ? Array.Empty<string>() : ["Removed:", .. RemovedLines()], .. KeptLines()],
+        _ => AgentAmsConfirmation.StoppedLines(Status, DisplayName ?? AgentId),
+    };
 
     private static string BotText(AgentAmsRemovedDeployment deployment) => deployment.BotName is null ? ", no bot" : deployment.BotDeleted ? $", bot {deployment.BotName} deleted" : $", bot {deployment.BotName} already gone";
+
+    private IEnumerable<string> RemovedLines() =>
+    [
+        .. Deployments.Select(deployment => $"  deployment {TextGrid.DescribeOrDash(deployment.DeploymentName)} ({deployment.DeploymentId}, {TextGrid.DescribeOrDash(deployment.DeploymentType)}) in {TextGrid.DescribeOrDash(deployment.EnvironmentId)}{BotText(deployment)}"),
+        .. KeptBots.Select(bot => $"  kept bot of deleted deployment {TextGrid.DescribeOrDash(bot.DeploymentName)} ({bot.DeploymentId}){BotText(bot)}"),
+    ];
+
+    private IEnumerable<string> KeptLines() => RuntimeCopiesKept.Count + PpmiRegistrationsKept.Count == 0 ? [] :
+    [
+        $"Still kept by AMS until it can remove them; a later `msagent agent delete --agent-id {AgentId} --environment-id {EnvironmentId}` tries again:",
+        .. RuntimeCopiesKept.Select(copy => $"  hosting runtime copy of deployment {copy.DeploymentId} in {TextGrid.DescribeOrDash(copy.EnvironmentId)}"),
+        .. PpmiRegistrationsKept.Select(registration => $"  managed identity registration of deployment {registration.DeploymentId} in {TextGrid.DescribeOrDash(registration.EnvironmentId)}{(registration.ManagedIdentityId is null ? string.Empty : $", identity {registration.ManagedIdentityId}")}"),
+    ];
 }
 
 /// <summary>One package upload of an AMS agent with the deployments that run it.</summary>
