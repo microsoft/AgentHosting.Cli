@@ -140,7 +140,7 @@ mean a change partially completed or its result is uncertain.
 | [12007](ErrorCodes/12007.md) | The required token cannot be obtained without interactive sign-in or consent. |
 | [12008](ErrorCodes/12008.md) | Microsoft Entra ID is limiting token requests; wait before retrying. |
 | [12009](ErrorCodes/12009.md) | The Microsoft corporate account must authenticate through the operating-system broker. |
-| [12010](ErrorCodes/12010.md) | The broker could not complete authentication for the requested account. |
+| [12010](ErrorCodes/12010.md) | The broker could not complete authentication for the requested account; macOS broker sign-in requires a configured Enterprise SSO plug-in provided by Company Portal. |
 | [12011](ErrorCodes/12011.md) | Broker sign-in was canceled instead of falling back to another flow. |
 | [12012](ErrorCodes/12012.md) | The Power Platform API token's claims could not be read. |
 | [12013](ErrorCodes/12013.md) | The token audience does not match the selected environment's API audience. |

@@ -183,20 +183,23 @@ public sealed class ConsentBrokerSelectionTests
             ConsentInteractiveFlowSelector.Select(Profile("device-code"), useBroker: false, arm.RedirectUri));
     }
 
-    [Fact]
-    public async Task BrokerConsentFallsBackToDeviceCode_NamingTheFailure()
+    [Theory]
+    [InlineData("windows")]
+    [InlineData("macos")]
+    [InlineData("linux")]
+    public async Task BrokerConsentFallsBackToDeviceCode_NamingTheFailure(string platform)
     {
         var presenter = new RecordingMessagePresenter();
         var deviceCodeResult = Result();
 
-        var result = await Acquisition(presenter).FallBackToDeviceCodeAsync(
+        var result = await Acquisition(presenter, FakePlatformInfo.Named(platform)).FallBackToDeviceCodeAsync(
             () => throw new MsalServiceException("WAM_provider_error_3399614476", "WAM Error") { CorrelationId = "00000000-0000-0000-0000-000000000001" },
             () => Task.FromResult(deviceCodeResult),
             CancellationToken.None);
 
         Assert.Same(deviceCodeResult, result);
         Assert.Equal(
-            "Broker sign-in failed (WAM_provider_error_3399614476, correlation ID 00000000-0000-0000-0000-000000000001), so msagent will use a device code.",
+            BrokerFallbackNotice.Create("WAM_provider_error_3399614476, correlation ID 00000000-0000-0000-0000-000000000001", FakePlatformInfo.Named(platform)),
             Assert.Single(presenter.Messages));
     }
 
@@ -318,8 +321,8 @@ public sealed class ConsentBrokerSelectionTests
             FlowType = flowType,
         };
 
-    private static MsalConsentTokenAcquisition Acquisition(RecordingMessagePresenter presenter) =>
-        new(FakeClientProviders.Create(FakePlatformInfo.MacOs()), InMemoryAuthProfileStore.SignedOut(), new StaticInteractionPolicy(true), presenter);
+    private static MsalConsentTokenAcquisition Acquisition(RecordingMessagePresenter presenter, FakePlatformInfo? platform = null) =>
+        new(FakeClientProviders.Create(platform ?? FakePlatformInfo.MacOs()), InMemoryAuthProfileStore.SignedOut(), new StaticInteractionPolicy(true), presenter);
 
     private static IPublicClientApplication ClientFailingToListAccounts(Exception failure)
     {
