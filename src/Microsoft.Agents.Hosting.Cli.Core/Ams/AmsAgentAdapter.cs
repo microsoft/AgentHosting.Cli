@@ -100,7 +100,11 @@ public sealed class AmsAgentAdapter : IAmsAgentReadTransport, IAmsAgentTransport
         AgentId = GetRequiredString(root, "agentId"),
         Deployments = [.. (GetOptionalArray(root, "deployments") ?? []).Select(ParseRemovedDeployment)],
         KeptBots = [.. (GetOptionalArray(root, "keptBots") ?? []).Select(ParseRemovedDeployment)],
+        RuntimeCopiesKept = [.. (GetOptionalArray(root, "runtimeCopiesKept") ?? []).Select(ParseKeptResource)],
+        PpmiRegistrationsKept = [.. (GetOptionalArray(root, "ppmiRegistrationsKept") ?? []).Select(ParseKeptResource)],
     };
+
+    private static AgentAmsKeptResource ParseKeptResource(JsonElement item) => new() { DeploymentId = GetRequiredString(item, "deploymentId"), EnvironmentId = GetOptionalString(item, "environmentId"), ManagedIdentityId = GetOptionalString(item, "managedIdentityId") };
 
     private static AgentAmsRemovedDeployment ParseRemovedDeployment(JsonElement item) => new() { DeploymentId = GetRequiredString(item, "deploymentId"), DeploymentName = GetOptionalString(item, "deploymentName"), EnvironmentId = GetOptionalString(item, "environmentId"), DeploymentType = GetOptionalOpenEnum(item, "deploymentType", DeploymentTypes), BotName = GetOptionalString(item, "botName"), BotDeleted = GetOptionalBoolean(item, "botDeleted") ?? false };
 

@@ -13,6 +13,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Environments;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Identity.Client;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests;
@@ -441,6 +442,34 @@ public sealed class ProfileCredentialSdkTests
     }
 
     [Theory]
+    [InlineData("windows")]
+    [InlineData("macos")]
+    [InlineData("linux")]
+    public async Task BrokerCreationFailureExplainsThePlatformPrerequisiteAndKeepsDeviceCodeFallback(string platform)
+    {
+        var platformInfo = FakePlatformInfo.Named(platform);
+        using var h = new Harness(platform: platformInfo);
+        h.Msal.BrokerFailure = new MsalClientException("loopback_redirect_uri", "sensitive broker details")
+        {
+            CorrelationId = "00000000-0000-0000-0000-000000000002",
+        };
+        var request = Request(AuthCredentialMethod.Broker);
+
+        var result = await h.Adapter.AcquireAsync(request, default);
+
+        Assert.Equal(AuthCredentialMethod.DeviceCode, result.ActualMethod);
+        Assert.Collection(h.Msal.PublicRequests,
+            broker => Assert.True(broker.Broker),
+            fallback => Assert.False(fallback.Broker));
+        Assert.Equal("device_code", h.Transport.Posts.Last()["grant_type"]);
+        Assert.Collection(h.Messages,
+            notice => Assert.Equal(BrokerFallbackNotice.Create(
+                "loopback_redirect_uri, correlation ID 00000000-0000-0000-0000-000000000002", platformInfo), notice),
+            code => Assert.Equal("offline device-code message", code));
+        Assert.DoesNotContain("sensitive broker details", string.Join("", h.Messages));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -698,6 +727,7 @@ public sealed class ProfileCredentialSdkTests
         internal OAuthTransport Transport { get; } = new();
         internal AzureFactory Azure { get; } = new();
         private readonly HttpClientTransport? _azureTransport;
+        private readonly ServiceProvider? _services;
         private readonly ProfileFederationAssertionProvider _federation;
         internal MsalFactory Msal { get; }
         internal ProfileTokenAcquisition Adapter { get; }
@@ -705,7 +735,8 @@ public sealed class ProfileCredentialSdkTests
         internal List<string> Messages { get; } = [];
         internal ProfileCredentialProvider Provider(IAuthenticationResultObserver? observer = null) =>
             new(_options, Files.Profiles, Backend, Adapter, FakePlatformInfo.Unknown(), observer: observer);
-        internal Harness(ProfileCredentialRuntimeOptions? runtime = null, HttpMessageHandler? assertions = null, bool interaction = true, bool realAzure = false)
+        internal Harness(ProfileCredentialRuntimeOptions? runtime = null, HttpMessageHandler? assertions = null, bool interaction = true, bool realAzure = false,
+            IPlatformInfo? platform = null)
         {
             runtime ??= new ProfileCredentialRuntimeOptions();
             _options = new() { ConfigDirectory = Files.Directory, InteractionAllowed = interaction };
@@ -716,9 +747,22 @@ public sealed class ProfileCredentialSdkTests
                 _azureTransport = new HttpClientTransport(Transport.GetHttpClient());
                 Azure.Inner = new ProfileAzureCredentialSourceFactory(new StaticInteractionPolicy(interaction), _azureTransport);
             }
-            Adapter = new(_options, runtime, Backend, Msal, Azure, new MessagesPresenter(Messages));
+            var presenter = new MessagesPresenter(Messages);
+            if (platform is null)
+                Adapter = new(_options, runtime, Backend, Msal, Azure, presenter);
+            else
+            {
+                var services = new ServiceCollection();
+                services.AddAgentHostAuthentication(_options).AddAgentHostProfileCredentials(Backend, runtime);
+                services.AddSingleton<IPlatformInfo>(platform);
+                services.AddSingleton<IProfileMsalClientFactory>(Msal);
+                services.AddSingleton<IProfileAzureCredentialSourceFactory>(Azure);
+                services.AddSingleton<IInteractiveMessagePresenter>(presenter);
+                _services = services.BuildServiceProvider();
+                Adapter = Assert.IsType<ProfileTokenAcquisition>(_services.GetRequiredService<IProfileTokenAcquisition>());
+            }
         }
-        public void Dispose() { _azureTransport?.Dispose(); _federation.Dispose(); Transport.Dispose(); Files.Dispose(); }
+        public void Dispose() { _services?.Dispose(); _azureTransport?.Dispose(); _federation.Dispose(); Transport.Dispose(); Files.Dispose(); }
     }
 
     private sealed class MsalFactory(IProfileMsalClientFactory inner) : IProfileMsalClientFactory
@@ -726,8 +770,13 @@ public sealed class ProfileCredentialSdkTests
         internal List<(ProfileTokenRequest Request, bool Broker)> PublicRequests { get; } = [];
         internal List<ProfileTokenRequest> ConfidentialRequests { get; } = [];
         internal IPublicClientApplication? BrokerClient { get; set; }
+        internal Exception? BrokerFailure { get; set; }
         public IPublicClientApplication CreatePublic(ProfileTokenRequest request, bool broker)
-        { PublicRequests.Add((request, broker)); return broker && BrokerClient is not null ? BrokerClient : inner.CreatePublic(request, broker); }
+        {
+            PublicRequests.Add((request, broker));
+            if (broker && BrokerFailure is { } failure) throw failure;
+            return broker && BrokerClient is not null ? BrokerClient : inner.CreatePublic(request, broker);
+        }
         public IConfidentialClientApplication CreateConfidential(ProfileTokenRequest request, X509Certificate2? certificate)
         { ConfidentialRequests.Add(request); return inner.CreateConfidential(request, certificate); }
     }

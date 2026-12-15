@@ -139,7 +139,7 @@ public sealed class MsalConsentTokenAcquisition
         }
         catch (BrokerUnavailableException unavailable)
         {
-            await _messagePresenter.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason), cancellationToken).ConfigureAwait(false);
+            await _messagePresenter.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason, _clientProvider.Platform), cancellationToken).ConfigureAwait(false);
             return await deviceCodeSignIn().ConfigureAwait(false);
         }
     }

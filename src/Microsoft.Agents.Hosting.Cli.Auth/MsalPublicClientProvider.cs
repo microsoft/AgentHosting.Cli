@@ -49,6 +49,8 @@ public sealed class MsalPublicClientProvider : IDisposable
     /// <summary>Whether this platform has an MSAL broker, which broker-enabled clients use for silent and interactive requests alike.</summary>
     public bool IsBrokerSupported => _configurator.IsBrokerSupported;
 
+    internal IPlatformInfo Platform => _platform;
+
     /// <summary>Whether <paramref name="clientId"/> is the AgentHost first-party app this session is configured for, the only application whose broker reply URLs are registered.</summary>
     public bool IsAgentHostClient(Guid clientId) => TryResolveAgentHostClientId() is { } resolved && resolved == clientId;
 

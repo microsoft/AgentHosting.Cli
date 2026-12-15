@@ -499,8 +499,22 @@ msagent agent delete (--agent-id <id> | --agent-name <name>) [--environment-id <
 | `--environment-id` | `-eid` | String | Active environment | The agent's home environment. Selects the AMS route. |
 
 The AMS route deletes the code agent with every deployment record and Azure Bot Service instance it owns,
-including the bots AMS kept from deleted records of live deployments. `--project`, `--deployment-id`,
-`--deployment-name`, and `--all-resources` keep the MCS route.
+including the bots AMS kept from deleted records of live deployments. It lists what it removes and asks you
+to type the agent's name; `--non-interactive` supplies consent. The result (`agent-deleted`) also lists,
+under `runtimeCopiesKept` and `ppmiRegistrationsKept`, the hosting runtime copies and managed identity
+registrations that AMS keeps until it can remove them, and `environmentId`, the agent's home environment; a
+later `msagent agent delete --agent-id <id> --environment-id <environmentId>` tries again.
+
+When AMS doesn't find the agent that `--agent-id` names, which is also how it answers for an agent it deleted
+after a delete that kept a copy, the command offers to send the delete again, without an entity tag. AMS can no
+longer show the agent's name, so you confirm by typing the agent id; `--non-interactive` supplies consent, and a
+mismatch (`name-mismatch`) or decline (`cancelled`) deletes nothing. AMS then finishes what it kept, and the result
+is `agent-delete-finished` with what AMS still keeps. When AMS keeps nothing of the agent, or the id or environment
+is wrong, the command fails with `agent-not-found` as before. `--agent-name` cannot name such an agent: AMS no
+longer lists it, and another agent may already use its name. A delete result whose lists msagent cannot read
+fails with `invalid-ams-response`, even though AMS may have deleted; run the command again to see what AMS keeps.
+
+`--project`, `--deployment-id`, `--deployment-name`, and `--all-resources` keep the MCS route.
 
 ## `msagent agent deploy`
 

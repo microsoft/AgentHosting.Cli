@@ -260,6 +260,7 @@ internal sealed class RecordingAmsHandlers :
     public Exception? Failure { get; init; }
     public AgentDeploymentAmsRecord Deployment { get; init; } = FakeOperations.CreateStubDeploymentRecord();
     public string? DeleteStatus { get; init; }
+    public AgentAmsDeleteResult? DeleteResult { get; init; }
 
     public T Single<T>() => Assert.IsType<T>(Assert.Single(Requests));
 
@@ -279,7 +280,7 @@ internal sealed class RecordingAmsHandlers :
 
     public Task<AgentAmsUpdateResult> HandleAsync(AgentAmsUpdateRequest request, CancellationToken cancellationToken) => Answer(request, new AgentAmsUpdateResult { Status = AgentAmsUpdateResult.UpdatedStatus, Agent = Agent with { DisplayName = request.NewName ?? Agent.DisplayName, Description = request.Description } });
 
-    public Task<AgentAmsDeleteResult> HandleAsync(AgentAmsDeleteRequest request, CancellationToken cancellationToken) => Answer(request, new AgentAmsDeleteResult { Status = DeleteStatus ?? AgentAmsDeleteResult.DeletedStatus, AgentId = Agent.AgentId, DisplayName = Agent.DisplayName, Deployments = [new AgentAmsRemovedDeployment { DeploymentId = Deployment.DeploymentId, DeploymentName = Deployment.DeploymentName, EnvironmentId = Deployment.TargetEnvironmentId,     DeploymentType = "Dev", BotName = "ams-bot-1", BotDeleted = true }] });
+    public Task<AgentAmsDeleteResult> HandleAsync(AgentAmsDeleteRequest request, CancellationToken cancellationToken) => Answer(request, DeleteResult ?? new AgentAmsDeleteResult { Status = DeleteStatus ?? AgentAmsDeleteResult.DeletedStatus, AgentId = Agent.AgentId, EnvironmentId = Agent.EnvironmentId, DisplayName = Agent.DisplayName, Deployments = [new AgentAmsRemovedDeployment { DeploymentId = Deployment.DeploymentId, DeploymentName = Deployment.DeploymentName, EnvironmentId = Deployment.TargetEnvironmentId,     DeploymentType = "Dev", BotName = "ams-bot-1", BotDeleted = true }] });
 
     public Task<AgentCommitListResult> HandleAsync(AgentCommitListRequest request, CancellationToken cancellationToken) => Answer(request, new AgentCommitListResult { AgentId = Agent.AgentId, DeploymentsAvailable = true, Commits = [new AgentCommitRecord { CommitId = Deployment.CommitId, PackageRevisionId = Deployment.PackageRevisionId!, SizeInBytes = 1024, CreatedTime = new DateTimeOffset(2026, 11, 3, 10, 0, 0, TimeSpan.Zero), Deployments = [Deployment.DeploymentName] }] });
 
