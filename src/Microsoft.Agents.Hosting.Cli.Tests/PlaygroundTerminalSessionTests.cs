@@ -215,22 +215,28 @@ public sealed class PlaygroundTerminalSessionTests
     [Fact]
     public async Task RunAsync_HostedChildUsesConversationHandoffBudgetForResponse()
     {
+        using var lifetime = new CancellationTokenSource();
+        var clock = new ManualTimeProvider();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startupTimeout = TimeSpan.FromSeconds(1);
         Task<int>? childTask = null;
         var terminal = new PlaygroundTerminalSession(
             pipe => childTask = PlaygroundTerminalSession.RunChildAsync(
                 pipe,
                 _ => new HoldingLauncher
                 {
-                    BeforeStart = Task.Delay(TimeSpan.FromMilliseconds(100)),
+                    Entered = entered,
+                    BeforeStart = release.Task,
                     ExitCode = 0,
                 },
-                CancellationToken.None,
-                startupTimeout: TimeSpan.FromMilliseconds(20),
-                conversationStartupTimeout: TimeSpan.FromSeconds(1)),
-            TimeSpan.FromSeconds(2),
-            conversationStartupTimeout: TimeSpan.FromSeconds(2));
+                lifetime.Token,
+                startupTimeout: startupTimeout,
+                conversationStartupTimeout: TimeSpan.FromSeconds(5),
+                timeProvider: clock),
+            TimeSpan.FromSeconds(10));
 
-        Assert.Equal(0, await terminal.RunAsync(
+        var parentTask = terminal.RunAsync(
             Tool(), new PlaygroundConnection.Conversation(
                 new DeploymentChannelToken
                 {
@@ -243,10 +249,22 @@ public sealed class PlaygroundTerminalSessionTests
                 "dl_test",
                 DateTimeOffset.UtcNow),
             () => { },
-            CancellationToken.None));
+            lifetime.Token);
 
-        Assert.NotNull(childTask);
-        Assert.Equal(0, await childTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            clock.Advance(startupTimeout + TimeSpan.FromSeconds(1));
+            release.SetResult();
+
+            Assert.Equal(0, await parentTask);
+            Assert.NotNull(childTask);
+            Assert.Equal(0, await childTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            lifetime.Cancel();
+        }
     }
 
     [Fact]
