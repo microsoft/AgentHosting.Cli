@@ -110,6 +110,40 @@ public sealed class PlaygroundConversationLifecycleTests
     }
 
     [Fact]
+    public async Task ProcessErrorDuringDeliveryIsNotAcknowledgedAsStartup()
+    {
+        var factory = new LifecycleFactory();
+        factory.Process.ExitCode = 7;
+        var launcher = new PlaygroundLauncher(
+            factory,
+            TimeSpan.FromMilliseconds(1),
+            deleteDirectory: null,
+            delay: null,
+            inheritedEnvironment: null,
+            conversationHandoffTimeout: TimeSpan.FromSeconds(5),
+            conversationDelivery: (_, _, _) =>
+            {
+                factory.Process.Exit();
+                return Task.CompletedTask;
+            });
+        Task<int>? childTask = null;
+        var terminal = new PlaygroundTerminalSession(
+            pipe => childTask = PlaygroundTerminalSession.RunChildAsync(pipe, launcher, CancellationToken.None),
+            TimeSpan.FromSeconds(10));
+        var acknowledged = false;
+
+        var failure = await Assert.ThrowsAsync<PlaygroundLaunchException>(() => terminal.RunAsync(
+            Tool(), new PlaygroundConnection.Conversation(Session(), "dl_test", DateTimeOffset.UtcNow),
+            () => acknowledged = true, CancellationToken.None));
+
+        Assert.Equal(PlaygroundLaunchFailureKind.StartFailed, failure.Kind);
+        Assert.False(acknowledged);
+        Assert.NotNull(childTask);
+        Assert.Equal(1, await childTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        AssertCleaned(factory);
+    }
+
+    [Fact]
     public async Task HandoffTimeoutIsReportedSeparatelyFromDeliveryFailure()
     {
         var factory = new LifecycleFactory();
@@ -258,7 +292,7 @@ public sealed class PlaygroundConversationLifecycleTests
         public bool Stopped { get; private set; }
         public int Id => 12345;
         public bool HasExited => _exited.Task.IsCompleted;
-        public int ExitCode => 0;
+        public int ExitCode { get; set; }
         public void Exit() => _exited.TrySetResult();
         public Task WaitForExitAsync(CancellationToken cancellationToken) => _exited.Task.WaitAsync(cancellationToken);
         public void SendInterrupt() { Stopped = true; Exit(); }

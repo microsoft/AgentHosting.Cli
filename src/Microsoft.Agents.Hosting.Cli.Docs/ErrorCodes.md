@@ -345,7 +345,7 @@ cancellation omit telemetry error codes. A child or npm exit status is not a reg
 | [19018](ErrorCodes/19018.md) | Playground installation failed. |
 | [19019](ErrorCodes/19019.md) | Playground post-install verification failed; check `PATH` and the minimum version (`0.2.32` for AMS-hosted Direct Line, `0.2.30` otherwise). |
 | [19020](ErrorCodes/19020.md) | Invalid playground launch configuration or incompatible hosted Direct Line session. |
-| [19021](ErrorCodes/19021.md) | Playground process start or private session handoff failed. |
+| [19021](ErrorCodes/19021.md) | Playground process start or private session handoff failed, or the hosted process exited with an error before startup was confirmed. |
 | [19022](ErrorCodes/19022.md) | Playground child process exited unsuccessfully. |
 | [19023](ErrorCodes/19023.md) | Playground process or local launch-artifact cleanup failed. |
 | [19024](ErrorCodes/19024.md) | Playground endpoint discovery failed. |

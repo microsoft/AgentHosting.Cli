@@ -404,6 +404,13 @@ public sealed class PlaygroundLauncher : IPlaygroundLauncher
                 var delivered = handoff;
                 handoff = null;
                 delivered.Close();
+                if (process.HasExited && process.ExitCode != 0)
+                {
+                    throw Failure(
+                        PlaygroundLaunchFailureKind.StartFailed,
+                        $"The playground process exited with code {process.ExitCode} before startup was confirmed.",
+                        "Review the playground output, verify the installation, and try again.");
+                }
             }
 
             started();
