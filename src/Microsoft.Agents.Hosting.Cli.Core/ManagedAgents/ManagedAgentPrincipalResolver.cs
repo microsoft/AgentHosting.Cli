@@ -8,7 +8,7 @@ using Microsoft.Agents.Hosting.Cli.Core.Operations;
 namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 
 /// <summary>
-/// Resolves a registry user from checked resource-tenant claims, never from home-account metadata.
+/// Resolves registry actors from checked resource-tenant claims, never from home-account metadata.
 /// </summary>
 public sealed class ManagedAgentPrincipalResolver
 {
@@ -44,31 +44,48 @@ public sealed class ManagedAgentPrincipalResolver
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<CopilotEnvironmentContext> BindUserAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    public Task<CopilotEnvironmentContext> BindUserAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        cancellationToken.ThrowIfCancellationRequested();
+        RequireUser(ResourceTokenContext.Require(environment.Context).Profile);
+        return BindActorAsync(environment, cancellationToken);
+    }
+
+    /// <summary>Binds a user or service principal using checked tenant-local resource claims.</summary>
+    public async Task<CopilotEnvironmentContext> BindActorAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(environment);
         cancellationToken.ThrowIfCancellationRequested();
         var context = ResourceTokenContext.Require(environment.Context);
-        RequireUser(context.Profile);
         if (environment.ResourcePrincipal is { } existing && existing.Context == context
             && string.Equals(existing.TenantId, environment.TenantId, StringComparison.OrdinalIgnoreCase))
             return environment;
 
+        return environment with
+        {
+            ResourcePrincipal = await BindPrincipalAsync(context, environment.TenantId, cancellationToken).ConfigureAwait(false),
+        };
+    }
+
+    private async Task<ResourceTenantPrincipal> BindPrincipalAsync(
+        EnvironmentResolutionContext context, string tenantId, CancellationToken cancellationToken)
+    {
         PpapiTokenClaims claims;
         if (_resourceTokens is not null)
         {
-            var token = await _resourceTokens.AcquireAsync(context, context.Target.Audience, environment.TenantId,
+            var token = await _resourceTokens.AcquireAsync(context, context.Target.Audience, tenantId,
                 [PowerPlatformApiPermissions.AppsRead], cancellationToken).ConfigureAwait(false);
-            if (token.Context != context || !string.Equals(token.TenantId, environment.TenantId, StringComparison.OrdinalIgnoreCase))
+            if (token.Context != context || !string.Equals(token.TenantId, tenantId, StringComparison.OrdinalIgnoreCase))
                 throw new AuthenticationContextException("The resource token does not match the captured authentication context and target tenant.");
             claims = token.Claims;
         }
         else if (_tokens is not null)
         {
             ResourceTokenContext.RequireBinding(_tokens, context);
-            var token = await _tokens.AcquireTokenSilentAsync(context.Target.Audience, environment.TenantId, cancellationToken).ConfigureAwait(false);
+            var token = await _tokens.AcquireTokenSilentAsync(context.Target.Audience, tenantId, cancellationToken).ConfigureAwait(false);
             claims = new PpapiTokenClaimsValidator().ValidateForProfile(token.AccessToken, context.Target.Audience,
-                environment.TenantId, context.Profile, [PowerPlatformApiPermissions.AppsRead]);
+                tenantId, context.Profile, [PowerPlatformApiPermissions.AppsRead]);
         }
         else
         {
@@ -77,9 +94,33 @@ public sealed class ManagedAgentPrincipalResolver
         if (!Guid.TryParse(claims.ObjectId, out var oid) || oid == Guid.Empty)
             throw new TokenClaimException("The resource token has no usable tenant-local principal object id.",
                 TokenClaimFailure.MissingObjectId);
-        return environment with { ResourcePrincipal = new(context, environment.TenantId, oid.ToString("D"),
-            string.IsNullOrWhiteSpace(context.Profile.Username) ? null : context.Profile.Username) };
+        return new(context, tenantId, oid.ToString("D"),
+            context.Profile.PrincipalType != AuthPrincipalType.User || string.IsNullOrWhiteSpace(context.Profile.Username)
+                ? null : context.Profile.Username);
     }
+
+    /// <summary>Resolves attribution without representing an application identity as a user.</summary>
+    public async Task<PrincipalReference> ResolveActorAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        var bound = await BindActorAsync(environment, cancellationToken).ConfigureAwait(false);
+        return ReferenceOf(bound.ResourcePrincipal!);
+    }
+
+    /// <summary>Resolves local registration attribution without requiring a Dataverse endpoint.</summary>
+    public async Task<PrincipalReference> ResolveActorAsync(PowerPlatformEnvironment environment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ReferenceOf(await BindPrincipalAsync(ResourceTokenContext.Require(environment.Context),
+            environment.TenantId, cancellationToken).ConfigureAwait(false));
+    }
+
+    private static PrincipalReference ReferenceOf(ResourceTenantPrincipal principal) => new()
+    {
+            ObjectId = principal.ObjectId,
+            ObjectType = principal.Context.Profile.PrincipalType == AuthPrincipalType.ServicePrincipal
+                ? PrincipalObjectTypes.ServicePrincipal : PrincipalObjectTypes.User,
+    };
 
     public async Task<PrincipalReference?> ResolveAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
     {

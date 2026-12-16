@@ -686,7 +686,9 @@ public sealed class AgentHostingOperationsTests
         Assert.Equal("device-code", (await store.GetActiveProfileAsync(default))!.FlowType);
         Assert.Collection(
             presenter.Messages,
-            fallback => Assert.Equal(BrokerFailedNotice, fallback),
+            fallback => Assert.Equal(platform == "macos"
+                ? BrokerFallbackNotice.Create(BrokerFailureReason, FakePlatformInfo.MacOs())
+                : BrokerFailedNotice, fallback),
             deviceCode => Assert.Contains("CODE-1234", deviceCode));
     }
 
@@ -850,7 +852,7 @@ public sealed class AgentHostingOperationsTests
         var profile = Assert.Single(await store.GetProfilesAsync(default));
         Assert.Equal("home-bob", profile.AccountKey);
         Assert.Equal("device-code", profile.FlowType);
-        Assert.Equal(BrokerFailedNotice, presenter.Messages[0]);
+        Assert.Equal(BrokerFallbackNotice.Create(BrokerFailureReason, FakePlatformInfo.MacOs()), presenter.Messages[0]);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
@@ -303,6 +304,20 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Contains("deployment connection update", warning, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task ADeployCountsTheWorkflowAndEveryReferenceItDeclaredAsPushedItems(int declaredReferences)
+    {
+        Register();
+        _store.DeclaredConnectionReferences.AddRange(Enumerable.Range(0, declaredReferences).Select(index => $"cr_declared_{index}"));
+
+        var result = await Service().DeployAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(1, result.PushedComponentCount);
+        Assert.Equal(1 + declaredReferences, result.PushedItemCount);
+    }
+
     [Fact]
     public async Task ADeployThatDeclaredNothingWarnsAboutNoReferences()
     {
@@ -484,7 +499,7 @@ public sealed class WorkflowDeployServiceTests : IDisposable
 
     [Theory]
     [InlineData(null, null)]
-    [InlineData("https://renamed.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
+    [InlineData("https://contoso.crm.dynamics.com/", "22222222-2222-2222-2222-222222222222")]
     public async Task DeployRecordsTheTargetOrganizationAndTheUpsertedWorkflowOnTheSlot(string? recordedUrl, string? recordedWorkflowId)
     {
         var workflowId = Register(withDeployment: false);
@@ -496,6 +511,23 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Equal(CopilotTestFixtures.DataverseOrganization, deployment.DataverseUrl);
         Assert.Equal(workflowId.ToString(), deployment.McsWorkflowId);
         Assert.Null(deployment.McsAgentId);
+    }
+
+    [Fact]
+    public async Task DeployRefusesConflictingCoordinatesBeforeUpsertOrStateChanges()
+    {
+        Register(withDeployment: false);
+        ((IAgentDeploymentRegistry)_config).Add(_workspace.Root, WorkflowFixtures.Deployment() with
+        {
+            DataverseUrl = "https://renamed.crm.dynamics.com/",
+        });
+        var before = File.ReadAllBytes(_workspace.ConfigPath);
+
+        await Assert.ThrowsAsync<EndpointTrustException>(() => Service().DeployAsync(Request(), default));
+
+        Assert.Empty(_store.Calls);
+        Assert.Equal(0, _connections.ReadCalls);
+        Assert.Equal(before, File.ReadAllBytes(_workspace.ConfigPath));
     }
 
     [Fact]
@@ -803,11 +835,11 @@ public sealed class WorkflowDeleteServiceTests : IDisposable
 
     public void Dispose() => _workspace.Dispose();
 
-    private WorkflowDeleteService Service(IConfirmationPrompt? prompt = null, IManagedAgentRegistry? agents = null) => new(
+    private WorkflowDeleteService Service(IConfirmationPrompt? prompt = null, IManagedAgentRegistry? agents = null, Core.Copilot.CopilotEnvironmentResolver? environments = null) => new(
         ManagedAgentFixtures.AgentResolver(_config),
-        new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(_config), new AgentConfigLocator(), Environments(), new FakeWorkflowWorkspacePort()),
+        new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(_config), new AgentConfigLocator(), environments ?? Environments(), new FakeWorkflowWorkspacePort()),
         agents ?? _config,
-        Environments(),
+        environments ?? Environments(),
         _store,
         prompt ?? new ScriptedConfirmationPrompt { Answer = true });
 
@@ -830,6 +862,55 @@ public sealed class WorkflowDeleteServiceTests : IDisposable
     }
 
     private ManagedAgentDeleteRequest Request() => new() { Project = _workspace.Root, AgentId = "wf-1", NonInteractive = false };
+
+    [Theory]
+    [InlineData(false, AuthPrincipalType.ServicePrincipal, false)]
+    [InlineData(true, AuthPrincipalType.ServicePrincipal, false)]
+    [InlineData(false, AuthPrincipalType.User, true)]
+    [InlineData(true, AuthPrincipalType.User, true)]
+    [InlineData(false, AuthPrincipalType.User, false)]
+    [InlineData(true, AuthPrincipalType.User, false)]
+    public async Task Delete_RequiresUserAndVerifiedTargetBeforeRemoteLookup(
+        bool explicitDeployment, AuthPrincipalType principal, bool rejectIdentity)
+    {
+        Register();
+        var deployment = Assert.Single(((IAgentDeploymentRegistry)_config).List(_workspace.Root));
+        _config.Update(_workspace.Root, deployment with { DataverseUrl = CopilotTestFixtures.DataverseOrganization });
+        var inventory = new FakeEnvironmentClient();
+        var identity = new RecordingEnvironmentIdentity
+        {
+            Failure = rejectIdentity ? new EndpointTrustException("The organization belongs to another environment.") : null,
+        };
+        var (environments, _, tokens) = await ProfilePrincipalPreflightTests.ContextAsync(
+            principal, inventory: inventory, identity: identity, dataverseCoordinates: !explicitDeployment);
+        var prompt = new ScriptedConfirmationPrompt();
+        var service = Service(prompt, environments: environments);
+        var request = Request() with { DeploymentName = explicitDeployment ? "devwf" : null };
+
+        if (principal == AuthPrincipalType.ServicePrincipal || rejectIdentity)
+        {
+            var failure = await Assert.ThrowsAnyAsync<AgentHostingException>(() => service.DeleteAsync(request, default));
+            Assert.IsType(principal == AuthPrincipalType.ServicePrincipal ? typeof(UserPrincipalRequiredException) : typeof(EndpointTrustException), failure);
+            Assert.Equal(principal == AuthPrincipalType.ServicePrincipal ? 0 : 1, identity.Targets.Count);
+            Assert.Empty(_store.AgentUseReads);
+            Assert.Empty(_store.Calls);
+            Assert.Equal(0, prompt.Calls);
+            Assert.Single(_store.Cloud);
+            Assert.Single(_config.List(_workspace.Root));
+            Assert.Single(((IAgentDeploymentRegistry)_config).List(_workspace.Root));
+        }
+        else
+        {
+            await service.DeleteAsync(request, default);
+            var verified = Assert.Single(_store.DeletedEnvironments);
+            Assert.True(verified.DataverseIdentityVerified);
+            Assert.Equal(Assert.Single(identity.Targets).Context, verified.Context);
+            Assert.Same(verified, Assert.Single(_store.AgentUseEnvironments));
+        }
+
+        Assert.Equal(0, inventory.ListCalls);
+        Assert.Empty(tokens.Resources);
+    }
 
     [Fact]
     public async Task DeleteRemovesTheCloudWorkflowAndEveryRecord()

@@ -90,8 +90,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ICopilotWorkspacePort, SyncWorkspaceAdapter>();
         services.AddSingleton<ICopilotCatalogPort, DataverseCatalogAdapter>();
         services.AddSingleton<DataverseWebApiClient>();
+        services.AddSingleton<ICopilotEnvironmentIdentityPort, DataverseEnvironmentIdentityAdapter>();
         services.AddSingleton<IAgentSharingPort>(provider => new IslandSharingAdapter(provider.GetRequiredService<ITokenProvider>(), provider.GetRequiredService<PowerPlatformCloudMap>(), CreateTransport, provider.GetService<IProfileCredentialProvider>()));
         services.AddSingleton<IAgentEvaluationPort>(provider => new MakerEvaluationAdapter(provider.GetRequiredService<ITokenProvider>(), provider.GetRequiredService<PowerPlatformCloudMap>(), CreateTransport, provider.GetService<IProfileCredentialProvider>()));
+        services.AddSingleton<IModelCatalogPort>(provider => new ModelCatalogAdapter(new HttpClient(CreateTransport()),
+            provider.GetRequiredService<ITokenProvider>(), apiTarget, provider.GetService<IProfileCredentialProvider>()));
         services.AddSingleton<IEvaluationComponentStore, DataverseEvaluationComponentStore>();
         services.AddSingleton<IDirectoryPrincipalPort, DataversePrincipalAdapter>();
         services.AddSingleton<IConnectionManagementService>(provider => (IConnectionManagementService)provider.GetRequiredService<IWorkspaceSynchronizer>());

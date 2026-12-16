@@ -138,6 +138,9 @@ public sealed class PowerPlatformApiEnvironmentClient : IEnvironmentClient
     /// <inheritdoc />
     public async Task<IReadOnlyList<PowerPlatformEnvironment>> ListEnvironmentsAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_tokenProvider is ProfileBoundTokenProvider captured)
+            EnvironmentSelectionService.RequireDiscoveryUser(captured.Context.Profile);
         var globalEndpoint = _cloudMap.RequireTrusted(_config.GlobalEndpoint, "Power Platform API global");
 
         var url =

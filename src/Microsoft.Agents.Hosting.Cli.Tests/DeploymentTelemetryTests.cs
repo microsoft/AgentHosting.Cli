@@ -21,6 +21,7 @@ public sealed class DeploymentTelemetryTests
     [Theory]
     [InlineData("success", "succeeded")]
     [InlineData("blocked", "blocked")]
+    [InlineData("connector-failed", "blocked")]
     [InlineData("failed", "failed")]
     [InlineData("cancelled", "unknown")]
     [InlineData("push-failed", "not-reached")]
@@ -52,6 +53,10 @@ public sealed class DeploymentTelemetryTests
         {
             workspaces.PushWarnings.Add("A component did not land.");
         }
+        if (mode == "connector-failed")
+        {
+            workspaces.PushConnectorFailuresByDirectory[project.Root] = [CopilotTestFixtures.ConnectorFailure("Weather")];
+        }
         var catalog = new FakeCopilotCatalogPort { ResolveReturns = workspaces.AgentIdReturns };
         catalog.PublishedOnSequence.Enqueue(null);
         catalog.PublishedOnSequence.Enqueue(ManagedAgentFixtures.Now);
@@ -69,7 +74,7 @@ public sealed class DeploymentTelemetryTests
         {
             await Assert.ThrowsAsync<OperationCanceledException>(() => service.DeployAsync(request, CancellationToken.None));
         }
-        else if (mode is "blocked" or "failed" or "push-failed" or "no-change-failed")
+        else if (mode is "blocked" or "connector-failed" or "failed" or "push-failed" or "no-change-failed")
         {
             await Assert.ThrowsAsync<ManagedAgentException>(() => service.DeployAsync(request, CancellationToken.None));
         }
@@ -79,7 +84,7 @@ public sealed class DeploymentTelemetryTests
             Assert.Equal(mode is "success" or "no-change", result.Published);
         }
         session.RecordOutcome(mode == "cancelled" ? CommandTelemetryOutcome.Cancellation
-            : mode is "blocked" or "failed" or "push-failed" or "no-change-failed" ? CommandTelemetryOutcome.Failure
+            : mode is "blocked" or "connector-failed" or "failed" or "push-failed" or "no-change-failed" ? CommandTelemetryOutcome.Failure
             : CommandTelemetryOutcome.Success);
         await session.DisposeAsync();
 

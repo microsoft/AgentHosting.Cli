@@ -142,6 +142,61 @@ public sealed class ProfileResourceConsumerTests
     }
 
     [Theory]
+    [InlineData(AuthPrincipalType.User, "User")]
+    [InlineData(AuthPrincipalType.ServicePrincipal, "ServicePrincipal")]
+    public async Task ProductActorUsesCheckedTenantLocalIdentityWithoutImpersonation(AuthPrincipalType mode, string objectType)
+    {
+        var profile = Profile(mode);
+        var credentials = new Credentials(Jwt(profile,
+            scope: mode == AuthPrincipalType.User ? PowerPlatformApiPermissions.AppsRead : null,
+            mode: mode == AuthPrincipalType.User ? "user" : "app"));
+        var resolver = new ManagedAgentPrincipalResolver(new InMemoryAuthProfileStore(),
+            resourceTokens: new ProfileResourceTokenProvider(credentials));
+        var target = new CopilotEnvironmentContext
+        {
+            EnvironmentId = "env-a",
+            TenantId = profile.TenantId!,
+            DataverseOrganization = new Uri("https://contoso.crm.dynamics.com/"),
+            Context = new(profile, PowerPlatformApiTargetConfig.Public),
+        };
+
+        var bound = await resolver.BindActorAsync(target, default);
+        var actor = await resolver.ResolveActorAsync(bound, default);
+
+        Assert.Equal(GuestOid, actor.ObjectId);
+        Assert.Equal(objectType, actor.ObjectType);
+        Assert.Equal(mode == AuthPrincipalType.User ? profile.Username : null, bound.ResourcePrincipal?.Username);
+        Assert.Equal(1, credentials.Calls);
+        if (mode == AuthPrincipalType.ServicePrincipal)
+            await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => resolver.BindUserAsync(bound, default));
+    }
+
+    [Theory]
+    [InlineData(null, null, "other-tenant", "app", TokenClaimFailure.WrongTenant)]
+    [InlineData(null, "other-client", null, "app", TokenClaimFailure.WrongApplication)]
+    [InlineData(null, null, null, "user", TokenClaimFailure.WrongPrincipalMode)]
+    [InlineData(null, null, null, "app", TokenClaimFailure.MissingObjectId)]
+    public async Task ServicePrincipalActorRejectsInvalidCheckedClaims(
+        string? oid, string? app, string? tenant, string mode, TokenClaimFailure expected)
+    {
+        var profile = Profile(AuthPrincipalType.ServicePrincipal);
+        var resolver = new ManagedAgentPrincipalResolver(new InMemoryAuthProfileStore(),
+            resourceTokens: new ProfileResourceTokenProvider(new Credentials(Jwt(profile,
+                oid: expected == TokenClaimFailure.MissingObjectId ? oid : GuestOid,
+                app: app, tenant: tenant, mode: mode, scope: mode == "user" ? PowerPlatformApiPermissions.AppsRead : null))));
+        var target = new CopilotEnvironmentContext
+        {
+            EnvironmentId = "env-a", TenantId = profile.TenantId!,
+            DataverseOrganization = new Uri("https://contoso.crm.dynamics.com/"),
+            Context = new(profile, PowerPlatformApiTargetConfig.Public),
+        };
+
+        var failure = await Assert.ThrowsAsync<TokenClaimException>(() => resolver.BindActorAsync(target, default));
+
+        Assert.Equal(expected, failure.Failure);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("placeholder")]
@@ -262,7 +317,6 @@ public sealed class ProfileResourceConsumerTests
 
     [Theory]
     [InlineData(AuthPrincipalType.User)]
-    [InlineData(AuthPrincipalType.ServicePrincipal)]
     public async Task ConcreteInventoryFactoryUsesAnExplicitInactiveProfileAndMode(AuthPrincipalType mode)
     {
         var a = Profile(mode) with { Ring = PowerPlatformApiRing.Preprod };
@@ -285,6 +339,22 @@ public sealed class ProfileResourceConsumerTests
         Assert.Equal(1, handler.Calls);
         Assert.Equal(context.Target.GlobalEndpoint.Host, handler.LastUri?.Host);
         Assert.Equal(Assert.Single(credentials.Scopes), Assert.IsType<PowerPlatformApiEnvironmentClient>(client).InventoryScope);
+    }
+
+    [Fact]
+    public async Task ConcreteServicePrincipalInventoryIsRejectedBeforeCredentialsAndHttp()
+    {
+        var profile = Profile(AuthPrincipalType.ServicePrincipal);
+        var credentials = new Credentials(Jwt(profile, scope: null, mode: "app"));
+        using var handler = new RecordingHttp("{\"value\":[]}");
+        using var http = new HttpClient(handler);
+        var client = new ProfilePowerPlatformEnvironmentClientFactory(http, new ProfileResourceTokenProvider(credentials))
+            .CreateClient(new(profile, PowerPlatformApiTargetConfig.Public));
+
+        await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => client.ListEnvironmentsAsync(default));
+
+        Assert.Equal(0, credentials.Calls);
+        Assert.Equal(0, handler.Calls);
     }
 
     [Theory]
@@ -311,9 +381,10 @@ public sealed class ProfileResourceConsumerTests
     [Fact]
     public async Task GeographyUsesTheCapturedResourceTargetNotTheLegacyComposedTarget()
     {
-        var profile = Profile(AuthPrincipalType.ServicePrincipal) with { Ring = PowerPlatformApiRing.Test };
+        var profile = Profile() with { Ring = PowerPlatformApiRing.Test };
         var context = new EnvironmentResolutionContext(profile, PowerPlatformApiTargetConfig.Test);
-        var credentials = new Credentials(Jwt(profile, audience: context.Target.Audience, scope: null, mode: "app"));
+        var credentials = new Credentials(Jwt(profile, audience: context.Target.Audience,
+            scope: PowerPlatformApiPermissions.EnvironmentsRead));
         using var handler = new RecordingHttp("{\"geoLongName\":\"Test region\"}");
         using var http = new HttpClient(handler);
         var client = new PowerPlatformApiEnvironmentGeographyClient(http, new NoGlobalTokenProvider(),
@@ -321,10 +392,29 @@ public sealed class ProfileResourceConsumerTests
             new ProfileResourceTokenProvider(credentials), context);
 
         Assert.Equal("Test region", await client.GetGeographyAsync(new("env-a", profile.TenantId!), default));
-        Assert.Equal(context.Target.Audience + "/.default", Assert.Single(credentials.Scopes));
+        Assert.Equal(new PpapiScopeBuilder().DefaultScope(context.Target.Audience), Assert.Single(credentials.Scopes));
         Assert.EndsWith(".api.test.powerplatform.com", handler.LastUri!.Host, StringComparison.Ordinal);
         var boundClient = new PowerPlatformApiEnvironmentGeographyClient(http, new ProfileResourceTokenProvider(credentials), context);
         Assert.Equal("Test region", await boundClient.GetGeographyAsync(new("env-a", profile.TenantId!), default));
+    }
+
+    [Fact]
+    public async Task ServicePrincipalGeographySkipsCredentialsAndHttpForBothConstructors()
+    {
+        var profile = Profile(AuthPrincipalType.ServicePrincipal);
+        var context = new EnvironmentResolutionContext(profile, PowerPlatformApiTargetConfig.Public);
+        var credentials = new Credentials(Jwt(profile, scope: null, mode: "app"));
+        using var handler = new RecordingHttp("{\"geoLongName\":\"Unexpected\"}");
+        using var http = new HttpClient(handler);
+        var tokens = new ProfileResourceTokenProvider(credentials);
+        var legacy = new PowerPlatformApiEnvironmentGeographyClient(http, new NoGlobalTokenProvider(),
+            PowerPlatformApiTargetConfig.Public, new PpapiTokenClaimsValidator(), tokens, context);
+        var bound = new PowerPlatformApiEnvironmentGeographyClient(http, tokens, context);
+
+        Assert.Null(await legacy.GetGeographyAsync(new("env-a", profile.TenantId!), default));
+        Assert.Null(await bound.GetGeographyAsync(new("env-a", profile.TenantId!), default));
+        Assert.Equal(0, credentials.Calls);
+        Assert.Equal(0, handler.Calls);
     }
 
     private sealed class NoGlobalTokenProvider : ISelectedAccountTokenProvider

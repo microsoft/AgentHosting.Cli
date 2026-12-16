@@ -457,7 +457,7 @@ public sealed class AgentHostingOperations : IAgentHostingOperations, IAgentEval
         }
         catch (BrokerUnavailableException unavailable)
         {
-            await _messagePresenter.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason), cancellationToken).ConfigureAwait(false);
+            await _messagePresenter.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason, _platform), cancellationToken).ConfigureAwait(false);
         }
 
         return (await SignInWithDeviceCodeAsync(request, cancellationToken).ConfigureAwait(false), AuthLoginFlow.DeviceCode);

@@ -85,8 +85,10 @@ public sealed class SyncConnectionAdapterTokenTests
     [InlineData(true, CloudInstance.Public, "https://api.bap.microsoft.com//.default", CoreCluster.Prod)]
     [InlineData(false, CloudInstance.UsGov, "https://gov.service.powerapps.us//.default", CoreCluster.Gov)]
     [InlineData(true, CloudInstance.UsGov, "https://gov.service.powerapps.us//.default", CoreCluster.Gov)]
+    [InlineData(false, CloudInstance.Public, "https://api.bap.microsoft.com/.default", CoreCluster.Prod, AuthPrincipalType.ServicePrincipal)]
+    [InlineData(true, CloudInstance.Public, "https://api.bap.microsoft.com/.default", CoreCluster.Prod, AuthPrincipalType.ServicePrincipal)]
     public async Task CapturedCatalogDoesNotUseTheLegacyCluster(
-        bool connectors, CloudInstance cloud, string expectedScope, CoreCluster expectedCluster)
+        bool connectors, CloudInstance cloud, string expectedScope, CoreCluster expectedCluster, AuthPrincipalType mode = AuthPrincipalType.User)
     {
         var tokens = new ObservingTokens();
         var credentials = new ProfileSyncResourceTests.Credentials();
@@ -97,6 +99,7 @@ public sealed class SyncConnectionAdapterTokenTests
         {
             ProfileId = "captured", AccountKey = "principal", Username = "", Cloud = target.Cloud,
             TenantId = environment.TenantId, ClientId = PowerPlatformApiPermissions.AgentHostCliApplicationId,
+            PrincipalType = mode,
         };
         environment = environment with { Context = new(profile, target) };
 

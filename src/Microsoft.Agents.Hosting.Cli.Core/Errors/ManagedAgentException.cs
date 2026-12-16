@@ -1,5 +1,6 @@
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
+using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Rendering;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.Errors;
@@ -19,6 +20,9 @@ public sealed class ManagedAgentException : AgentHostingException
 
     /// <summary>Whether the message and remediation contain CLI-formatted lines.</summary>
     public bool HasMultilineGuidance { get; private init; }
+
+    /// <summary>The deploy a failure recorded before it failed, with the warnings that deploy reported.</summary>
+    public ManagedAgentDeployResult? PartialResult { get; private init; }
 
     /// <summary>No configuration exists in the directory the command was run from.</summary>
     /// <param name="searchedPath">The configuration path that was looked for.</param>
@@ -1007,6 +1011,20 @@ public sealed class ManagedAgentException : AgentHostingException
         ExitCodes.Failure,
         "publish-withheld-incomplete-push",
         "The pushed content is saved as a draft, so nothing live changed. Resolve the reported items — `msagent deployment connection update` binds refused flows — then re-run with --publish.");
+
+    /// <summary>The deploy was recorded, but custom connectors it sent did not reach the environment.</summary>
+    /// <param name="deployed">The deploy that was recorded, with every other warning it reported.</param>
+    /// <param name="failures">Each reason a custom connector did not reach the environment, from every workspace the deploy pushed.</param>
+    /// <returns>The typed failure.</returns>
+    public static ManagedAgentException CustomConnectorPushFailed(ManagedAgentDeployResult deployed, IReadOnlyList<CopilotConnectorFailure> failures) => new(
+        ErrorCodes.Deployment.CustomConnectorPushFailed,
+        $"The agent was deployed, but {failures.Select(failure => failure.SchemaName ?? failure.Reason).Distinct(StringComparer.OrdinalIgnoreCase).Count()} custom connector(s) did not reach the environment: {string.Join(" ", failures.Select(failure => failure.Reason).Distinct(StringComparer.Ordinal))} Agent {deployed.SchemaName} in {deployed.TargetEnvironmentId}, deployment {deployed.DeploymentName}.",
+        ExitCodes.Failure,
+        "custom-connector-push-failed",
+        "The deploy is recorded, but nothing was published. Resolve what is reported for each connector and every warning the deploy listed, then run the same `msagent agent deploy` command again, adding --overwrite only where a reason asks to replace the cloud copy.")
+    {
+        PartialResult = deployed,
+    };
 
     /// <summary>
     /// Content was pushed to a cloud agent that this deploy created or adopted, and a later stage

@@ -115,8 +115,10 @@ public sealed class ManagedAgentDeleteService
 
         if (deployment is null && workspace is not null)
         {
-            var bound = await _environmentResolver.ResolveAsync(workspace.EnvironmentId, cancellationToken).ConfigureAwait(false);
+            var bound = await _environmentResolver.ResolveAsync(workspace.EnvironmentId,
+                McsDeploymentFields.Coordinates(deployment, workspace), cancellationToken, requireUser: true).ConfigureAwait(false);
             WorkspaceConnectionVerifier.RequireOriginMatches(workspace, bound);
+            bound = await _environmentResolver.VerifyForWriteAsync(bound, cancellationToken).ConfigureAwait(false);
 
             return (bound, await FindBoundAgentAsync(bound, workspace, schemaName, workspaceDirectory, agent.AgentId, cancellationToken).ConfigureAwait(false));
         }
@@ -126,7 +128,9 @@ public sealed class ManagedAgentDeleteService
             return (null, null);
         }
 
-        var environment = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment),
+            McsDeploymentFields.Coordinates(deployment, workspace), cancellationToken, requireUser: true).ConfigureAwait(false);
+        environment = await _environmentResolver.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
 
         return (environment, await FindBySchemaNameAsync(environment, workspace, schemaName, cancellationToken).ConfigureAwait(false));
     }

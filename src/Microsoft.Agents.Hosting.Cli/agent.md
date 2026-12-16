@@ -129,6 +129,37 @@ selected profile's default; select the intended profile first when changing a
 different profile. Foreign or incompatible overrides are not silently adopted.
 See the [environment command reference](../Microsoft.Agents.Hosting.Cli.Docs/Command_Env.md).
 
+### Application-profile targeting
+
+The [SP support matrix](../Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support)
+is authoritative for supported routes and exclusions. For known IDs, ordinary supported MCS commands reuse matching
+workspace/deployment/owned-profile coordinates without inventory. SP inventory, friendly-name/URL
+discovery, and every `agent list` scope/type fail before credential acquisition with
+[12019](../Microsoft.Agents.Hosting.Cli.Docs/ErrorCodes/12019.md), error kind `user-principal-required`,
+exit code `2`, and message "This operation requires a user authentication profile". Keep these
+user-principal rejections distinct from general usage code 99002; never silently switch profiles.
+Telemetry geography
+also skips SP. Missing Dataverse URLs require existing connected coordinates or explicit user-profile
+setup, not a new URL flag, SP discovery, or manual `.mcs` repair.
+User `env select` deliberately refreshes inventory even for known IDs; SP known-ID selection
+remains local and identity-only. AMS-specific routes retain discovery for advertised endpoints
+and are not enabled for SP.
+
+Remote writes verify unverified Dataverse environment/tenant correspondence with
+`RetrieveCurrentOrganization` once for the captured target per invocation. Deploy, workflow
+activation, and publish retain that profile/target; local show/rename remains acquisition-free.
+SP attribution uses checked tenant-local `oid` / `ServicePrincipal`, never a username.
+Pre-bound workflows are preserved without user connection auto-selection or browser consent;
+readiness/catalog/activation failures retain partial-deploy and publish-withheld semantics.
+
+Public-cloud production `test ask` shares one captured profile across preflight and SDK token callbacks:
+SP uses `https://api.powerplatform.com/.default` without delegated fallback; users retain
+delegated scope/consent. Keep SDK resource restrictions and Playground's existing delegated
+behavior. Application permission, sharing, supported tools, and agent authentication remain
+[external prerequisites](../Microsoft.Agents.Hosting.Cli.Docs/Command_Test.md#application-invocation),
+not proof supplied by offline tests.
+Non-public-cloud and nonproduction-ring profiles are rejected before credential acquisition.
+
 ## Feature controls
 
 `featureflags.json` is copied beside the CLI assembly and packed with the tool.
@@ -278,15 +309,21 @@ an AMS deployment. `msagent agent commit list` lists the uploads, newest first,
 with the deployments that run each.
 
 ```powershell
-msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type <dev|test|prod> --entra-id <application-id> --entra-id-type <app-reg|blueprint|default>
-msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type dev --entra-id <application-id> --entra-id-type <app-reg|blueprint|default> --endpoint-url <https-dev-tunnel-url>/api/messages
+msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type <dev|test|prod> --entra-id <application-id> --entra-id-type <app-reg|blueprint>
+msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type <dev|test|prod> --entra-id-type default
+msagent deployment create --agent-name <agent-name> --target-environment-id <target-environment-id> --deployment-name <name> --deployment-type dev --entra-id <application-id> --entra-id-type <app-reg|blueprint> --endpoint-url <https-dev-tunnel-url>/api/messages
 msagent agent deploy --agent-name <agent-name> --deployment-name <name> [--commit-id <commit>]
 ```
 
 `deployment create` writes only the record, with the agent's language read
 from AMS; nothing runs until `agent deploy` puts it live. With `--commit-id` (Dev and Test only) AMS deploys that
 upload; without it, the requested or deployed dev endpoint when the record has
-one, else the newest upload. 
+one, else the newest upload. A `default` identity takes no `--entra-id`: AMS
+creates its Entra application and managed identity at the first deploy. The
+first deploy of an `app-reg` or `blueprint` deployment returns the federated
+identity credential once; msagent shows it, never stores it, and prints the
+`az ad app federated-credential create` command that adds it to the
+application (for `blueprint`, to the blueprint that created the agent identity).
 
 ```powershell
 msagent deployment show --agent-name <agent-name> --deployment-name <name>
@@ -298,7 +335,14 @@ msagent agent delete --agent-name <agent-name>
 first says what keeps running (the deployment keeps answering, and AMS keeps its
 bot until `agent delete`) and asks for confirmation;
 `--non-interactive` supplies consent. `agent delete` lists the deployments and
-kept bots it removes, asks for the agent's name, sends one cascade delete.
+kept bots it removes, asks for the agent's name, sends one cascade delete, and
+lists the hosting runtime copies and managed identity registrations that AMS
+still keeps (`runtimeCopiesKept`, `ppmiRegistrationsKept`). When AMS doesn't
+find the agent, `agent delete --agent-id` asks for the agent id instead of its
+name (`--non-interactive` supplies consent) and sends the cascade delete without
+an entity tag, which finishes what an earlier delete kept
+(`agent-delete-finished`); with nothing kept, it fails with `agent-not-found`.
+Kept lists that msagent cannot read fail with `invalid-ams-response`.
 
 For current identity, deployment, channel, and OAuth command options, use the
 [command reference](../Microsoft.Agents.Hosting.Cli.Docs/ReadMe.md) and command

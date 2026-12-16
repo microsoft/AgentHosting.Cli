@@ -19,6 +19,13 @@ do not carry the cloud connection's credentials. Binding maps a logical referenc
 to an authorized connection in that environment. A connection in development
 does not automatically provide credentials in test or production.
 
+The user-selection and consent instructions below require a user profile. In supported SP
+deployments, pre-bound workflow references are preserved; the CLI does not auto-select
+user-owned connections or open browser consent for SP. Missing bindings, catalog denial, and
+activation failures remain explicit readiness warnings/blockers, not successful activation.
+Resolve them through an approved user setup flow without silently changing the automation
+identity. See the [SP support matrix](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support).
+
 ## Option 1: Create your connections before you start
 
 You can ensure your connections are available before you want to use with your agent. Go to make.powerapps.com and click connections and create the connections for the tools/connectors you wish to use.

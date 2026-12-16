@@ -119,7 +119,9 @@ public sealed class AgentDeploymentConnectionResolver
 
         var targetEnvironmentId = ManagedAgentResolver.TargetEnvironmentId(agent, deployment);
         var workspaceDirectory = _resolver.ResolveWorkspaceDirectory(projectDirectory, agent);
-        var environmentWorkspaceStandsFor = agent.AgentType == AgentTypes.McsWorkflow ? targetEnvironmentId : ManagedAgentResolver.EnvironmentWorkspaceStandsFor(await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false), agent);
+        var binding = agent.AgentType == AgentTypes.McsWorkflow
+            ? null : await _workspaceLocator.FindAsync(workspaceDirectory, cancellationToken).ConfigureAwait(false);
+        var environmentWorkspaceStandsFor = agent.AgentType == AgentTypes.McsWorkflow ? targetEnvironmentId : ManagedAgentResolver.EnvironmentWorkspaceStandsFor(binding, agent);
         var workspaceStandsForEnvironment = string.Equals(environmentWorkspaceStandsFor, targetEnvironmentId, StringComparison.OrdinalIgnoreCase);
 
         if (changesDeclaredReferences && !workspaceStandsForEnvironment)
@@ -127,10 +129,14 @@ public sealed class AgentDeploymentConnectionResolver
             throw new UsageException($"`{verb}` changes the connection references the agent declares, so it runs only for a deployment in {environmentWorkspaceStandsFor}. Run it for that deployment and deploy again, or deploy to {deployment.DeploymentName}{(ManagedAgentResolver.IsHomeEnvironment(agent, targetEnvironmentId) ? string.Empty : " with --retarget")} to connect the workspace there first.");
         }
 
-        return new AgentDeploymentWorkspaceTarget(agent, deployment, await _environmentResolver.ResolveAsync(targetEnvironmentId, cancellationToken).ConfigureAwait(false), workspaceDirectory, workspaceStandsForEnvironment, environmentWorkspaceStandsFor);
+        return new AgentDeploymentWorkspaceTarget(agent, deployment, await _environmentResolver.ResolveAsync(targetEnvironmentId,
+            McsDeploymentFields.Coordinates(deployment, binding), cancellationToken).ConfigureAwait(false), workspaceDirectory, workspaceStandsForEnvironment, environmentWorkspaceStandsFor);
     }
 
     internal ICopilotWorkspaceOverlay? OverlayForEnvironment(bool workspaceStandsForEnvironment) => workspaceStandsForEnvironment ? null : _workspaceLocator.BeginOverlay();
+
+    internal Task<CopilotEnvironmentContext> VerifyForWriteAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken) =>
+        _environmentResolver.VerifyForWriteAsync(environment, cancellationToken);
 
     /// <summary>Finds the record identifier a request's agent selector stands for, looking a name up in the project without resolving anything else.</summary>
     /// <param name="request">The command input.</param>

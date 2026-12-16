@@ -51,6 +51,7 @@ public sealed class AgentDeploymentConnectionReferenceCreateService
         var target = await _targets.ResolveAsync(request, Verb, cancellationToken, changesDeclaredReferences: true).ConfigureAwait(false);
         var environment = target.Environment;
         environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
+        environment = await _targets.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
         target = target with { Environment = environment };
         var resolution = await _connectorResolver.RequireAsync(environment, request.Connector, ConnectionCommandHints.ListConnectors(request, target.Agent.AgentId, environmentId: null), cancellationToken).ConfigureAwait(false);
         var connector = resolution.Connector;

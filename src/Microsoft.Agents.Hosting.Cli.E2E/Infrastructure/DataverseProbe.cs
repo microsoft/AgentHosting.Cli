@@ -27,7 +27,7 @@ public sealed class AzTokens
             }
         }
 
-        var executable = AzureCli.Path ?? throw new E2EException("az was not found, so the standalone-workflow oracle has no token.");
+        var executable = AzureCli.Path ?? throw new E2EException("az was not found, so the harness has no token for Dataverse or the Power Platform.");
         var startInfo = new ProcessStartInfo(executable)
         {
             RedirectStandardOutput = true,
@@ -104,6 +104,8 @@ public static class OracleHttp
 {
     private const string FlowApiHost = "api.flow.microsoft.com";
 
+    private const string ConnectorRowPrefix = "/api/data/v9.2/connectors(";
+
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(100) };
 
     public static async Task<OracleResponse> GetAsync(Uri uri, string token, Transcript? transcript, CancellationToken cancellationToken)
@@ -133,6 +135,19 @@ public static class OracleHttp
         {
             Content = new StringContent("{}", Encoding.UTF8, "application/json"),
         };
+
+        return await SendAsync(request, token, transcript, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Deletes one custom connector row, the only Dataverse delete the harness sends, refusing any other address.</summary>
+    public static async Task<OracleResponse> DeleteConnectorAsync(Uri uri, string token, Transcript? transcript, CancellationToken cancellationToken)
+    {
+        if (uri.Scheme != Uri.UriSchemeHttps || uri.Query.Length > 0 || !uri.AbsolutePath.StartsWith(ConnectorRowPrefix, StringComparison.Ordinal) || !uri.AbsolutePath.EndsWith(')') || !Guid.TryParseExact(uri.AbsolutePath[ConnectorRowPrefix.Length..^1], "D", out _))
+        {
+            throw new E2EException($"Refused a DELETE of {uri.GetLeftPart(UriPartial.Path)}: the harness deletes nothing in Dataverse but a custom connector its ledger records.");
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Delete, uri);
 
         return await SendAsync(request, token, transcript, cancellationToken).ConfigureAwait(false);
     }
@@ -191,7 +206,7 @@ public sealed record DataverseConnectionReference
     public bool Bound => ConnectionId is { Length: > 0 };
 }
 
-public sealed class DataverseProbe
+public sealed class DataverseProbe : ICustomConnectorDeleter
 {
     private const string PowerAppsResource = "https://service.powerapps.com/";
     private const string WorkflowColumns = "workflowid,name,statecode,statuscode,category,createdon,modifiedon,description";
@@ -291,6 +306,20 @@ public sealed class DataverseProbe
     public Task<IReadOnlyList<DataverseConnectionReference>> ConnectionReferencesPrefixedAsync(string environmentId, string prefix, CancellationToken cancellationToken) =>
         ConnectionReferencesWhereAsync(environmentId, $"startswith(connectionreferencelogicalname,'{Literal(prefix)}')", cancellationToken);
 
+    /// <inheritdoc />
+    public async Task<string?> DeleteConnectorAsync(string environmentId, string connectorId, CancellationToken cancellationToken)
+    {
+        var (instance, token) = await ConnectAsync(environmentId, cancellationToken).ConfigureAwait(false);
+
+        return DeleteFailure(connectorId, await OracleHttp.DeleteConnectorAsync(ConnectorUri(instance, connectorId), token, _transcript, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>The Dataverse address of one custom connector, refusing an id that is not a GUID.</summary>
+    public static Uri ConnectorUri(Uri instance, string connectorId) => Guid.TryParse(connectorId, out var id) ? new Uri(instance, $"/api/data/v9.2/connectors({id:D})") : throw new E2EException($"'{connectorId}' is not a custom connector id.");
+
+    /// <summary>Why deleting a custom connector failed, or null when it was deleted or was already gone.</summary>
+    public static string? DeleteFailure(string connectorId, OracleResponse response) => response.Ok || response.NotFound ? null : $"Dataverse refused to delete custom connector {connectorId}: {(int)response.Status} {Truncate(response.Body)}";
+
     private async Task<IReadOnlyList<DataverseWorkflow>> WorkflowsWhereAsync(string environmentId, string filter, CancellationToken cancellationToken)
     {
         var response = await GetAsync(
@@ -325,12 +354,16 @@ public sealed class DataverseProbe
 
     private async Task<OracleResponse> GetAsync(string environmentId, string relative, CancellationToken cancellationToken)
     {
-        var instance = await InstanceAsync(environmentId, cancellationToken).ConfigureAwait(false);
-        var token = await _tokens.TokenAsync(instance.GetLeftPart(UriPartial.Authority), cancellationToken).ConfigureAwait(false);
+        var (instance, token) = await ConnectAsync(environmentId, cancellationToken).ConfigureAwait(false);
 
-        return await OracleHttp
-            .GetAsync(new Uri(instance, "/api/data/v9.2/" + relative), token, _transcript, cancellationToken)
-            .ConfigureAwait(false);
+        return await OracleHttp.GetAsync(new Uri(instance, "/api/data/v9.2/" + relative), token, _transcript, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(Uri Instance, string Token)> ConnectAsync(string environmentId, CancellationToken cancellationToken)
+    {
+        var instance = await InstanceAsync(environmentId, cancellationToken).ConfigureAwait(false);
+
+        return (instance, await _tokens.TokenAsync(instance.GetLeftPart(UriPartial.Authority), cancellationToken).ConfigureAwait(false));
     }
 
     private static DataverseWorkflow ReadWorkflow(JsonElement row) => new()

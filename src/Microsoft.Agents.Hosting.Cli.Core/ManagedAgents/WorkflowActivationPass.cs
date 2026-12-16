@@ -1,4 +1,5 @@
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 
@@ -54,7 +55,7 @@ public sealed class WorkflowActivationPass
     public async Task<WorkflowActivationOutcome> RunAsync(CopilotEnvironmentContext environment, string workspaceDirectory, bool workspaceStandsForEnvironment, bool recordsWorkflowStates, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(environment);
-        environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
+        environment = await _principals.BindActorAsync(environment, cancellationToken).ConfigureAwait(false);
         var workflowStates = recordsWorkflowStates ? _workflowStates : null;
         IReadOnlyList<string> confirmedActivated = [];
 
@@ -119,10 +120,13 @@ public sealed class WorkflowActivationPass
     /// <returns>How many references were bound, and the ones left for the operator.</returns>
     private async Task<(int Bound, IReadOnlyList<ConnectionPlanItem> Unresolved)> BindUnambiguousAsync(CopilotEnvironmentContext environment, string workspaceDirectory, CopilotConnectionSnapshot snapshot, CancellationToken cancellationToken)
     {
-        var principal = await _principals.ResolveUsernameAsync(environment, cancellationToken).ConfigureAwait(false);
+        var isUser = environment.Context?.Profile.PrincipalType == AuthPrincipalType.User;
+        var principal = isUser
+            ? await _principals.ResolveUsernameAsync(environment, cancellationToken).ConfigureAwait(false)
+            : null;
         var plan = snapshot.References.Select(view => ConnectionReadinessPlanner.Plan(view, principal)).ToArray();
         var bindings = plan
-            .Where(item => item.State == ConnectionReadinessPlanner.Bound)
+            .Where(item => isUser && item.State == ConnectionReadinessPlanner.Bound)
             .Select(item => new CopilotConnectionBinding { LogicalName = item.View.LogicalName, ConnectionId = item.ConnectionId! })
             .ToArray();
 

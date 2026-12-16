@@ -132,7 +132,7 @@ public class UnifiedDeploymentCommandTests
         var (exitCode, stdout, _) = Run(new FakeOperations(), "deployment", "--help");
 
         Assert.Equal(ExitCodes.Success, exitCode);
-        foreach (var verb in new[] { "create", "list", "show", "update", "delete" })
+        foreach (var verb in new[] { "create", "list", "show", "update", "delete", "available-models" })
         {
             Assert.Contains(verb, stdout, StringComparison.Ordinal);
         }
@@ -144,7 +144,7 @@ public class UnifiedDeploymentCommandTests
         var (exitCode, _, stderr) = Run(new FakeOperations(), "deployment");
 
         Assert.Equal(ExitCodes.Usage, exitCode);
-        Assert.Contains("Valid subgroups: connection, channel, oauth. Valid commands: create, list, show, update, delete.", stderr, StringComparison.Ordinal);
+        Assert.Contains("Valid subgroups: connection, channel, oauth. Valid commands: create, list, show, update, delete, available-models.", stderr, StringComparison.Ordinal);
     }
 
     [Fact]

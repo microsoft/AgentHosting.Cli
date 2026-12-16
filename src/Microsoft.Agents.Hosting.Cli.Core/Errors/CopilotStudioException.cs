@@ -138,10 +138,10 @@ public sealed class CopilotStudioException : AgentHostingException
     /// <returns>The typed failure.</returns>
     public static CopilotStudioException EnvironmentMissingInstanceUrl(string environmentId) => new(
         ErrorCodes.CopilotStudio.EnvironmentMissingInstanceUrl,
-        $"Environment '{environmentId}' has no linked Dataverse organization url.",
+        $"Environment '{environmentId}' has no usable recorded Dataverse organization url.",
         ExitCodes.Usage,
         CopilotErrorKinds.EnvironmentMissingInstanceUrl,
-        $"Re-run 'msagent env select {environmentId}'. If the environment has no Dataverse organization, Copilot Studio commands cannot target it.");
+        "Use an existing connected workspace, matching deployment, or profile with this environment's Dataverse URL. Service-principal authentication cannot discover missing coordinates; refresh them with a user profile. Environments without Dataverse cannot be targeted by Copilot Studio commands.");
 
     /// <summary>The environment advertises no Copilot Studio control-plane endpoint to reach.</summary>
     /// <param name="environmentId">The environment that was resolved.</param>

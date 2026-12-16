@@ -12,23 +12,27 @@ namespace Microsoft.Agents.Hosting.Cli.Hosting;
 public sealed class LiveTestCommandHandler(
     LiveTestTargetResolver resolver,
     MsalLiveTestTokenProvider tokens,
-    ITokenProvider tokenProvider,
     HttpDiagnostics? httpDiagnostics = null) : ICommandHandler<LiveTestRequest, ILiveTestStreamingResult>
 {
-    public Task<ILiveTestStreamingResult> HandleAsync(LiveTestRequest request, CancellationToken cancellationToken) =>
-        Task.FromResult<ILiveTestStreamingResult>(
+    public Task<ILiveTestStreamingResult> HandleAsync(LiveTestRequest request, CancellationToken cancellationToken)
+    {
+        MsalLiveTestTokenProvider? captured = null;
+        return Task.FromResult<ILiveTestStreamingResult>(
             new LiveTestExecution(request,
                 resolver.Resolve,
-                (target, nonInteractive, token) =>
-                    tokens.AcquireDelegatedTokenAsync(target.TenantId, nonInteractive, token),
-                // The preflight may consent interactively; SDK callbacks use the shared silent provider.
+                async (target, nonInteractive, token) =>
+                {
+                    captured ??= await tokens.CaptureAsync(token).ConfigureAwait(false);
+                    return await captured.AcquireTokenAsync(target.TenantId, nonInteractive, token).ConfigureAwait(false);
+                },
                 (target, _, token) => new McsLiveTestSession(
                     new McsLiveTestTarget(
                         target.EnvironmentId,
                         target.TenantId,
-                        target.SchemaName),
-                    tokenProvider,
+                        target.SchemaName) { PrincipalType = (captured ?? throw new InvalidOperationException("Live-test authentication was not captured.")).PrincipalType },
+                    captured,
                     transport: null,
                     cancellationToken: token,
                     httpDiagnostics: httpDiagnostics ?? HttpDiagnostics.Disabled)));
+    }
 }

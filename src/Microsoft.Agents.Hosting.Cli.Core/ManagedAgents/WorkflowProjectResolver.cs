@@ -42,6 +42,9 @@ public sealed class WorkflowProjectResolver
     internal void ObserveDeployment(DeploymentTelemetryObservation observation) =>
         _resolver.ObserveDeployment(observation);
 
+    internal Task<CopilotEnvironmentContext> VerifyForWriteAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken) =>
+        _environments.VerifyForWriteAsync(environment, cancellationToken);
+
     /// <summary>Resolves a workflow record and the files it names.</summary>
     /// <param name="project">The project directory, or <see langword="null"/> for the enclosing project.</param>
     /// <param name="agentId">The record to resolve. Wins over the name.</param>
@@ -72,7 +75,8 @@ public sealed class WorkflowProjectResolver
         var projectDirectory = ResolveProjectDirectory(project);
         var (owner, deployment) = _resolver.ResolveAgentDeployment(projectDirectory, agentId, agentName, deploymentId, deploymentName, requireExplicitDeployment);
         var agent = ManagedAgentResolver.RequireMcsWorkflow(owner, verb);
-        var environment = await _environments.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
+        var environment = await _environments.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment),
+            McsDeploymentFields.Coordinates(deployment), cancellationToken).ConfigureAwait(false);
         _resolver.ObserveMcsWorkflowTarget(ManagedAgentResolver.RequireWorkflowId(agent).ToString(), environment.EnvironmentId);
 
         return (Target(projectDirectory, agent, requireLocalFiles), deployment, environment);

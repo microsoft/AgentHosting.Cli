@@ -257,8 +257,11 @@ internal sealed class FakeWorkflowStorePort : IWorkflowStorePort
 
     public List<string> DeletedIn { get; } = [];
 
+    public List<CopilotEnvironmentContext> DeletedEnvironments { get; } = [];
+
     public Task<bool> DeleteAsync(CopilotEnvironmentContext environment, Guid workflowId, CancellationToken cancellationToken)
     {
+        DeletedEnvironments.Add(environment);
         if (!Cloud.TryGetValue(workflowId, out var document))
         {
             Calls.Add($"delete-absent:{workflowId}");
@@ -280,10 +283,13 @@ internal sealed class FakeWorkflowStorePort : IWorkflowStorePort
 
     public List<(string EnvironmentId, Guid WorkflowId)> AgentUseReads { get; } = [];
 
+    public List<CopilotEnvironmentContext> AgentUseEnvironments { get; } = [];
+
     public Exception? AgentUseThrows { get; set; }
 
     public Task<string> GetAgentUseWarningAsync(CopilotEnvironmentContext environment, Guid workflowId, CancellationToken cancellationToken)
     {
+        AgentUseEnvironments.Add(environment);
         AgentUseReads.Add((environment.EnvironmentId, workflowId));
 
         return AgentUseThrows is not null ? Task.FromException<string>(AgentUseThrows) : Task.FromResult(AgentUseWarnings.GetValueOrDefault(workflowId, string.Empty));

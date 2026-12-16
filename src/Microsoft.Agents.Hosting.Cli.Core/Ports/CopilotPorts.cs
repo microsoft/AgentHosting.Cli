@@ -2,11 +2,22 @@ using Microsoft.Agents.Hosting.Cli.Core.Operations;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.Ports;
 
+/// <summary>Confirms that an organization's remote identity matches a captured destination.</summary>
+public interface ICopilotEnvironmentIdentityPort
+{
+    /// <summary>Rejects missing, inaccessible, or conflicting organization identity.</summary>
+    Task VerifyAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// The environment coordinates a Copilot Studio operation runs against. Carries no token material.
 /// </summary>
 public sealed record CopilotEnvironmentContext
 {
+    /// <summary>Operation-local proof that the Dataverse organization belongs to the target environment.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DataverseIdentityVerified { get; init; }
+
     /// <summary>Explicit profile and cloud/ring snapshot for downstream resource adapters.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public EnvironmentResolutionContext? Context { get; init; }
@@ -141,6 +152,9 @@ public sealed record CopilotPushOutcome
     /// <summary>How many workflows the service was asked to store that <see cref="Changes"/> does not already report.</summary>
     public int AuxiliaryChangeCount { get; init; }
 
+    /// <summary>How many items the service stored, components and everything else such as custom connectors, AI prompts, workflows, connection references and the agent's settings, each counted once, or null when the port doesn't report it.</summary>
+    public int? PushedItemCount { get; init; }
+
     /// <summary>
     /// The knowledge and attachment files the service was sent, by file name.
     ///
@@ -155,6 +169,9 @@ public sealed record CopilotPushOutcome
 
     /// <summary>Resources the service declined, described for the operator.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>Why each custom connector the push sent did not reach the environment.</summary>
+    public IReadOnlyList<CopilotConnectorFailure> ConnectorFailures { get; init; } = [];
 }
 
 /// <summary>Input for scaffolding a local workspace.</summary>
@@ -237,6 +254,15 @@ public interface ICopilotWorkspacePort
     /// <param name="cancellationToken">Cancels the push.</param>
     /// <returns>The changes that were uploaded, and anything the service declined.</returns>
     Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, CancellationToken cancellationToken);
+
+    /// <summary>Uploads local changes to the connected agent, replacing custom connectors the target environment already holds only when allowed.</summary>
+    /// <param name="workspace">The workspace to push.</param>
+    /// <param name="overwrite">Whether to re-image the cloud baseline and push again when the service reports the agent changed underneath.</param>
+    /// <param name="overwriteSharedEnvironmentVariables">Whether the push may replace the values of shared environment variables the target environment already holds.</param>
+    /// <param name="overwriteCustomConnectors">Whether the push may replace custom connectors the target environment already holds.</param>
+    /// <param name="cancellationToken">Cancels the push.</param>
+    /// <returns>The changes that were uploaded, and anything the service declined.</returns>
+    Task<CopilotPushOutcome> PushAsync(CopilotWorkspaceInfo workspace, bool overwrite, bool overwriteSharedEnvironmentVariables, bool overwriteCustomConnectors, CancellationToken cancellationToken) => overwriteCustomConnectors == overwrite ? PushAsync(workspace, overwrite, overwriteSharedEnvironmentVariables, cancellationToken) : Task.FromException<CopilotPushOutcome>(new NotSupportedException("This workspace port replaces custom connectors only together with other cloud changes, so it can't honor a separate custom connector overwrite setting."));
 
     /// <summary>Starts holding every workspace write Sync makes in memory, until the overlay is disposed.</summary>
     /// <returns>The overlay, which ends when it is disposed.</returns>
@@ -350,6 +376,9 @@ public sealed record CopilotAttachCommand
 
     /// <summary>Whether the attach may go ahead when the workspace would replace the values of shared environment variables the target environment already holds.</summary>
     public bool OverwriteSharedEnvironmentVariables { get; init; }
+
+    /// <summary>Whether the attach may replace custom connectors the target environment already holds.</summary>
+    public bool OverwriteCustomConnectors { get; init; }
 }
 
 /// <summary>The agent an attach created or adopted.</summary>
@@ -367,7 +396,7 @@ public sealed record CopilotAttachOutcome
     /// <summary>Whether the workspace was rebound from another environment.</summary>
     public bool Retargeted { get; init; }
 
-    /// <summary>Resources the attach did not leave running, which block a publish.</summary>
+    /// <summary>Workflows and prompts the attach did not leave running, which block a publish; custom connectors are reported by the push that follows.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
     /// <summary>Advisories worth reporting that do not block a publish.</summary>

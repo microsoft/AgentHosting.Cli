@@ -234,6 +234,17 @@ public sealed class StandardErrorSyncProgressTests
     }
 
     [Fact]
+    public void Report_WhenNotVerbose_StillWritesTheReadOnlyComponentsSummary()
+    {
+        const string summary = "Read-only components: 2 can't be edited in this tool; edit them in Copilot Studio.";
+        var standardError = new StringWriter();
+
+        new StandardErrorSyncProgress(standardError, verbose: false).Report(summary);
+
+        Assert.Equal(summary + Environment.NewLine, standardError.ToString());
+    }
+
+    [Fact]
     public void ANullWriterIsRefused()
     {
         Assert.Throws<ArgumentNullException>(() => new StandardErrorSyncProgress(null!));

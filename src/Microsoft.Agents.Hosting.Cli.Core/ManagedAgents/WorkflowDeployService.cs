@@ -64,14 +64,15 @@ public sealed class WorkflowDeployService
         var (target, deployment, environment) = await _resolver.ResolveDeploymentAsync(request.Project, request.AgentId, request.AgentName, request.DeploymentId, request.DeploymentName, "msagent agent deploy", cancellationToken, requireExplicitDeployment: true).ConfigureAwait(false);
         var stage = deployment.RequireStage();
         _resolver.ObserveDeployment(new() { DeploymentType = stage });
-        environment = await _principals.BindUserAsync(environment, cancellationToken).ConfigureAwait(false);
-        var deployedBy = await _principals.ResolveAsync(environment, cancellationToken).ConfigureAwait(false);
+        environment = await _principals.BindActorAsync(environment, cancellationToken).ConfigureAwait(false);
+        var deployedBy = await _principals.ResolveActorAsync(environment, cancellationToken).ConfigureAwait(false);
 
         if (!request.Overwrite && stage == DeploymentStages.Dev)
         {
             await _workflows.RequireNoUnpulledChangesAsync(environment, target.WorkspaceRoot, cancellationToken).ConfigureAwait(false);
         }
 
+        environment = await _resolver.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
         _workflowStates.Invalidate(target.WorkspaceRoot, environment.EnvironmentId);
 
         var upserted = await _workflows.UpsertAsync(environment, target.WorkspaceRoot, cancellationToken).ConfigureAwait(false);
@@ -134,6 +135,7 @@ public sealed class WorkflowDeployService
             PublishedOn = observedState == WorkflowStateProjection.Activated ? deployedOn : null,
             UnboundConnectionCount = reportedByActivation ? activation.UnboundConnectionCount : upserted.UnboundConnectionReferences.Count,
             PushedComponentCount = 1,
+            PushedItemCount = 1 + upserted.CreatedConnectionReferences.Count,
             DeployedOn = deployedOn,
             Warnings = [.. DeclaredConnectionReferenceWarnings(upserted.CreatedConnectionReferences), .. PushWarnings(upserted, running), .. activation.Warnings, .. (reportedByActivation ? [] : UnboundConnectionReferenceWarnings(upserted))],
         };

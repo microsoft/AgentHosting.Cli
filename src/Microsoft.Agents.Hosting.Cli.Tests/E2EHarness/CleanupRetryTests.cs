@@ -13,6 +13,13 @@ public sealed class CleanupRetryTests : IDisposable
     private const string ForeignWorkflowId = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
     private const string AnotherAgentRow = """{"mcsAgentId":"another-id","schemaName":"another_schema"}""";
     private const string ClonedWorkflowRecord = """{"agentId":"rec-1","displayName":"ahe2e flow","agentType":"MCSWorkflow","tenantId":"tenant-1","environmentId":"env-1","projectDirectory":"","configPath":"","createdFrom":"clone","deploymentName":"dev"}""";
+    private const string FirstFixtureConnectorId = "1c1c1c1c-0000-4000-8000-000000000001";
+    private const string SecondFixtureConnectorId = "2c2c2c2c-0000-4000-8000-000000000002";
+    private const string ThirdFixtureConnectorId = "3c3c3c3c-0000-4000-8000-000000000003";
+    private const string FixtureConnectorTestEnvironmentId = "env-2";
+    private const string FixtureSchemaName = "ahe2e_MCSClasfCls1234";
+    private const string DeletedAgentId = "44444444-4444-4444-4444-444444444444";
+    private const string SurvivingAgentListing = """{"agents":[{"mcsAgentId":"33333333-3333-3333-3333-333333333333","schemaName":"cr1_agent"}],"truncated":false}""";
 
     private readonly string _runDirectory = Path.Combine(Path.GetTempPath(), "msagent-cleanup-" + Guid.NewGuid().ToString("N"));
 
@@ -57,13 +64,13 @@ public sealed class CleanupRetryTests : IDisposable
 
     private MsagentCli Msagent(FakeMsagent fake, Transcript transcript) => new(fake.ExecutablePath, transcript, Path.Combine(_runDirectory, "dumps"));
 
-    private Cleanup CleanupDriving(FakeMsagent fake)
+    private Cleanup CleanupDriving(FakeMsagent fake, ICustomConnectorDeleter? connectors = null)
     {
         var transcript = new Transcript(_runDirectory);
         var msagent = Msagent(fake, transcript);
         var azure = new AzureCli(transcript);
 
-        return new Cleanup(msagent, azure, new CloudProbe(msagent, azure), transcript);
+        return new Cleanup(msagent, azure, new CloudProbe(msagent, azure), transcript, connectors ?? new RecordingConnectorDeleter());
     }
 
     [Theory]
@@ -237,6 +244,98 @@ public sealed class CleanupRetryTests : IDisposable
     }
 
     [Fact]
+    public async Task FixtureConnectorsAreDeletedByIdInTheirOwnEnvironmentWithoutAnyAgentCommand()
+    {
+        var ledger = NewLedger();
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, FixtureSchemaName, "MA-22");
+        ledger.RecordFixtureConnector(ThirdFixtureConnectorId, FixtureConnectorTestEnvironmentId, FixtureSchemaName, "MA-40");
+        ledger.RecordFixtureConnector(SecondFixtureConnectorId, CopyEnvironmentId, "ahe2e_other", "MA-34");
+        var fake = new FakeMsagent(Path.Combine(_runDirectory, "msagent"), $$"""{"agents":[{"mcsAgentId":"another-id","schemaName":"{{FixtureSchemaName}}"}],"truncated":false}""");
+        var connectors = new RecordingConnectorDeleter();
+
+        var orphans = await CleanupDriving(fake, connectors).RunAsync(ledger);
+
+        Assert.Empty(orphans);
+        Assert.All(ledger.Entries, entry => Assert.Equal(ResourceState.Deleted, entry.State));
+        Assert.Equal([(CopyEnvironmentId, SecondFixtureConnectorId), (FixtureConnectorTestEnvironmentId, ThirdFixtureConnectorId), (CopyEnvironmentId, FirstFixtureConnectorId)], connectors.Requests);
+        Assert.Empty(fake.Invocations);
+    }
+
+    [Fact]
+    public async Task AFixtureConnectorWhoseAgentWasNotDeletedIsKeptAndNoDeleteIsSentForIt()
+    {
+        var ledger = LedgerHoldingAnAgentWhoseProjectIsGone(ResourceKind.McsAgent);
+        ledger.RecordMcsAgent(DeletedAgentId, CopyEnvironmentId, "cr2_agent", Path.Combine(_runDirectory, "gone"), "dev", "MA-02");
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "cr1_agent", "MA-01");
+        ledger.RecordFixtureConnector(SecondFixtureConnectorId, CopyEnvironmentId, "cr2_agent", "MA-02");
+        var connectors = new RecordingConnectorDeleter();
+
+        var orphans = await CleanupDriving(new FakeMsagent(Path.Combine(_runDirectory, "msagent"), SurvivingAgentListing), connectors).RunAsync(ledger);
+
+        Assert.Equal([(CopyEnvironmentId, SecondFixtureConnectorId)], connectors.Requests);
+        Assert.Equal(ResourceState.Deleted, ledger.Entries.Single(entry => entry.Id == DeletedAgentId).State);
+        var kept = Assert.Single(orphans, orphan => orphan.Kind == ResourceKind.McsFixtureConnector);
+        Assert.Equal(FirstFixtureConnectorId, kept.Cleanup.ConnectorId);
+        Assert.Equal("kept for a later cleanup: fixture agent cr1_agent was not deleted and may still use it", kept.Failure);
+    }
+
+    [Fact]
+    public async Task AKeptFixtureConnectorIsDeletedByTheCleanupRetryThatDeletesItsAgent()
+    {
+        var ledger = LedgerHoldingAnAgentWhoseProjectIsGone(ResourceKind.McsAgent);
+        var connector = ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, "cr1_agent", "MA-01");
+        var connectors = new RecordingConnectorDeleter();
+        var cleanup = CleanupDriving(ScriptedMsagent((SurvivingAgentListing, 0), ($$"""{"agents":[{{AnotherAgentRow}}],"truncated":false}""", 0)), connectors);
+
+        await cleanup.RunAsync(ledger);
+
+        Assert.Equal(ResourceState.Orphaned, ledger.Entries.Single(entry => entry.Id == connector.Id).State);
+        Assert.Empty(connectors.Requests);
+
+        HarnessCommands.ReopenForCleanup(ledger);
+        var orphans = await cleanup.RunAsync(ledger);
+
+        Assert.Empty(orphans);
+        Assert.Equal([(CopyEnvironmentId, FirstFixtureConnectorId)], connectors.Requests);
+    }
+
+    [Theory]
+    [InlineData("Dataverse refused to delete custom connector 1c1c1c1c-0000-4000-8000-000000000001: 409 the connector is in use", null)]
+    [InlineData(null, "az was not found, so the harness has no token for Dataverse or the Power Platform.")]
+    public async Task AFixtureConnectorTheEnvironmentWillNotDeleteIsOrphanedWithTheReason(string? failure, string? thrown)
+    {
+        var ledger = NewLedger();
+        ledger.RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, FixtureSchemaName, "MA-22");
+
+        var orphan = Assert.Single(await CleanupDriving(new FakeMsagent(Path.Combine(_runDirectory, "msagent"), "{}"), new RecordingConnectorDeleter(failure, thrown)).RunAsync(ledger));
+
+        Assert.Equal(failure ?? thrown, orphan.Failure);
+    }
+
+    [Theory]
+    [InlineData("", CopyEnvironmentId)]
+    [InlineData(FirstFixtureConnectorId, "")]
+    public async Task AFixtureConnectorEntryWithoutAConnectorOrEnvironmentIsOrphanedAndNothingIsDeleted(string connectorId, string environmentId)
+    {
+        var ledger = NewLedger();
+        ledger.RecordFixtureConnector(connectorId, environmentId, FixtureSchemaName, "MA-22");
+        var connectors = new RecordingConnectorDeleter();
+
+        var orphan = Assert.Single(await CleanupDriving(new FakeMsagent(Path.Combine(_runDirectory, "msagent"), "{}"), connectors).RunAsync(ledger));
+
+        Assert.Equal("the ledger entry has no environment or connector id", orphan.Failure);
+        Assert.Empty(connectors.Requests);
+    }
+
+    [Fact]
+    public void AnOrphanedFixtureConnectorNamesItsAgentAndWhereToDeleteItByHand()
+    {
+        var command = Cleanup.ManualCommand(NewLedger().RecordFixtureConnector(FirstFixtureConnectorId, CopyEnvironmentId, FixtureSchemaName, "MA-22"));
+
+        Assert.Contains($"once agent {FixtureSchemaName} is gone", command, StringComparison.Ordinal);
+        Assert.Contains($"delete custom connector {FirstFixtureConnectorId} from environment {CopyEnvironmentId}", command, StringComparison.Ordinal);
+    }
+    [Fact]
     public async Task AnAmsAgentIsDeletedOnceItsDeployDrainsAndIsConfirmedGoneThroughTheEndpointsItWasCreatedWith()
     {
         var ledger = AmsLedger(resolved: true);
@@ -389,6 +488,18 @@ public sealed class CleanupRetryTests : IDisposable
         var msagent = Msagent(fake, transcript);
         var azure = new AzureCli(transcript);
 
-        return new Cleanup(msagent, azure, new CloudProbe(msagent, azure), transcript, amsTiming: new AmsCleanupTiming(TimeSpan.Zero, drainLimit));
+        return new Cleanup(msagent, azure, new CloudProbe(msagent, azure), transcript, new RecordingConnectorDeleter(), amsTiming: new AmsCleanupTiming(TimeSpan.Zero, drainLimit));
+    }
+
+    private sealed class RecordingConnectorDeleter(string? failure = null, string? thrown = null) : ICustomConnectorDeleter
+    {
+        public List<(string EnvironmentId, string ConnectorId)> Requests { get; } = [];
+
+        public Task<string?> DeleteConnectorAsync(string environmentId, string connectorId, CancellationToken cancellationToken)
+        {
+            Requests.Add((environmentId, connectorId));
+
+            return thrown is null ? Task.FromResult(failure) : throw new E2EException(thrown);
+        }
     }
 }

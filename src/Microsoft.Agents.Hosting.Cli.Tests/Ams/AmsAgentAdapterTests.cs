@@ -92,7 +92,7 @@ public sealed class AmsAgentAdapterTests
     }
 
     [Fact]
-    public async Task CascadeDelete_PostsTheDeleteOnTheControlPlaneAndReadsOnlyWhatWasRemoved()
+    public async Task CascadeDelete_PostsTheDeleteOnTheControlPlaneAndReadsWhatWasRemovedAndWhatAmsKeeps()
     {
         var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, $$"""
             {
@@ -117,18 +117,22 @@ public sealed class AmsAgentAdapterTests
             [new AgentAmsRemovedDeployment { DeploymentId = Deployment, DeploymentName = "dev", EnvironmentId = Target, DeploymentType = "Dev", BotName = "ams-bot-1", BotDeleted = true }, new AgentAmsRemovedDeployment { DeploymentId = Revision, DeploymentName = "test", EnvironmentId = Target, DeploymentType = "Test", BotDeleted = false }],
             result.Deployments);
         Assert.Equal([new AgentAmsRemovedDeployment { DeploymentId = Commit, DeploymentName = "old", EnvironmentId = Target, BotName = "ams-old", BotDeleted = true }], result.KeptBots);
+        Assert.Equal([new AgentAmsKeptResource { DeploymentId = Deployment, EnvironmentId = Target }], result.RuntimeCopiesKept);
+        Assert.Equal([new AgentAmsKeptResource { DeploymentId = Deployment, ManagedIdentityId = "mi-1" }], result.PpmiRegistrationsKept);
     }
 
     [Fact]
-    public async Task CascadeDelete_KeptListsInAnyShape_DoNotFailTheDelete()
+    public async Task CascadeDelete_KeptListsAbsentOrNull_ReadAsNothingKept()
     {
-        var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, $$"""{ "agentId": "{{Agent}}", "runtimeCopiesKept": {}, "ppmiRegistrationsKept": "pending" }"""));
+        var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, $$"""{ "agentId": "{{Agent}}", "runtimeCopiesKept": null }"""));
 
         var result = await Adapter(handler, AgentOperationTokens()).CascadeDeleteAsync(new AmsAgentCascadeDeleteTransportRequest { ServiceTarget = ControlPlane(), AgentId = Agent, ETag = EntityTag }, default);
 
         Assert.Equal(Agent, result.AgentId);
         Assert.Empty(result.Deployments);
         Assert.Empty(result.KeptBots);
+        Assert.Empty(result.RuntimeCopiesKept);
+        Assert.Empty(result.PpmiRegistrationsKept);
     }
 
     [Fact]
@@ -233,6 +237,10 @@ public sealed class AmsAgentAdapterTests
     [InlineData("packages", """{"value":[{"packageRevisionId":"p","sizeInBytes":"big"}]}""")]
     [InlineData("cascadeDelete", "{}")]
     [InlineData("cascadeDelete", """{"agentId":"a","deployments":[{}]}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","runtimeCopiesKept":{}}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","runtimeCopiesKept":[{"deploymentId":"d"},{"environmentId":"private-response-detail"}]}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","ppmiRegistrationsKept":"private-response-detail"}""")]
+    [InlineData("cascadeDelete", """{"agentId":"a","ppmiRegistrationsKept":[{"deploymentId":"d"},"private-response-detail"]}""")]
     public async Task MalformedSuccess_IsRejectedWithoutServiceDetail(string operation, string body)
     {
         var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body));

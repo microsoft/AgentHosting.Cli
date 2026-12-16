@@ -11,6 +11,14 @@ Once you are ready with your agent definition from your local machine, you are r
 | `agent deploy --publish` | Uploads and publishes the agent after blocking content/workflow issues are resolved. |
 | `test ask` / `test playground` | Invokes the published agent through live service APIs. |
 
+For existing application/SP profiles, follow the [SP support matrix](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support).
+Minimal slot setup and MCS/workflow deploy/publish reuse an existing matching environment ID and
+Dataverse URL from workspace, deployment, or owned profile coordinates; SP cannot discover missing
+URLs. Missing metadata requires supported setup with an authorized user profile, not SP `env list`
+or hand-editing `.mcs`. Promotion cannot reuse dev's URL for a different target.
+Unverified ID/URL mappings are checked against Dataverse environment/tenant identity before writes,
+once per captured target/invocation. Deployment update remains a local rename, not coordinate repair.
+
 ## 1. Create a deployment slot (first time only)
 
 Your local agent is only a definition on your machine. A deployment is the named target (for example `develop`) that tells the CLI which Copilot Studio environment and agent to send that definition to, and it keeps track of what has been deployed there. This is why a deployment must exist before you can deploy, and it lets you deploy the same local agent to more than one target.
@@ -78,6 +86,12 @@ or remove connection references for the dev deployment, then deploy again. Revie
 diagnostics and verify the target before adding `--publish`. Deploy uploads the
 current local files, not a Git commit selected through `--commit-id`. Only one
 deployment record per agent/environment is allowed.
+
+The connection selection/consent instructions use a user profile. SP deployments preserve
+pre-bound workflow references without selecting user-owned connections or opening consent.
+Catalog denial, unbound references, or refused activation remain warnings/blockers or partial
+deployment; blocked publication is not success. Deploy/publish keeps the same captured identity
+and target. Evaluations and Playground are not SP alternatives for verification.
 
 To move the workspace to the deployment's environment instead, as earlier builds
 did, add `--retarget` (`-rt`). The next deploy to the dev deployment moves the

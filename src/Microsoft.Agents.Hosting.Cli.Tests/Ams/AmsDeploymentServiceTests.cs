@@ -56,6 +56,11 @@ public sealed class AmsDeploymentServiceTests
     [InlineData("type", "staging", "--deployment-type must be dev, test, or prod.")]
     [InlineData("type", null, "--deployment-type is required for `msagent deployment create`.")]
     [InlineData("entra", "not-a-guid", "--entra-id must be a non-empty GUID.")]
+    [InlineData("entra", null, "--entra-id is required for `msagent deployment create`.")]
+    [InlineData("blueprintEntra", " ", "--entra-id is required for `msagent deployment create`.")]
+    [InlineData("defaultEntra", Entra, "--entra-id cannot be used with --entra-id-type default: AMS creates the Default identity at the first `msagent agent deploy`. Remove --entra-id.")]
+    [InlineData("defaultEntra", " ", "--entra-id cannot be used with --entra-id-type default: AMS creates the Default identity at the first `msagent agent deploy`. Remove --entra-id.")]
+    [InlineData("defaultEntra", "", "--entra-id cannot be used with --entra-id-type default: AMS creates the Default identity at the first `msagent agent deploy`. Remove --entra-id.")]
     [InlineData("entraType", "managed", "--entra-id-type must be app-reg, blueprint, or default.")]
     [InlineData("target", null, "--target-environment-id is required for `msagent deployment create`.")]
     [InlineData("endpointForTest", TunnelEndpoint, "--endpoint-url is supported only for Dev deployments; a Test deployment always runs a package.")]
@@ -71,6 +76,8 @@ public sealed class AmsDeploymentServiceTests
             "name" => CreateRequest() with { DeploymentName = value == "x" ? new string('x', AgentDeploymentAmsCreateRequest.DeploymentNameMaxLength + 1) : value },
             "type" => CreateRequest() with { DeploymentType = value },
             "entra" => CreateRequest() with { EntraId = value },
+            "blueprintEntra" => CreateRequest() with { EntraIdType = "blueprint", EntraId = value },
+            "defaultEntra" => CreateRequest() with { EntraIdType = "default", EntraId = value },
             "entraType" => CreateRequest() with { EntraIdType = value },
             "target" => CreateRequest() with { TargetEnvironmentId = value },
             "endpointForTest" => CreateRequest() with { DeploymentType = "test", EndpointUrl = value },
@@ -140,6 +147,41 @@ public sealed class AmsDeploymentServiceTests
         Assert.Contains(field, exception.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("default")]
+    [InlineData(" DEFAULT ")]
+    public async Task Create_ADefaultIdentity_SendsNoApplicationIdAndShowsThatAmsCreatesItAtTheFirstDeploy(string entraIdType)
+    {
+        var deployments = new FakeAmsDeploymentTransport { OnCreate = Created };
+
+        var result = await Service(new FakeAmsAgentTransport { Agents = [CodeAgent()] }, deployments).CreateAsync(CreateRequest() with { EntraIdType = entraIdType, EntraId = null }, default);
+
+        var sent = Assert.IsType<AmsDeploymentCreateTransportRequest>(Assert.Single(deployments.Requests));
+        Assert.Equal(((string?)null, "Default"), (sent.EntraId, sent.EntraIdType));
+        Assert.Equal(((string?)null, "Default"), (result.Deployment.EntraId, result.Deployment.EntraIdType));
+        Assert.Contains("  Entra identity: none yet (Default); AMS creates it at the first `msagent agent deploy`", result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Create_RepeatedForADefaultIdentityAfterItsFirstDeploy_AcceptsTheIdentityAmsCreated()
+    {
+        var result = await Service(new FakeAmsAgentTransport { Agents = [CodeAgent()] }, new FakeAmsDeploymentTransport { OnCreate = request => DefaultIdentityRecord(AmsDeploymentResult.DeployedState) with { TargetEnvironmentId = request.TargetEnvironmentId, DeploymentName = request.DeploymentName, DeploymentType = request.DeploymentType } }).CreateAsync(CreateRequest() with { EntraIdType = "default", EntraId = null }, default);
+
+        Assert.Equal((DefaultEntra, ManagedIdentity), (result.Deployment.EntraId, result.Deployment.ManagedIdentityId));
+        Assert.Contains($"  Entra identity: {DefaultEntra} (Default)", result.ToTextLines());
+    }
+
+    [Theory]
+    [InlineData("default", null, Entra, "AppReg", "'entraAppIdType'")]
+    [InlineData("blueprint", Entra, OtherAgent, "Blueprint", "'entraAppId'")]
+    public async Task Create_AnAnswerForAnotherIdentity_IsAMismatch(string entraIdType, string? entraId, string answeredEntraId, string answeredEntraIdType, string field)
+    {
+        var exception = await Assert.ThrowsAsync<AgentDeployException>(() => Service(new FakeAmsAgentTransport { Agents = [CodeAgent()] }, new FakeAmsDeploymentTransport { OnCreate = request => Created(request) with { EntraId = answeredEntraId, EntraIdType = answeredEntraIdType } }).CreateAsync(CreateRequest() with { EntraIdType = entraIdType, EntraId = entraId }, default));
+
+        Assert.Equal("ams-response-identity-mismatch", exception.ErrorKind);
+        Assert.Contains(field, exception.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task List_ShowsEachDeploymentsStateKindBotAndPendingEndpointWithTheKeptBots()
     {
@@ -198,6 +240,28 @@ public sealed class AmsDeploymentServiceTests
         Assert.Equal(AgentDeploymentAmsResult.ReadStatus, result.Status);
         Assert.Equal($"Deployment dev-proof ({Deployment})", result.ToTextLines()[0]);
         Assert.Contains("  Azure Bot Service: ams-bot-1, app " + Entra, result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Show_ADeploymentWithAStoredCredential_PrintsItWithTheCommandThatAddsIt()
+    {
+        var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() }] };
+
+        var result = await Service(new FakeAmsAgentTransport(), deployments).ShowAsync(new AgentDeploymentAmsShowRequest { AgentId = Agent, DeploymentId = Deployment }, default);
+
+        Assert.Equivalent(FederatedCredential(), result.Deployment.FederatedIdentityCredential, strict: true);
+        Assert.Equal([$"Deployment dev-proof ({Deployment})", .. result.Deployment.DetailLines(), .. FederatedCredentialSetupLines()], result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Update_ADeploymentWithAStoredCredential_KeepsItWithoutPrintingItAgain()
+    {
+        var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { FederatedIdentityCredential = FederatedCredential() }] };
+
+        var result = await Service(new FakeAmsAgentTransport(), deployments).UpdateAsync(new AgentDeploymentAmsUpdateRequest { AgentId = Agent, DeploymentId = Deployment, NewName = "dev-renamed" }, default);
+
+        Assert.Equivalent(FederatedCredential(), result.Deployment.FederatedIdentityCredential, strict: true);
+        Assert.Equal([$"Deployment dev-renamed ({Deployment}) updated. Only its record changed.", .. result.Deployment.DetailLines()], result.ToTextLines());
     }
 
     [Fact]
