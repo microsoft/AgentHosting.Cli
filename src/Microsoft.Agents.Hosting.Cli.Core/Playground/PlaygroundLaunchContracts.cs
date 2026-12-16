@@ -73,6 +73,15 @@ public abstract record PlaygroundConnection
     public sealed record DirectEngine(
         Operations.LiveTestDestination Target,
         Guid ClientId) : PlaygroundConnection;
+
+    /// <summary>A hosted Direct Line conversation token bound to one user; its credential is never printed.</summary>
+    public sealed record Conversation(
+        Operations.DeploymentChannelToken Session,
+        string UserId,
+        DateTimeOffset IssuedAtUtc) : PlaygroundConnection
+    {
+        public override string ToString() => "Conversation { Session = <redacted>, UserId = <redacted> }";
+    }
 }
 
 /// <summary>The small process lifecycle seam used to test ownership and shutdown ordering.</summary>

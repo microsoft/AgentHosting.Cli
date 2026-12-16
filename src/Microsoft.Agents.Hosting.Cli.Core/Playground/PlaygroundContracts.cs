@@ -402,7 +402,9 @@ public sealed class SystemPlaygroundToolEnvironment : IPlaygroundToolEnvironment
 /// <summary>Locates a usable global playground and detects npm only when installation is needed.</summary>
 public interface IPlaygroundToolLocator
 {
-    Task<PlaygroundToolDiscoveryResult> LocateAsync(CancellationToken cancellationToken);
+    Task<PlaygroundToolDiscoveryResult> LocateAsync(
+        CancellationToken cancellationToken,
+        PlaygroundVersion? minimumVersion = null);
 
     /// <summary>Checks the selected playground's Node.js runtime, or discovers a runtime for installation when playground is null.</summary>
     Task<PlaygroundToolDiscoveryResult> DetectNodeAsync(

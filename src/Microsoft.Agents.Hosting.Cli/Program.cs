@@ -257,7 +257,10 @@ internal static class Program
                     new RuntimePlatformInfo()),
                 () => Console.IsInputRedirected,
                 () => Console.IsOutputRedirected,
-                details => sp.GetRequiredService<CommandTelemetrySessionAccessor>().Current.RecordPlaygroundDetails(details)));
+                details => sp.GetRequiredService<CommandTelemetrySessionAccessor>().Current.RecordPlaygroundDetails(details),
+                new AmsPlaygroundConversationProvider(
+                    sp.GetRequiredService<AmsChannelService>().CreateTokenAsync,
+                    () => sp.GetRequiredService<IClock>().UtcNow).CreateAsync));
         services.AddSingleton<ManagedAgentCloneMaterialiser>();
         services.AddSingleton<HomeDeploymentRegistrar>();
         services.AddSingleton<ManagedAgentCreateService>();

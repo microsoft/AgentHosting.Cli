@@ -325,7 +325,7 @@ cancellation omit telemetry error codes. A child or npm exit status is not a reg
 
 | Code | Description |
 | --- | --- |
-| [19001](ErrorCodes/19001.md) | Unsupported playground invocation. |
+| [19001](ErrorCodes/19001.md) | Unsupported playground invocation or incompatible transport selectors. |
 | [19002](ErrorCodes/19002.md) | Playground tool check failed. |
 | [19003](ErrorCodes/19003.md) | Playground tool check timed out. |
 | [19004](ErrorCodes/19004.md) | Node.js was not found. |
@@ -343,11 +343,11 @@ cancellation omit telemetry error codes. A child or npm exit status is not a reg
 | [19016](ErrorCodes/19016.md) | Playground installation registry/network failure. |
 | [19017](ErrorCodes/19017.md) | Playground installation timed out. |
 | [19018](ErrorCodes/19018.md) | Playground installation failed. |
-| [19019](ErrorCodes/19019.md) | Playground post-install verification failed. |
-| [19020](ErrorCodes/19020.md) | Invalid playground launch configuration. |
-| [19021](ErrorCodes/19021.md) | Playground process start failed. |
+| [19019](ErrorCodes/19019.md) | Playground post-install verification failed; check `PATH` and the minimum version (`0.2.32` for AMS-hosted Direct Line, `0.2.30` otherwise). |
+| [19020](ErrorCodes/19020.md) | Invalid playground launch configuration or incompatible hosted Direct Line session. |
+| [19021](ErrorCodes/19021.md) | Playground process start or private session handoff failed, or the hosted process exited with an error before startup was confirmed. |
 | [19022](ErrorCodes/19022.md) | Playground child process exited unsuccessfully. |
-| [19023](ErrorCodes/19023.md) | Playground cleanup failed. |
+| [19023](ErrorCodes/19023.md) | Playground process or local launch-artifact cleanup failed. |
 | [19024](ErrorCodes/19024.md) | Playground endpoint discovery failed. |
 | [19025](ErrorCodes/19025.md) | Playground target resolution failed. |
 | [19026](ErrorCodes/19026.md) | Playground invocation failed unexpectedly. |
