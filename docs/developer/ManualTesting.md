@@ -311,6 +311,8 @@ retry, or transcript feature.
 
 Live effects are not rolled back. Use Ctrl+C in the Playground window to stop
 the session. Closing the calling terminal after startup does not stop it.
+Ctrl+C in the calling terminal during hosted startup cancels pending token
+delivery. The child acknowledges cancellation after cleaning up.
 The child CLI owns cleanup and removal of the disposable invocation directory.
 On Ctrl+C or normal exit it requests graceful shutdown, waits up to 10 seconds,
 then kills only its child process tree and allows another 10 seconds for cleanup.

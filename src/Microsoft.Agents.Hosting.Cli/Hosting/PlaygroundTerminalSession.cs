@@ -292,6 +292,7 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
         using var pipe = new NamedPipeClientStream(
             ".", pipeName, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var parentCancellation = new CancellationTokenSource();
         var acknowledged = false;
         var requestReceived = false;
         try
@@ -310,7 +311,6 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
                 timeProvider);
             using var handoffResponseTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, handoffResponseDeadline.Token);
-            var handoffResponse = ReadHandoffResponseAsync(reader, handoffResponseTimeout.Token);
             var launcher = launcherFactory(request.Environment);
             var tool = new PlaygroundTool(
                 request.ExecutablePath, request.ArgumentPrefix, request.SelectedPath,
@@ -322,30 +322,41 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
                     : new PlaygroundConnection.DirectEngine(
                         request.Target, request.ClientId ?? Guid.Empty);
 
-            var exitCode = await launcher.RunAsync(tool, connection, () =>
+            using var launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, parentCancellation.Token);
+            var handoffResponse = MonitorHandoffResponseAsync(
+                reader, parentCancellation, handoffResponseTimeout.Token);
+            int exitCode;
+            try
             {
-                try
+                exitCode = await launcher.RunAsync(tool, connection, () =>
                 {
-                    pipe.WriteByte(1);
-                    pipe.Flush();
-                }
-                catch (IOException)
-                {
-                }
+                    try
+                    {
+                        pipe.WriteByte(1);
+                        pipe.Flush();
+                    }
+                    catch (IOException)
+                    {
+                    }
 
-                var response = handoffResponse.GetAwaiter().GetResult();
-                if (response == HandoffCancelled)
-                {
-                    throw new HandoffCancelledException();
-                }
+                    var response = handoffResponse.GetAwaiter().GetResult();
+                    parentCancellation.Token.ThrowIfCancellationRequested();
+                    if (response != 1)
+                    {
+                        throw new IOException("The launch handoff was not completed.");
+                    }
 
-                if (response != 1)
-                {
-                    throw new IOException("The launch handoff was not completed.");
-                }
+                    acknowledged = true;
+                }, launchCancellation.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                await handoffResponseTimeout.CancelAsync().ConfigureAwait(false);
+                await ((Task)handoffResponse).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
 
-                acknowledged = true;
-            }, cancellationToken).ConfigureAwait(false);
+            parentCancellation.Token.ThrowIfCancellationRequested();
             if (exitCode == 130)
             {
                 await Console.Error.WriteLineAsync("The playground session was cancelled.")
@@ -360,20 +371,28 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
 
             return exitCode;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return 130;
-        }
-        catch (HandoffCancelledException)
+        catch (OperationCanceledException) when (parentCancellation.IsCancellationRequested)
         {
             acknowledged = true;
-            await Console.Error.WriteLineAsync(
-                "The playground startup was cancelled from the calling terminal.")
+            try
+            {
+                await pipe.WriteAsync(
+                        new[] { HandoffCancellationComplete }, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await pipe.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                await Console.Error.WriteLineAsync("The calling terminal disconnected during startup.")
+                    .ConfigureAwait(false);
+            }
+
+            await Console.Error.WriteLineAsync("The playground startup was cancelled from the calling terminal.")
                 .ConfigureAwait(false);
-            await pipe.WriteAsync(
-                    new[] { HandoffCancellationComplete }, CancellationToken.None)
-                .ConfigureAwait(false);
-            await pipe.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            return 130;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
             return 130;
         }
         catch (IOException) when (!requestReceived)
@@ -409,6 +428,20 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
                 }
             }
         }
+    }
+
+    private static async Task<char> MonitorHandoffResponseAsync(
+        StreamReader reader,
+        CancellationTokenSource parentCancellation,
+        CancellationToken cancellationToken)
+    {
+        var response = await ReadHandoffResponseAsync(reader, cancellationToken).ConfigureAwait(false);
+        if (response == HandoffCancelled)
+        {
+            await parentCancellation.CancelAsync().ConfigureAwait(false);
+        }
+
+        return response;
     }
 
     internal static async Task<char> ReadHandoffResponseAsync(
@@ -563,8 +596,6 @@ internal sealed class PlaygroundTerminalSession : IPlaygroundLauncher
         PlaygroundLaunchFailureKind.StartFailed,
         "The hosted conversation was not handed to the playground.",
         "Review the new terminal for the startup error, verify the playground installation, and try again.");
-
-    private sealed class HandoffCancelledException : Exception;
 
     internal sealed record SessionRequest(
         string ExecutablePath,

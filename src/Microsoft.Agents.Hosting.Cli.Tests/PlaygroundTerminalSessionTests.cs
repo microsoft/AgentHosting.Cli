@@ -237,17 +237,7 @@ public sealed class PlaygroundTerminalSessionTests
             TimeSpan.FromSeconds(10));
 
         var parentTask = terminal.RunAsync(
-            Tool(), new PlaygroundConnection.Conversation(
-                new DeploymentChannelToken
-                {
-                    Token = "token",
-                    ConversationId = "conversation",
-                    Endpoint = "https://directline.botframework.com",
-                    ExpiresInSeconds = 3600,
-                    SiteName = "default",
-                },
-                "dl_test",
-                DateTimeOffset.UtcNow),
+            Tool(), HostedConversation(),
             () => { },
             lifetime.Token);
 
@@ -316,8 +306,10 @@ public sealed class PlaygroundTerminalSessionTests
                 Tool(), new PlaygroundConnection.DirectLine(), () => { }, cancellation.Token));
     }
 
-    [Fact]
-    public async Task RunAsync_CancelledHandoffDoesNotLeaveChildRunning()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_CancelledHandoffDoesNotLeaveChildRunning(bool hosted)
     {
         using var cancellation = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -340,14 +332,17 @@ public sealed class PlaygroundTerminalSessionTests
             TimeSpan.FromSeconds(10),
             stopTerminal: () => terminalStopped = true);
         var parentTask = launcher.RunAsync(
-            Tool(), new PlaygroundConnection.DirectLine(),
+            Tool(), hosted ? HostedConversation() : new PlaygroundConnection.DirectLine(),
             () => Assert.Fail("A cancelled handoff must not report startup."), cancellation.Token);
 
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             cancellation.Cancel();
-            release.TrySetResult();
+            if (!hosted)
+            {
+                release.TrySetResult();
+            }
             await cleanupEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.False(parentTask.IsCompleted);
             Assert.False(terminalStopped);
@@ -623,6 +618,18 @@ public sealed class PlaygroundTerminalSessionTests
         public void KillTree() { }
         public void Dispose() { }
     }
+
+    private static PlaygroundConnection.Conversation HostedConversation() => new(
+        new DeploymentChannelToken
+        {
+            Token = "token",
+            ConversationId = "conversation",
+            Endpoint = "https://directline.botframework.com",
+            ExpiresInSeconds = 3600,
+            SiteName = "default",
+        },
+        "dl_test",
+        DateTimeOffset.UtcNow);
 
     private sealed class HoldingLauncher : IPlaygroundLauncher
     {
