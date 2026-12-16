@@ -124,7 +124,7 @@ public sealed class PlaygroundToolLocatorTests
     {
         var path = Path.Combine(Path.GetTempPath(), "agentsplayground");
         var environment = EnvironmentWithDirectPlayground(path);
-        var runner = new RecordingProcessRunner(_ => new PlaygroundProcessResult(0, "0.2.30", string.Empty));
+        var runner = new RecordingProcessRunner(_ => new PlaygroundProcessResult(0, "0.2.31", string.Empty));
         var locator = CreateLocator(environment, runner);
 
         var hosted = await locator.LocateAsync(CancellationToken.None, PlaygroundToolLocator.MinimumHostedPlaygroundVersion);

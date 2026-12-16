@@ -892,8 +892,8 @@ public sealed class PlaygroundExecutionTests
     {
         var doubles = new Doubles
         {
-            Tool = Tool("0.2.30"),
-            InstallTool = Tool("0.2.31"),
+            Tool = Tool("0.2.31"),
+            InstallTool = Tool("0.2.32"),
         };
         var request = HostedRequest() with { NonInteractive = true, InstallPlayground = true };
         doubles.CreateConversation = (_, _) =>
@@ -1136,8 +1136,8 @@ public sealed class PlaygroundExecutionTests
         public IPlaygroundGlobalInstaller Installer => new DelegateInstaller(Install);
         public IPlaygroundLauncher Launcher => new DelegateLauncher(Launch, this);
         public IConfirmationPrompt Confirmation => new DelegateConfirmation(Confirm);
-        public PlaygroundTool? Tool { get; set; } = Tool("0.2.31");
-        public PlaygroundTool? InstallTool { get; set; } = Tool("0.2.31");
+        public PlaygroundTool? Tool { get; set; } = Tool("0.2.32");
+        public PlaygroundTool? InstallTool { get; set; } = Tool("0.2.32");
         public PlaygroundToolDiscoveryResult? DiscoveryResult { get; set; }
         public Exception? LocateException { get; set; }
         public bool IsInputRedirected { get; set; }

@@ -233,7 +233,7 @@ or telemetry. The Windows pipe is restricted to the current user; Unix uses a
 `0600` socket in a `0700` directory. The one-use UTF-8 JSON handoff is bounded
 to 8 KiB and its endpoint is removed after use or failure.
 
-This requires Agents Playground `0.2.31` or newer on `PATH`. Upgrade with
+This requires Agents Playground `0.2.32` or newer on `PATH`. Upgrade with
 `npm install -g @microsoft/m365agentsplayground@latest` and verify with
 `agentsplayground --version`. Other Playground routes still support `0.2.30`.
 

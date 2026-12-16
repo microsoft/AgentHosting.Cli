@@ -228,7 +228,7 @@ Wait for Connected and an enabled composer; process start is insufficient.
 #### AMS-hosted code-agent connection
 
 The separate AMS Direct Line route requires `AmsFeatures` and the published
-Agents Playground `0.2.31` or newer. Use the released package, not a local
+Agents Playground `0.2.32` or newer. Use the released package, not a local
 build from the upstream pull request.
 See the [hosted-code-agent reference](../../src/Microsoft.Agents.Hosting.Cli/agent.md#hosted-code-agents-in-playground)
 for configuration and selection rules.
@@ -257,15 +257,19 @@ expiry using disposable sessions only; token issuance may already have occurred,
 and the CLI does not replay it. Non-interactive/redirected parent streams are
 accepted, but the terminal/browser workflow remains attended.
 
-Live AMS compatibility remains **pending**; offline IPC and fake-AMS tests do
-not establish service compatibility. Record the exact CLI and Playground
-revisions and approved scope when a live check is performed.
+Offline IPC and fake-AMS tests do not establish service compatibility. Record
+the exact CLI and Playground revisions and approved scope for each live check.
+
+| Date | CLI revision | Playground | Scope | Result |
+|---|---|---|---|---|
+| 2026-12-15 | `46da999` | `0.2.31` released Windows binary | Disposable echo code agent on a test-environment AMS deployment, default Direct Line site | Web Chat reached Connected and the agent replied, but Web Chat marked the user's message "Send failed": Playground passes the token's reserved `dl_` user ID as a prop, which Web Chat replaces with a random ID. |
+| 2026-12-15 | `46da999` | Local build of microsoft-365-agents-playground `3ecfa99` (Web Chat token fix), version stamped `0.2.31` | Same deployment and site | Web Chat reached Connected; messages sent without errors, each rendered as the user's, and each received the agent's echo reply. |
 
 #### Playground installation and options
 
 The command uses `agentsplayground` on `PATH`, backed by the global
 `@microsoft/m365agentsplayground` package, version `0.2.30` or newer
-(`0.2.31` or newer for AMS-hosted Direct Line).
+(`0.2.32` or newer for AMS-hosted Direct Line).
 A working installed tool does not trigger an npm probe. For a missing or old
 tool, interactive use offers
 `npm install -g @microsoft/m365agentsplayground@latest`. This runs lifecycle scripts

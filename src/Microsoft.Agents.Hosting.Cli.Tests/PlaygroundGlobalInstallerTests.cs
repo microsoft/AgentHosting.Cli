@@ -42,7 +42,7 @@ public sealed class PlaygroundGlobalInstallerTests
         var locator = new RecordingLocator
         {
             NpmResult = Discovery(Tool("10.9.2", "/usr/bin/npm")),
-            LocateResult = Discovery(Tool("0.2.30", "/usr/bin/agentsplayground")),
+            LocateResult = Discovery(Tool("0.2.31", "/usr/bin/agentsplayground")),
         };
         var runner = new RecordingRunner(_ => new PlaygroundProcessResult(0, string.Empty, string.Empty));
         var installer = new PlaygroundGlobalInstaller(locator, runner);
