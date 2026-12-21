@@ -16,6 +16,20 @@ public sealed class ProfileTokenAcquisition(
     IProfileAzureCredentialSourceFactory azure,
     IInteractiveMessagePresenter messages) : IProfileTokenAcquisition
 {
+    private readonly IPlatformInfo _platform = new RuntimePlatformInfo();
+
+    internal ProfileTokenAcquisition(
+        AgentHostAuthOptions options,
+        ProfileCredentialRuntimeOptions runtime,
+        IOwnedProtectedStorageBackend backend,
+        IProfileMsalClientFactory msal,
+        IProfileAzureCredentialSourceFactory azure,
+        IInteractiveMessagePresenter messages,
+        IPlatformInfo platform) : this(options, runtime, backend, msal, azure, messages)
+    {
+        _platform = platform ?? throw new ArgumentNullException(nameof(platform));
+    }
+
     public void Validate(ProfileTokenRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -72,7 +86,7 @@ public sealed class ProfileTokenAcquisition(
             try { return await AcquirePublicAsync(request, reference, request.Method == AuthCredentialMethod.Broker, ct).ConfigureAwait(false); }
             catch (BrokerUnavailableException unavailable) when ((request.IsCreation || request.ForceInteractive) && request.Method == AuthCredentialMethod.Broker)
             {
-                await messages.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason), ct).ConfigureAwait(false);
+                await messages.PresentAsync(BrokerFallbackNotice.Create(unavailable.Reason, _platform), ct).ConfigureAwait(false);
                 return await AcquirePublicAsync(request, reference, broker: false, ct, deviceFallback: true).ConfigureAwait(false);
             }
         }

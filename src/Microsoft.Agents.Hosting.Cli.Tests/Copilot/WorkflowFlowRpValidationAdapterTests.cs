@@ -185,6 +185,7 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
             Adapter().ValidateAsync(Environment(), _workspace.Root, default));
 
         Assert.Equal(ErrorCodes.Deployment.WorkflowValidationUnavailable, failure.ErrorCode);
+        Assert.Equal(14054, failure.ErrorCode);
         Assert.Empty(_store.Cloud);
     }
 

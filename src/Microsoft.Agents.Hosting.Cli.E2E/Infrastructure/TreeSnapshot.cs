@@ -34,6 +34,21 @@ public static class FileTree
         return null;
     }
 
+    /// <summary>Rewrites the text of every file beneath a directory, skipping binary files and folders with the given names, and saves only the files whose text changed.</summary>
+    public static void RewriteText(string directory, IReadOnlyCollection<string> excludedFolders, Func<string, string> rewrite)
+    {
+        foreach (var path in EnumerateFiles(directory, excludedFolders).Where(path => !IsBinary(path)))
+        {
+            var original = File.ReadAllText(path);
+            var rewritten = rewrite(original);
+
+            if (!string.Equals(original, rewritten, StringComparison.Ordinal))
+            {
+                File.WriteAllText(path, rewritten);
+            }
+        }
+    }
+
     /// <summary>Copies a directory tree, skipping files and folders with the given names at any depth.</summary>
     public static void CopyDirectory(string source, string destination, IReadOnlyCollection<string> excludedNames) => CopyTree(source, destination, relative => excludedNames.Contains(Path.GetFileName(relative), StringComparer.OrdinalIgnoreCase) ? null : relative);
 

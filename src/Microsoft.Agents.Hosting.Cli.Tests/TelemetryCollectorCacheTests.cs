@@ -130,25 +130,31 @@ public sealed class TelemetryCollectorCacheTests
     }
 
     [Theory]
-    [InlineData("incomplete")]
-    [InlineData("nonproduction")]
-    [InlineData("sovereign")]
-    [InlineData("invalid-key")]
-    public async Task CacheCannotBypassExistingRoutingGates(string gate)
+    [InlineData("incomplete", false)]
+    [InlineData("incomplete", true)]
+    [InlineData("nonproduction", false)]
+    [InlineData("nonproduction", true)]
+    [InlineData("sovereign", false)]
+    [InlineData("sovereign", true)]
+    [InlineData("invalid-key", false)]
+    [InlineData("invalid-key", true)]
+    public async Task CacheCannotBypassExistingRoutingGates(string gate, bool profileFallback)
     {
         using var fixture = new Fixture();
         await fixture.Cache().WriteAsync(PowerPlatformApiTargetConfig.Public, Environment, TelemetryLocation.Europe, default);
         var output = new StringWriter();
         var client = new GeographyClient((_, _) => throw new InvalidOperationException("No lookup expected."));
         var result = await fixture.ResolveAsync(client, diagnostics: new(output),
-            target: gate == "incomplete" ? TelemetryEnvironmentTarget.Unknown : null,
+            target: gate == "incomplete" ? TelemetryEnvironmentTarget.Unknown
+                : profileFallback ? TelemetryEnvironmentTarget.Absent : null,
             apiTarget: gate switch
             {
                 "nonproduction" => PowerPlatformApiTargetConfig.Test,
                 "sovereign" => PowerPlatformApiTargetConfig.Public with { Cloud = CloudInstance.UsGov },
                 _ => null,
             },
-            apiKey: gate == "invalid-key" ? "" : ApiKey);
+            apiKey: gate == "invalid-key" ? "" : ApiKey,
+            cachedProfileEnvironment: profileFallback ? Environment : null);
 
         Assert.Equal(0, client.Calls);
         Assert.DoesNotContain("stage=cache-", output.ToString());
@@ -282,9 +288,11 @@ public sealed class TelemetryCollectorCacheTests
 
         internal ValueTask<TelemetryDestination?> ResolveAsync(IEnvironmentGeographyClient geography,
             TelemetryRoutingDiagnostics? diagnostics = null, TelemetryEnvironmentTarget? target = null,
-            PowerPlatformApiTargetConfig? apiTarget = null, string apiKey = ApiKey, CancellationToken cancellationToken = default) =>
+            PowerPlatformApiTargetConfig? apiTarget = null, string apiKey = ApiKey,
+            ResolvedEnvironmentTarget? cachedProfileEnvironment = null, CancellationToken cancellationToken = default) =>
             new TelemetryDestinationResolver(apiTarget ?? PowerPlatformApiTargetConfig.Public,
-                geography, apiKey, apiKey, diagnostics: diagnostics, collectorCache: Cache(diagnostics))
+                geography, apiKey, apiKey, diagnostics: diagnostics, collectorCache: Cache(diagnostics),
+                cachedProfileEnvironment: cachedProfileEnvironment)
                 .ResolveAsync(target ?? TelemetryEnvironmentTarget.Resolved([Environment]), cancellationToken);
 
         public void Dispose() => Directory.Dispose();

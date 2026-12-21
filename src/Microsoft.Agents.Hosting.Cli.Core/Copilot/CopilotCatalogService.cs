@@ -58,6 +58,27 @@ public sealed class CopilotCatalogService
             : null;
 
         var environment = await _environmentResolver.ResolveAsync(request.Environment ?? workspace?.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        return await PublishResolvedAsync(request, environment, workspace, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Publishes using the invocation's existing profile and destination.</summary>
+    public Task<CopilotPublishResult> PublishAsync(
+        CopilotPublishRequest request, CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(environment);
+        if (string.IsNullOrWhiteSpace(request.Bot))
+            throw new UsageException("Publishing a captured target requires an explicit agent.");
+        if (request.Environment is { } id
+            && !string.Equals(Environments.PowerPlatformApiDiscovery.NormalizeEnvironmentId(id),
+                Environments.PowerPlatformApiDiscovery.NormalizeEnvironmentId(environment.EnvironmentId), StringComparison.OrdinalIgnoreCase))
+            throw new EndpointTrustException("The publish request does not match the captured environment.");
+        return PublishResolvedAsync(request, environment, null, cancellationToken);
+    }
+
+    private async Task<CopilotPublishResult> PublishResolvedAsync(CopilotPublishRequest request,
+        CopilotEnvironmentContext environment, CopilotWorkspaceInfo? workspace, CancellationToken cancellationToken)
+    {
         var agentId = workspace?.AgentId ?? await ResolveAgentIdAsync(environment, request.Bot!, cancellationToken).ConfigureAwait(false);
         var agent = await _catalog.GetAgentAsync(environment, agentId, cancellationToken).ConfigureAwait(false);
         var resolvedFrom = workspace is null ? "bot-argument" : "workspace";
@@ -67,6 +88,7 @@ public sealed class CopilotCatalogService
             return PublishResult("confirmation-required", agent, environment, resolvedFrom, null, null, TimeSpan.Zero);
         }
 
+        environment = await _environmentResolver.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
         var previousPublishedOn = await _catalog.GetPublishedOnAsync(environment, agentId, cancellationToken).ConfigureAwait(false);
         await PublishOnceRetryingAConflictAsync(environment, agentId, cancellationToken).ConfigureAwait(false);
 

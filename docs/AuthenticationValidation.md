@@ -6,6 +6,14 @@ packaged library is **not** evidence of native execution or successful sign-in.
 The existing [authentication command reference](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md)
 remains the source for commands, clouds, targeting, JSON, and error contracts.
 
+The [SP support matrix](../src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md#service-principal-support)
+defines the application-profile scope. Offline checks can verify inventory rejection before
+credentials, captured-profile targeting, Dataverse identity checks before writes, checked SP
+attribution, pre-bound workflow readiness, and app-only ask scope/callback consistency. They do
+**not** prove tenant least privilege, service permission acceptance, connector compatibility, or
+successful live deployment, activation, publication, or invocation. Application-profile creation
+still ships off; existing profiles remain usable. No live authorization follows from a feature override.
+
 ## Three separate tiers
 
 | Tier | Allowed work | Entry point |

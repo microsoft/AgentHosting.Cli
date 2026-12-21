@@ -270,6 +270,46 @@ public sealed class FileAuthProfileStoreTests
             await store.GetActiveTelemetryContextAsync(default));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-guid")]
+    [InlineData("33333333-3333-3333-3333-333333333333")]
+    public async Task ActiveProfileTenantDoesNotRequireMatchingAuthenticatedMetadata(string? authenticatedTenant)
+    {
+        using var dir = new TempDir();
+        const string tenant = "11111111-1111-1111-1111-111111111111";
+        var store = new FileAuthProfileStore(dir.File("profiles.json"));
+        await store.UpsertAsync(
+            Profile("home-1", "a@contoso.com", tenant) with
+            {
+                AuthenticatedTenantId = authenticatedTenant,
+                PrincipalObjectId = "22222222-2222-2222-2222-222222222222",
+            },
+            default);
+
+        AuthProfileTelemetryContext context = Assert.IsType<AuthProfileTelemetryContext>(
+            await store.GetActiveTelemetryContextAsync(default));
+
+        Assert.Equal(Guid.Parse(tenant), context.TenantId);
+        Assert.Null(context.PrincipalObjectId);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-guid")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task InvalidProfileTenantCannotBeReplacedByAuthenticatedMetadata(string? tenant)
+    {
+        using var dir = new TempDir();
+        var store = new FileAuthProfileStore(dir.File("profiles.json"));
+        await store.UpsertAsync(
+            Profile("home-1", "a@contoso.com", tenant,
+                authenticatedTenant: new Guid("11111111-1111-1111-1111-111111111111")),
+            default);
+
+        Assert.Null(await store.GetActiveTelemetryContextAsync(default));
+    }
+
     [Fact]
     public async Task SelectedProfileReturnsVerifiedPairedMetadata()
     {
@@ -283,6 +323,7 @@ public sealed class FileAuthProfileStoreTests
             Profile(
                 "home-1",
                 "a@contoso.com",
+                tenant: tenantId.ToString("D"),
                 authenticatedTenant: tenantId,
                 principalObjectId: principalObjectId),
             default);
@@ -297,7 +338,7 @@ public sealed class FileAuthProfileStoreTests
     }
 
     [Fact]
-    public async Task MalformedOptionalMetadataIsUnknownWithoutBreakingProfileReads()
+    public async Task MalformedOptionalMetadataPreservesProfileTenantWithoutBreakingProfileReads()
     {
         using var dir = new TempDir();
         var path = dir.File("profiles.json");
@@ -311,6 +352,7 @@ public sealed class FileAuthProfileStoreTests
                 {
                   "accountKey": "home-1",
                   "username": "a@contoso.com",
+                  "tenantId": "11111111-1111-1111-1111-111111111111",
                   "cloud": "Public",
                   "authenticatedTenantId": "not-a-guid",
                   "principalObjectId": "also-not-a-guid"
@@ -323,8 +365,10 @@ public sealed class FileAuthProfileStoreTests
         Assert.Equal(
             "home-1",
             (await store.GetActiveProfileAsync(default))?.AccountKey);
-        Assert.Null(
+        AuthProfileTelemetryContext context = Assert.IsType<AuthProfileTelemetryContext>(
             await store.GetActiveTelemetryContextAsync(default));
+        Assert.Equal(new Guid("11111111-1111-1111-1111-111111111111"), context.TenantId);
+        Assert.Null(context.PrincipalObjectId);
     }
 
     public static TheoryData<string, string> OptionalMetadataTokenShapes =>
@@ -379,6 +423,7 @@ public sealed class FileAuthProfileStoreTests
                   "username": "a@contoso.com",
                   "cloud": "Public",
                   {{pairedProperty}}
+                  "tenantId": "11111111-1111-1111-1111-111111111111",
                   "{{propertyName}}": {{jsonValue}}
                 }
               ]
@@ -392,19 +437,12 @@ public sealed class FileAuthProfileStoreTests
         Assert.Single(await store.GetProfilesAsync(default));
         AuthProfileTelemetryContext? context =
             await store.GetActiveTelemetryContextAsync(default);
-        if (propertyName == "authenticatedTenantId")
-        {
-            Assert.Null(context);
-        }
-        else
-        {
-            AuthProfileTelemetryContext tenantOnly =
-                Assert.IsType<AuthProfileTelemetryContext>(context);
-            Assert.Equal(
-                new Guid("11111111-1111-1111-1111-111111111111"),
-                tenantOnly.TenantId);
-            Assert.Null(tenantOnly.PrincipalObjectId);
-        }
+        AuthProfileTelemetryContext tenantOnly =
+            Assert.IsType<AuthProfileTelemetryContext>(context);
+        Assert.Equal(
+            new Guid("11111111-1111-1111-1111-111111111111"),
+            tenantOnly.TenantId);
+        Assert.Null(tenantOnly.PrincipalObjectId);
 
         await store.SetActiveAsync("home-1", default);
         AuthProfile roundTripped = Assert.IsType<AuthProfile>(

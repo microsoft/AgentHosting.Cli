@@ -213,6 +213,51 @@ public sealed class PlaygroundTerminalSessionTests
     }
 
     [Fact]
+    public async Task RunAsync_HostedChildUsesConversationHandoffBudgetForResponse()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var clock = new ManualTimeProvider();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startupTimeout = TimeSpan.FromSeconds(1);
+        Task<int>? childTask = null;
+        var terminal = new PlaygroundTerminalSession(
+            pipe => childTask = PlaygroundTerminalSession.RunChildAsync(
+                pipe,
+                _ => new HoldingLauncher
+                {
+                    Entered = entered,
+                    BeforeStart = release.Task,
+                    ExitCode = 0,
+                },
+                lifetime.Token,
+                startupTimeout: startupTimeout,
+                conversationStartupTimeout: TimeSpan.FromSeconds(5),
+                timeProvider: clock),
+            TimeSpan.FromSeconds(10));
+
+        var parentTask = terminal.RunAsync(
+            Tool(), HostedConversation(),
+            () => { },
+            lifetime.Token);
+
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            clock.Advance(startupTimeout + TimeSpan.FromSeconds(1));
+            release.SetResult();
+
+            Assert.Equal(0, await parentTask);
+            Assert.NotNull(childTask);
+            Assert.Equal(0, await childTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            lifetime.Cancel();
+        }
+    }
+
+    [Fact]
     public async Task RunAsync_ReportsChildStartupFailureWithoutReportingStarted()
     {
         Task<int>? childTask = null;
@@ -261,8 +306,10 @@ public sealed class PlaygroundTerminalSessionTests
                 Tool(), new PlaygroundConnection.DirectLine(), () => { }, cancellation.Token));
     }
 
-    [Fact]
-    public async Task RunAsync_CancelledHandoffDoesNotLeaveChildRunning()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_CancelledHandoffDoesNotLeaveChildRunning(bool hosted)
     {
         using var cancellation = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -285,14 +332,17 @@ public sealed class PlaygroundTerminalSessionTests
             TimeSpan.FromSeconds(10),
             stopTerminal: () => terminalStopped = true);
         var parentTask = launcher.RunAsync(
-            Tool(), new PlaygroundConnection.DirectLine(),
+            Tool(), hosted ? HostedConversation() : new PlaygroundConnection.DirectLine(),
             () => Assert.Fail("A cancelled handoff must not report startup."), cancellation.Token);
 
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             cancellation.Cancel();
-            release.TrySetResult();
+            if (!hosted)
+            {
+                release.TrySetResult();
+            }
             await cleanupEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.False(parentTask.IsCompleted);
             Assert.False(terminalStopped);
@@ -568,6 +618,18 @@ public sealed class PlaygroundTerminalSessionTests
         public void KillTree() { }
         public void Dispose() { }
     }
+
+    private static PlaygroundConnection.Conversation HostedConversation() => new(
+        new DeploymentChannelToken
+        {
+            Token = "token",
+            ConversationId = "conversation",
+            Endpoint = "https://directline.botframework.com",
+            ExpiresInSeconds = 3600,
+            SiteName = "default",
+        },
+        "dl_test",
+        DateTimeOffset.UtcNow);
 
     private sealed class HoldingLauncher : IPlaygroundLauncher
     {

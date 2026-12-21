@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Agents.Hosting.Cli.Commands.Features;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
@@ -15,6 +16,8 @@ public sealed class AgentDeployCommandHostTests
     private const string Revision = "66666666-6666-6666-6666-666666666666";
     private const string Deployment = "77777777-7777-7777-7777-777777777777";
     private const string Entra = "88888888-8888-8888-8888-888888888888";
+    private const string Tenant = "11111111-1111-1111-1111-111111111111";
+    private const string ManagedIdentity = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     private const string Commit = "0123456789abcdef0123456789abcdef01234567";
     private const string TunnelEndpoint = "https://contoso-3978.usw2.devtunnels.ms/api/messages";
     private const string BotName = "ams-11111111-33333333-88888888-77777777";
@@ -216,6 +219,20 @@ public sealed class AgentDeployCommandHostTests
         Assert.Equal(BotName, deployment.GetProperty("botService").GetProperty("name").GetString());
         Assert.Equal(Entra, deployment.GetProperty("botService").GetProperty("msaAppId").GetString());
         Assert.False(root.GetProperty("kindSwitched").GetBoolean());
+        Assert.False(root.TryGetProperty("federatedIdentityCredential", out _));
+    }
+
+    [Fact]
+    public void Deploy_JsonCarriesTheFederatedIdentityCredentialAmsReturnedAtTheTopLevel()
+    {
+        var (exitCode, stdout, _) = Run(new FakeOperations { OnAgentDeploy = _ => FakeOperations.CreateStubDeployResult() with { FederatedIdentityCredential = new AgentDeploymentFederatedIdentityCredential { Name = "ams-fic", Issuer = $"https://login.microsoftonline.com/{Tenant}/v2.0", Subject = ManagedIdentity, Audiences = ["api://AzureADTokenExchange"] } } }, [.. DeployArgs(), "--json"]);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        using var document = JsonDocument.Parse(stdout);
+        Assert.Equal(
+            JsonNode.Parse($$"""{ "name": "ams-fic", "issuer": "https://login.microsoftonline.com/{{Tenant}}/v2.0", "subject": "{{ManagedIdentity}}", "audiences": ["api://AzureADTokenExchange"] }""")!.ToJsonString(),
+            JsonNode.Parse(document.RootElement.GetProperty("federatedIdentityCredential").GetRawText())!.ToJsonString());
+        Assert.False(document.RootElement.GetProperty("deployment").TryGetProperty("federatedIdentityCredential", out _));
     }
 
     [Theory]

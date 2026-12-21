@@ -11,6 +11,7 @@
 | [`msagent deployment update`](#msagent-deployment-update) | Rename an MCS deployment, update a CodeAgent deployment, or rename an AMS deployment or change its dev endpoint (**Gated**). |
 | [`msagent deployment delete`](#msagent-deployment-delete) | Delete a CodeAgent or MCS agent deployment record, and optionally the MCS cloud agent, or the record of an AMS deployment (**Gated**). |
 | [`msagent deployment show`](#msagent-deployment-show) | Get an existing CodeAgent or MCS agent deployment, or an AMS deployment (**Gated**). |
+| [`msagent deployment available-models`](#msagent-deployment-available-models) | **MCSAgent-only.** List selectable runtime models in an explicitly selected deployment's environment. |
 | [`msagent deployment connection`](Command_Deployment_Connection.md) | **MCS-specific.** Group: `list`, `add`, `update`, `remove`, and `connectors`. Inspect and bind connection references and create connections. See [Command_Deployment_Connection.md](Command_Deployment_Connection.md) for details. |
 | [`msagent deployment oauth`](Command_Deployment_OAuth.md) | **CodeAgent-specific.** Group: `create`, `delete`, `list`, `list-providers`, `show`, and `update`. Manage OAuth connection settings. See [Command_Deployment_OAuth.md](Command_Deployment_OAuth.md) for details. |
 | [`msagent deployment channel`](Command_Deployment_Channel.md) | **CodeAgent-specific.** Group: `create`, `update`, `show`, `list`, and `delete`, plus `types`, `token`, and `webhook` (**Gated**). Manage channels configuration. |
@@ -43,7 +44,11 @@ the `channel` and `oauth` groups are **CodeAgent-specific**. The `connection` gr
 > Gated features are enabled through the `AH_CLI_FEATURES` environment variable.
 
 Deployment records for both agent types are stored locally in the project's `.config\agent.config.json`.
-Environment resolution for MCS create uses the signed-in session; reselecting the environment refreshes older selections.
+MCS create reuses matching workspace, deployment, or owned profile coordinates for known IDs.
+SP cannot discover a missing Dataverse URL; see [coordinate requirements and recovery](Command_Auth.md#known-target-coordinates-and-writes).
+MCS list/show and update (local rename only) do not acquire credentials. SP support does not
+extend to cloud deletion, Azure Bot Service, or AMS-specific routes; see the
+[support matrix](Command_Auth.md#service-principal-support).
 
 CodeAgent lifecycle, channel, and OAuth mutations contact Azure before saving their local result.
 A later local-save failure does not roll back the cloud change. Inspect the deployment or connection
@@ -64,6 +69,57 @@ and fail when it does not exist. The agent is resolved in this order:
 3. Otherwise the single agent in the configuration. No agent is "not found"; more than one is "ambiguous".
 
 The MCS routes accept MCS agents and standalone MCS workflows; a CodeAgent is rejected.
+`available-models` is stricter: it accepts only `mcsagent`, not standalone workflows
+or CodeAgents, and requires an explicit deployment rather than inferring the only one.
+
+## `msagent deployment available-models`
+
+```text
+msagent deployment available-models (--agent-id <id> | --agent-name <name>) --deployment-name <name> [--project <directory>] [--json] [--non-interactive]
+msagent deployment available-models --deployment-id <id> [--project <directory>] [--json] [--non-interactive]
+```
+
+| Option | Shortcut | Meaning |
+| --- | --- | --- |
+| `--agent-id` | `-aid` | Registered agent ID; preferred over its name. |
+| `--agent-name` | `-an` | Registered agent name, used when no agent ID is supplied. |
+| `--deployment-id` | `-did` | Deployment ID; can identify its owning agent without an agent selector. |
+| `--deployment-name` | `-dn` | Deployment name; requires an agent name or ID. |
+| `--project` | `-p` | Project holding the configuration; defaults to the current directory. |
+
+Lists only models that the selected deployment environment's runtime catalog
+explicitly marks available for selection. The registered agent must be `mcsagent`;
+standalone workflows and CodeAgents are rejected before environment discovery or
+catalog requests. The command requires an explicit deployment even if the project
+holds only one. It has no `--environment-id` override or active-environment fallback.
+
+This is the **environment runtime catalog**, not a per-agent eligibility check or
+the agent's currently configured model. It applies to CLI-authored / GitHub
+Copilot-harness Copilot Studio agents and does not establish model availability
+for classic agents. JSON identifies this boundary as
+`availabilityScope: "environment-runtime-catalog"` and includes the resolved agent,
+deployment, and environment IDs.
+
+The selected profile supplies the account, tenant, cloud, and ring. Discovery
+supplies the trusted Bot Management endpoint. The command uses silent token
+acquisition and never changes configuration, the active profile, environment
+selection, agents, or model settings. If authentication or consent is required,
+it fails instead of opening sign-in. It calls the direct API, not MCP.
+
+Text output shows model identifiers, display names, providers, and independent
+runtime/new-agent defaults. JSON also preserves reported descriptions, policy,
+lifecycle, retirement, and data-retention metadata. Missing flags remain `null`,
+not `false`. Neither `isEnabled` nor a retirement date overrides
+`availability.isAvailableForSelection`.
+
+Unavailable models are excluded and counted in `unavailableModelCount`. Models
+without a confirmed verdict are excluded, counted in
+`unknownAvailabilityModelCount`, and called out in text output. Service ordering
+is preserved; the catalog is not truncated or persisted.
+
+HTTP 404, access errors, and malformed responses are failures, not empty lists.
+There is no fallback to legacy model settings, MCP, another route, or another
+environment.
 
 ## AMS code-agent deployments (Gated)
 
@@ -79,7 +135,8 @@ does so with `--target-environment-id`. The agent and deployment may be named by
 ## `msagent deployment create`
 
 Creates a named deployment record. An MCS agent's record is stored in the local project configuration
-(`agent.config.json`); it resolves the environment through the signed-in session but does not mutate the cloud. A CodeAgent deployment provisions an Azure
+(`agent.config.json`); it resolves the environment using the captured profile and existing matching
+coordinates (user discovery only when needed) but does not mutate the cloud. A CodeAgent deployment provisions an Azure
 Bot Service resource and is **Gated**. The route is chosen from the resolved agent type, or AMS by
 `--target-environment-id` (**Gated**).
 
@@ -89,8 +146,9 @@ msagent deployment create [--agent-id <id> | --agent-name <name>] --deployment-t
 
 # AMS code agent (Gated)
 msagent deployment create (--agent-id <id> | --agent-name <name>) --target-environment-id <id> \
-  --deployment-name <name> --deployment-type <dev|test|prod> --entra-id <application-id> \
-  --entra-id-type <app-reg|blueprint|default> [--endpoint-url <url>] [--environment-id <id>]
+  --deployment-name <name> --deployment-type <dev|test|prod> \
+  (--entra-id <application-id> --entra-id-type <app-reg|blueprint> | --entra-id-type default) \
+  [--endpoint-url <url>] [--environment-id <id>]
 ```
 
 | Option | Shortcut | Value | Required | Default | Applies to | Description |
@@ -102,7 +160,7 @@ msagent deployment create (--agent-id <id> | --agent-name <name>) --target-envir
 | `--deployment-type` | `-dt` | `dev`, `test`, or `prod` | Yes | None | All agents | The stage. Values are case-insensitive. |
 | `--environment-id` | `-eid` | String | Conditional | The agent's home environment (MCS); the active environment (AMS) | MCS and AMS | MCS: target environment, required for `test` and `prod`. AMS: the agent's home environment. |
 | `--target-environment-id` | `-tenv` | String | Yes (AMS) | None | AMS only (**Gated**) | The environment the AMS deployment runs in, in the home environment's tenant. Selects the AMS route. |
-| `--entra-id` | `-ent` | GUID | Yes (CodeAgent) | None | Azure Bot Service and AMS (**Gated**) | The Entra application (client) id the deployment binds to; for an AMS `blueprint`, the id of an agent identity created from the blueprint. |
+| `--entra-id` | `-ent` | GUID | Yes (CodeAgent), except AMS `default` | None | Azure Bot Service and AMS (**Gated**) | The Entra application (client) id the deployment binds to; for an AMS `blueprint`, the id of an agent identity created from the blueprint. An AMS `default` refuses it, because AMS creates that application. |
 | `--entra-id-type` | `-eit` | `appReg`; on AMS `app-reg`, `blueprint`, or `default` | Yes (CodeAgent) | None | Azure Bot Service and AMS (**Gated**) | Entra identity kind. Azure Bot Service supports only `appReg`. |
 | `--sku` | `-sku` | `F0` or `S1` | No | `F0` | CodeAgent only (**Gated**) | Deployment SKU. |
 | `--location` | `-loc` | String | No | `global` | CodeAgent only (**Gated**) | Azure region. |
@@ -136,7 +194,13 @@ CodeAgent value-bearing options reject explicitly blank values.
 
 The agent comes from `--agent-id`, `--agent-name`, or the project configuration. A `dev` deployment targets the agent's
 home environment unless `--environment-id` is given; `test` and `prod` require `--environment-id`. The
-target environment is resolved through the signed-in session. The command adds a record (generated
+target environment is resolved with the captured profile and matching stored coordinates
+(user discovery only when needed). The record stores the resolved environment ID, not a supplied
+display name or Dataverse URL. Existing name- or URL-based records require user inventory
+to resolve their canonical IDs; matching local coordinates do not bypass discovery.
+The discovered target must agree with the record's tenant and Dataverse organization; a reused
+display name or conflicting URL is rejected before cloud lookup or deletion.
+The command adds a record (generated
 deployment ID, type, environment, creator, and the target's Dataverse URL) to `agent.config.json` and returns the deployment ID,
 name, type, environment and schema name. No cloud agent is created or adopted, so the record holds no
 `mcsAgentId` or `mcsWorkflowId` until the first deploy.
@@ -166,16 +230,26 @@ msagent deployment create --agent-id <agent-id> --deployment-type dev \
 ### Creating an AMS code-agent deployment (Gated)
 
 Requires `AmsFeatures`. `--target-environment-id` selects this route, which requires the agent
-(`--agent-id` or `--agent-name`), `--deployment-name`, `--deployment-type`, `--entra-id`, and
-`--entra-id-type`; `--environment-id` names the agent's home environment and defaults to the active one.
+(`--agent-id` or `--agent-name`), `--deployment-name`, `--deployment-type`, and `--entra-id-type`, and
+`--entra-id` for an `app-reg` or `blueprint` identity; `--environment-id` names the agent's home environment
+and defaults to the active one.
 `--project` and the Azure Bot Service options (`--sku`, `--location`, `--resource-group`, `--subscription`,
 `--tenant`, `--display-name`, `--description`, `--default`) are refused. The target environment must belong
 to the home environment's tenant, and the agent must be a repository-bound code agent: msagent reads it
 and sends its language and language version with the record.
 
+A `default` identity takes no `--entra-id`, and supplying one is a usage error: msagent sends no application
+id, and AMS creates the identity's Entra application and managed identity at the first
+`msagent agent deploy`. Until then the record has no Entra application id: the text shows
+`Entra identity: none yet (Default)`, and JSON shows `entraId` as null. Repeating the create after that
+deploy accepts the record with the application id AMS created, while an `app-reg` or `blueprint` record
+must still carry the id that was sent. AMS creates no Azure Bot Service instance for a `default` identity.
+
 ```text
 msagent deployment create --agent-name "Contoso Agent" --target-environment-id <environment-id> \
   --deployment-name dev-proof --deployment-type dev --entra-id <app-id> --entra-id-type app-reg
+msagent deployment create --agent-name "Contoso Agent" --target-environment-id <environment-id> \
+  --deployment-name dev-default --deployment-type dev --entra-id-type default
 ```
 
 ### Create result and errors
@@ -368,6 +442,10 @@ By default only the records are removed from `agent.config.json`; the agent reco
 Copilot Studio agent is left in place. With `--delete-deployed-mcs-agent`, the Copilot Studio agent in the
 deployment's environment is deleted first. If it is already absent the delete continues; if deletion fails
 the record is preserved for retry.
+Cloud deletion requires a user authentication profile; SP is rejected with
+[12019](ErrorCodes/12019.md) before remote lookup. The organization identity is verified before
+lookup, and lookup and deletion use the same captured context even if the active profile changes
+at confirmation. Deleting only local deployment records does not require user authentication.
 
 ```text
 msagent deployment delete --deployment-name "Development"
@@ -449,7 +527,11 @@ or in AMS. The result (`agent-deployment-read`) reports the target environment, 
 (`package` or `dev-endpoint`), the state, the deployed commit and Package Revision or the deployed endpoint
 (`none deployed yet` before the first deploy), the requested endpoint when it differs from the deployed one
 (the next `msagent agent deploy` without `--commit-id` puts it live, switching a package deployment to it),
-the Entra identity, and the Azure Bot Service instance, if any.
+the Entra identity (none yet for a `default` identity before its first deploy), and the Azure Bot Service
+instance, if any. When AMS keeps a federated identity credential for the deployment, the JSON result
+carries it as `deployment.federatedIdentityCredential`, and the text output ends with it and the
+`az ad app federated-credential create` command that adds it, as described for
+[deploying an AMS code agent](Command_Agent.md#deploying-an-ams-code-agent-gated).
 
 ## Selecting a deployment and project
 

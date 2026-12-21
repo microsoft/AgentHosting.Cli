@@ -638,6 +638,13 @@ for (const target of ["gemini", "agency"]) {
       for (const name of ["skills", "adapters", "hooks", "scripts", "LICENSE"]) {
         assert.ok(fs.existsSync(path.join(output, name)), name);
       }
+      assert.equal(
+        fs.readFileSync(path.join(output, "skills", "available-models", "SKILL.md"), "utf8"),
+        fs.readFileSync(path.join(root, "skills", "available-models", "SKILL.md"), "utf8"));
+      const manager = target === "agency"
+        ? path.join(output, "com.github.copilot", "agents", "copilot-studio-manage.agent.md")
+        : path.join(output, "agents", "copilot-studio-manage.md");
+      assert.match(fs.readFileSync(manager, "utf8"), /msagent-assistant:available-models/);
       assert.ok(!fs.existsSync(path.join(output, "scripts", "node_modules")));
       assert.ok(!fs.existsSync(path.join(output, "scripts", "chat-with-agent.bundle.js")));
       assert.ok(!fs.existsSync(path.join(output, "extensions")));

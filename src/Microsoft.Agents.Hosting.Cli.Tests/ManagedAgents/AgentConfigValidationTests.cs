@@ -9,6 +9,21 @@ public sealed class AgentConfigValidationTests
     private static ManagedAgentException Rejected(Action write) => Assert.Throws<ManagedAgentException>(write);
 
     [Fact]
+    public void ServicePrincipalAttributionRoundTripsAlongsideExistingUserAttribution()
+    {
+        using var project = new TemporaryProject();
+        var store = StoreFixtures.Create();
+        var createdBy = new PrincipalReference { ObjectId = "11111111-2222-3333-4444-555555555555", ObjectType = "User" };
+        var deployedBy = new PrincipalReference { ObjectId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ObjectType = "ServicePrincipal" };
+
+        store.Add(project.Root, StoreFixtures.Agent() with { CreatedBy = createdBy, LastDeployedBy = deployedBy });
+
+        var reloaded = StoreFixtures.Create().Read(project.Root).ManagedAgents.Single();
+        Assert.Equal(createdBy, reloaded.CreatedBy);
+        Assert.Equal(deployedBy, reloaded.LastDeployedBy);
+    }
+
+    [Fact]
     public void ConcurrentWritersDoNotLoseAnUpdate()
     {
         using var project = new TemporaryProject();

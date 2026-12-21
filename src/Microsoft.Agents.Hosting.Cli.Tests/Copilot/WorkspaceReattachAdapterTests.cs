@@ -268,17 +268,19 @@ connectionReferences:
         Assert.Contains(nameof(IWorkspaceSynchronizer.PushCustomConnectorsAsync), synchronizer.Calls);
     }
 
-    [Fact]
-    public async Task Attach_UploadsTheLocalConnectorsAndWarnsAboutAnyNotSaved()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Attach_UploadsTheLocalConnectorsAndLeavesAnyNotSavedToThePushThatFollows(bool overwriteCustomConnectors)
     {
         const string reason = "Failed to push custom connector 'Weather': denied";
         var synchronizer = Unconnected();
         synchronizer.ConnectorFailureReasons.Add(reason);
 
-        var outcome = await Create(synchronizer, new RecordingRetargetService()).AttachAsync(Command(), CancellationToken.None);
+        var outcome = await Create(synchronizer, new RecordingRetargetService()).AttachAsync(Command() with { OverwriteCustomConnectors = overwriteCustomConnectors }, CancellationToken.None);
 
-        Assert.True(synchronizer.LastConnectorPushOverwroteRemoteChanges);
-        Assert.Contains(reason, outcome.Warnings);
+        Assert.Equal(overwriteCustomConnectors, synchronizer.LastConnectorPushOverwroteRemoteChanges);
+        Assert.DoesNotContain(reason, outcome.Warnings);
     }
 
     [Fact]

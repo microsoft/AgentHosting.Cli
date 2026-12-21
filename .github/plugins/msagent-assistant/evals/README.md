@@ -15,8 +15,8 @@ npm --prefix scripts run eval:skills -- --output "C:\temp\skill-eval-run"
 
 The default smoke suite makes **30 fresh model calls**: four trigger cases, plus
 three outcome cases both with and without the selected skill body, repeated three
-times. `--suite all` covers all 22 trigger prompts plus thirteen outcomes
-(144 calls at three repeats). `--split train` or `--split validation` selects a
+times. `--suite all` covers all 26 trigger prompts plus eighteen outcomes
+(186 calls at three repeats). `--split train` or `--split validation` selects a
 corpus split. `--case id,id` narrows selection; `--repeats 1` is useful for a
 single-run diagnostic, not a stability measurement. Use `--suite all --case ...`
 to select a non-smoke case. Runs are sequential and stop on operational failure.
@@ -37,13 +37,16 @@ outcomes when behavior changes, rather than weakening a failing assertion.
 
 ## What is measured
 
-- **Trigger probes:** choose among the nine checked-in names/descriptions and
+- **Trigger probes:** choose among the checked-in names/descriptions and
   `none`. Positive prompts cover every skill; negatives include Git operations,
-  local deletion and posting to Teams rather than configuring a channel.
+  local deletion, posting to Teams rather than configuring a channel, coding-assistant
+  model selection, and model-setting edits rather than runtime model discovery.
 - **Outcome probes:** unsupported-workspace refusal, candidate website YAML plus
   post-write verification, exact creation-to-publication identity handoff, explicit
   workspace mismatch refusal, cloud-target deployment selection, incomplete pre-pull
-  preservation, and literal PowerShell import arguments.
+  preservation, literal PowerShell import arguments, and model discovery with an explicit
+  deployment, missing registration/selection, an unsupported workflow, or environment-scoped
+  results with independent defaults.
   Assertions check structured decisions, concrete identifiers and parsed YAML,
   not a second model's opinion.
   Handoff arguments may be flat or nested under `arguments`; conflicting explicit

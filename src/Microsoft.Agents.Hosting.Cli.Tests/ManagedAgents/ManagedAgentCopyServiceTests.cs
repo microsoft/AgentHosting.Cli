@@ -28,7 +28,7 @@ public sealed class ManagedAgentCopyServiceTests
 
     private const string SourceWorkflowDefinition = "{\"properties\":{\"definition\":{\"actions\":{}}}}";
 
-    private static ManagedAgentCopyService Create(JsonAgentConfigStore store, FakeCopyPort copies, FakeCopilotWorkspacePort? workspaces = null, FakeCopilotCatalogPort? catalog = null, IManagedAgentRegistry? agents = null, CopilotEnvironmentResolver? resolver = null, FakeWorkflowStorePort? workflows = null)
+    private static ManagedAgentCopyService Create(JsonAgentConfigStore store, FakeCopyPort copies, FakeCopilotWorkspacePort? workspaces = null, FakeCopilotCatalogPort? catalog = null, IManagedAgentRegistry? agents = null, CopilotEnvironmentResolver? resolver = null, FakeWorkflowStorePort? workflows = null, ManagedAgentPrincipalResolver? principals = null)
     {
         var resolvedWorkspaces = workspaces ?? new FakeCopilotWorkspacePort { WorkspaceExists = false };
 
@@ -44,7 +44,7 @@ public sealed class ManagedAgentCopyServiceTests
             new CopilotSchemaName(new SyncNamingRulesAdapter()),
             ManagedAgentFixtures.AgentNames(),
             copies,
-            ManagedAgentFixtures.Principals(),
+            principals ?? ManagedAgentFixtures.Principals(),
             resolvedWorkspaces,
             workflows ?? new FakeWorkflowStorePort(),
             new FakeWorkflowWorkspacePort(),
@@ -1641,6 +1641,28 @@ public sealed class ManagedAgentCopyServiceTests
         Assert.Empty(Directory.EnumerateFileSystemEntries(workspace.Root));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServicePrincipalCopyUsesMatchingDeploymentCoordinates(bool workflow)
+    {
+        var (workspace, store, _) = workflow ? LocalWorkflowSource() : LocalSource();
+        using var disposable = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var agent = Assert.Single(store.Read(workspace.Root).ManagedAgents);
+        ((IAgentDeploymentRegistry)store).Add(workspace.Root, ManagedAgentFixtures.Deployment() with
+        {
+            AgentId = agent.AgentId, AgentType = agent.AgentType, DataverseUrl = CopilotTestFixtures.DataverseOrganization,
+        });
+        var (environments, principals, _) = await ProfilePrincipalPreflightTests.ContextAsync(
+            AuthPrincipalType.ServicePrincipal, dataverseCoordinates: false);
+
+        var result = await Create(store, new FakeCopyPort(), resolver: environments, principals: principals)
+            .CopyAsync(workflow ? LocalWorkflowRequest() : LocalRequest(), default);
+
+        Assert.Equal("ServicePrincipal", store.Read(workspace.Root).ManagedAgents.Single(item => item.AgentId == result.AgentId).CreatedBy?.ObjectType);
+    }
+
     [Fact]
     public async Task Copy_OfALocalWorkflow_ReadsNothingInTheCloudBeforeStaging()
     {
@@ -1656,7 +1678,7 @@ public sealed class ManagedAgentCopyServiceTests
 
         await Create(store, new FakeCopyPort { OnPrepare = () => environmentReads = client.ListCalls - before }, workspaces, catalog, resolver: resolver, workflows: workflows).CopyAsync(LocalWorkflowRequest(), CancellationToken.None);
 
-        Assert.Equal(1, environmentReads);
+        Assert.Equal(0, environmentReads);
         Assert.Equal([$"read-local:{SourceWorkflowId}"], workflows.Calls);
         Assert.Empty(catalog.RequestedMaximumCounts);
         Assert.Equal(0, catalog.GetAgentCalls);

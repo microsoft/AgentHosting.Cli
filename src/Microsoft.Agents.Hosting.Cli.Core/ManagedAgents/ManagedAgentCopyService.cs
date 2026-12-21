@@ -133,7 +133,7 @@ public sealed class ManagedAgentCopyService
             _registration.RequireProjectIsFree(_agents.List(projectDirectory), projectDirectory, workspaceDirectory, newName, projectChoosesDestination: source.WorkspaceDirectory is null);
             CopyProjectState.RemoveAbandoned(projectDirectory);
 
-            var caller = await _principals.ResolveAsync(cancellationToken).ConfigureAwait(false);
+            var caller = await _principals.ResolveActorAsync(source.Environment, cancellationToken).ConfigureAwait(false);
             var (stagedWorkspace, stagedSource) = await StageAsync(source, staging, folderName, cancellationToken).ConfigureAwait(false);
             var schemaName = stagedSource.SchemaName is not { } sourceSchemaName ? null : explicitSchemaName ?? await _copies.ProposeSchemaNameAsync(stagedWorkspace, sourceSchemaName, newName, cancellationToken).ConfigureAwait(false) ?? throw new UsageException($"No schema name can be generated for '{newName}': the name has no ASCII letters or digits, or the source's longest component name leaves no room for one. Pass --schema-name.");
             var sourceDefinition = Path.Combine(staging.SourceCacheDirectory, SourceDefinitionFileName);
@@ -272,7 +272,8 @@ public sealed class ManagedAgentCopyService
         var identity = _projectIdentities.Require(workspace, record.AgentId);
         AddressedAgentObservation.Observe(_agentObserver, AgentTypes.McsAgent, identity.SchemaName);
         var binding = await _workspaceLocator.FindAsync(workspace, cancellationToken).ConfigureAwait(false);
-        var environment = await _environmentResolver.ResolveAsync(LocalSourceEnvironmentId(request.EnvironmentId, record, binding), cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveAsync(LocalSourceEnvironmentId(request.EnvironmentId, record, binding),
+            LocalCoordinates(sourceProject, record, binding), cancellationToken).ConfigureAwait(false);
 
         return new CopySource(environment, identity.SchemaName, identity.DisplayName, string.IsNullOrWhiteSpace(binding?.AgentId) ? record.McsAgentId : binding.AgentId, record.Description ?? identity.Description, await _catalog.ListAgentsAsync(environment, null, cancellationToken).ConfigureAwait(false), workspace, sourceProject, !string.IsNullOrWhiteSpace(binding?.EnvironmentId));
     }
@@ -284,8 +285,13 @@ public sealed class ManagedAgentCopyService
         AddressedAgentObservation.ObserveResources(_agentObserver, AgentTypes.McsWorkflow, mcsWorkflowId: workflowId.ToString());
         var workflow = await _workflows.ReadLocalAsync(workspace, cancellationToken).ConfigureAwait(false);
 
-        return new CopySource(await _environmentResolver.ResolveAsync(LocalSourceEnvironmentId(request.EnvironmentId, located, null), cancellationToken).ConfigureAwait(false), null, workflow.Name, null, located.Description ?? workflow.Description, null, workspace, sourceProject, false, workflowId);
+        return new CopySource(await _environmentResolver.ResolveAsync(LocalSourceEnvironmentId(request.EnvironmentId, located, null),
+            LocalCoordinates(sourceProject, located, null), cancellationToken).ConfigureAwait(false), null, workflow.Name, null, located.Description ?? workflow.Description, null, workspace, sourceProject, false, workflowId);
     }
+
+    private EnvironmentCoordinates[] LocalCoordinates(string projectDirectory, ManagedAgentRecord agent, CopilotWorkspaceInfo? workspace) =>
+        [.. _resolver.ListDeployments(projectDirectory, agent.AgentId).SelectMany(slot => McsDeploymentFields.Coordinates(slot)),
+            .. McsDeploymentFields.Coordinates(workspace: workspace)];
 
     private static string LocalSourceEnvironmentId(string? requestedEnvironmentId, ManagedAgentRecord record, CopilotWorkspaceInfo? binding)
     {

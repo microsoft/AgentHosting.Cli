@@ -63,6 +63,8 @@ public sealed class PlaygroundCommandTests
             StringComparison.Ordinal);
         Assert.Contains("--plain", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("--target", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("AMS home environment", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("configured targets", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("--query", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("--file", stdout.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("--start-conversation", stdout.ToString(), StringComparison.Ordinal);
@@ -147,7 +149,8 @@ public sealed class PlaygroundCommandTests
             .Select(symbol => symbol.Name)
             .Where(name => name is not "--query" and not "--file" and not "--start-conversation" and not "--conversation-id")
             .Prepend("--target")
-            .Append("--install-playground");
+            .Append("--install-playground")
+            .Append("--site");
 
         Assert.Equal(expected, playground.Implementation.Symbols.Select(symbol => symbol.Name));
         Assert.DoesNotContain(playground.Implementation.Symbols, symbol => symbol.Name == "--agent-harness");

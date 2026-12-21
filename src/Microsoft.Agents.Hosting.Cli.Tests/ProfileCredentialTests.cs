@@ -689,6 +689,40 @@ public sealed class ProfileCredentialTests
         Assert.Empty(h.Backend.Values);
     }
 
+    [Theory]
+    [InlineData(AuthCredentialMethod.ClientSecret)]
+    [InlineData(AuthCredentialMethod.Certificate)]
+    [InlineData(AuthCredentialMethod.DefaultAzureCredential)]
+    public async Task ApplicationTenantMismatchIsRejectedBeforeCredentialReadOrAcquisition(AuthCredentialMethod method)
+    {
+        using var h = new Harness(false);
+        h.Acquisition.Next = method == AuthCredentialMethod.DefaultAzureCredential
+            ? DacToken(ProfileAzureSourceId.EnvironmentClientSecret) : WorkloadToken();
+        var profile = await h.Provider.AuthenticateAsync(new()
+        {
+            Tenant = Tenant, ApplicationId = App,
+            ClientSecret = method == AuthCredentialMethod.ClientSecret ? "protected-only" : null,
+            CertificateDiskPath = method == AuthCredentialMethod.Certificate ? Path.Combine(h.Directory, "synthetic.pfx") : null,
+            ManagedIdentity = method == AuthCredentialMethod.DefaultAzureCredential,
+            Scopes = ["https://service.test/.default"],
+        }, default);
+        try
+        {
+            h.Acquisition.Requests.Clear();
+            h.Acquisition.Validations = 0;
+            h.Backend.Calls = 0;
+
+            var failure = await Assert.ThrowsAsync<TokenClaimException>(() =>
+                h.Provider.AcquireAsync(profile, ["https://service.test/.default"], ObjectId, default));
+
+            Assert.Equal(TokenClaimFailure.WrongTenant, failure.Failure);
+            Assert.Empty(h.Acquisition.Requests);
+            Assert.Equal(0, h.Acquisition.Validations);
+            Assert.Equal(0, h.Backend.Calls);
+        }
+        finally { await h.Provider.RemoveOwnedCredentialAsync(profile, default); }
+    }
+
     [Fact]
     public async Task AcquisitionFailureCleansItsStageAndRetainsPrimaryTypedFailure()
     {

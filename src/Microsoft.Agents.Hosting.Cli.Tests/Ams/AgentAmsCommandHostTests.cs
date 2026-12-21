@@ -196,7 +196,7 @@ public sealed class AgentAmsCommandHostTests
     }
 
     [Fact]
-    public void Delete_Json_HoldsOnlyWhatWasRemoved()
+    public void Delete_Json_HoldsWhatWasRemovedAndWhatAmsKeeps()
     {
         var (exitCode, stdout, _) = Run(new FakeOperations(), new RecordingAmsHandlers(), "agent", "delete", "-aid", Agent, "--non-interactive", "--json");
 
@@ -204,10 +204,29 @@ public sealed class AgentAmsCommandHostTests
         using var document = JsonDocument.Parse(stdout);
         var root = document.RootElement;
         Assert.Equal(AgentAmsDeleteResult.DeletedStatus, root.GetProperty("status").GetString());
+        Assert.Equal(RecordingAmsHandlers.Agent.EnvironmentId, root.GetProperty("environmentId").GetString());
         Assert.Equal(Deployment, Assert.Single(root.GetProperty("deployments").EnumerateArray()).GetProperty("deploymentId").GetString());
         Assert.Equal(JsonValueKind.Array, root.GetProperty("keptBots").ValueKind);
-        Assert.False(root.TryGetProperty("runtimeCopiesKept", out _));
-        Assert.False(root.TryGetProperty("ppmiRegistrationsKept", out _));
+        Assert.Empty(root.GetProperty("runtimeCopiesKept").EnumerateArray());
+        Assert.Empty(root.GetProperty("ppmiRegistrationsKept").EnumerateArray());
+    }
+
+    [Fact]
+    public void Delete_Json_OfAnAgentAmsAlreadyDeleted_HoldsTheFinishAndWhatAmsKeeps()
+    {
+        var handlers = new RecordingAmsHandlers { DeleteResult = new AgentAmsDeleteResult { Status = AgentAmsDeleteResult.FinishedStatus, AgentId = Agent, EnvironmentId = "env-home", RuntimeCopiesKept = [new AgentAmsKeptResource { DeploymentId = Deployment, EnvironmentId = "env-2" }], PpmiRegistrationsKept = [new AgentAmsKeptResource { DeploymentId = Deployment, ManagedIdentityId = "mi-1" }] } };
+
+        var (exitCode, stdout, _) = Run(new FakeOperations(), handlers, "agent", "delete", "-aid", Agent, "--non-interactive", "--json");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        using var document = JsonDocument.Parse(stdout);
+        var root = document.RootElement;
+        Assert.Equal("agent-delete-finished", root.GetProperty("status").GetString());
+        Assert.Equal("env-home", root.GetProperty("environmentId").GetString());
+        var copy = Assert.Single(root.GetProperty("runtimeCopiesKept").EnumerateArray());
+        Assert.Equal(Deployment, copy.GetProperty("deploymentId").GetString());
+        Assert.Equal("env-2", copy.GetProperty("environmentId").GetString());
+        Assert.Equal("mi-1", Assert.Single(root.GetProperty("ppmiRegistrationsKept").EnumerateArray()).GetProperty("managedIdentityId").GetString());
     }
 
     [Fact]

@@ -11,7 +11,9 @@ public sealed record AmsDeploymentCreateTransportRequest
     public required string AgentId { get; init; }
     public required string DeploymentName { get; init; }
     public required string DeploymentType { get; init; }
-    public required string EntraId { get; init; }
+
+    /// <summary>The Entra application id, or null for a Default identity, whose application AMS creates.</summary>
+    public string? EntraId { get; init; }
     public required string EntraIdType { get; init; }
     public required string Language { get; init; }
     public required string LanguageVersion { get; init; }
@@ -35,6 +37,12 @@ public sealed record AmsDeploymentResult
     /// <summary>The state of a record that is being deleted.</summary>
     public const string DeletingState = "Deleting";
 
+    /// <summary>The identity type of an agent identity that the customer created from a blueprint.</summary>
+    public const string BlueprintIdentityType = "Blueprint";
+
+    /// <summary>The identity type whose application AMS creates at the first deploy.</summary>
+    public const string DefaultIdentityType = "Default";
+
     public string? ClientRequestId { get; init; }
     public string? ServiceRequestId { get; init; }
     public required string DeploymentId { get; init; }
@@ -55,7 +63,9 @@ public sealed record AmsDeploymentResult
     public required string AgentType { get; init; }
     public required string DeploymentName { get; init; }
     public required string DeploymentType { get; init; }
-    public required string EntraId { get; init; }
+
+    /// <summary>The Entra application id, or null for a Default identity before its first deploy.</summary>
+    public string? EntraId { get; init; }
     public required string EntraIdType { get; init; }
     public required string Language { get; init; }
     public required string LanguageVersion { get; init; }
@@ -71,6 +81,9 @@ public sealed record AmsDeploymentResult
     /// <summary>Whether AMS has started deleting the deployment and refuses changes to it.</summary>
     public bool IsDeleting { get; init; }
     public string? ManagedIdentityId { get; init; }
+
+    /// <summary>The federated identity credential AMS returns once, from the first deploy of an App Registration or Blueprint deployment.</summary>
+    public AgentDeploymentFederatedIdentityCredential? FederatedIdentityCredential { get; init; }
     public AgentDeploymentBotService? BotService { get; init; }
 
     /// <summary>Whether the deployment runs, or is being put live, in its target environment.</summary>

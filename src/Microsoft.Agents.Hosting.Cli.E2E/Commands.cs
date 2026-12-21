@@ -106,7 +106,7 @@ public static class Commands
     /// <param name="cancellationToken">Cancels the operation.</param>
     private static async Task<IReadOnlyList<LedgerEntry>> ReleaseResourcesAsync(HarnessEnvironment environment, CancellationToken cancellationToken)
     {
-        var cleanup = new Cleanup(environment.Run.Msagent, environment.Run.Azure, environment.Run.Cloud, environment.Run.Transcript, environment.Run.Standalone);
+        var cleanup = new Cleanup(environment.Run.Msagent, environment.Run.Azure, environment.Run.Cloud, environment.Run.Transcript, ConnectorDeleter(environment.Run.Config, environment.Run.Transcript, environment.Run.Standalone), environment.Run.Standalone);
 
         return await cleanup.RunAsync(environment.Run.Ledger, cancellationToken).ConfigureAwait(false);
     }
@@ -134,7 +134,8 @@ public static class Commands
 
         var msagent = new MsagentCli(binary, transcript, CrashDumps.DirectoryFor(runDirectory), config.Mcs.ForbiddenEnvironmentIds);
         var azure = new AzureCli(transcript);
-        var orphans = await new Cleanup(msagent, azure, new CloudProbe(msagent, azure), transcript, ReopenForCleanup(ledger) ? await StandaloneForCleanupAsync(config, runDirectory, transcript, cancellationToken).ConfigureAwait(false) : null).RunAsync(ledger, cancellationToken).ConfigureAwait(false);
+        var standalone = ReopenForCleanup(ledger) ? await StandaloneForCleanupAsync(config, runDirectory, transcript, cancellationToken).ConfigureAwait(false) : null;
+        var orphans = await new Cleanup(msagent, azure, new CloudProbe(msagent, azure), transcript, ConnectorDeleter(config, transcript, standalone), standalone).RunAsync(ledger, cancellationToken).ConfigureAwait(false);
 
         new Reporter(!options.NoColour).Summary(
             RunReport.From(runId, DateTimeOffset.UtcNow, TimeSpan.Zero, new MsagentBinary(binary, "cleanup", "unknown"), [], ledger.Entries),
@@ -163,6 +164,8 @@ public static class Commands
         Console.WriteLine($"Standalone-workflow oracle: {probed.Reason(Capability.StandaloneOracle)}");
         return standalone;
     }
+
+    private static DataverseProbe ConnectorDeleter(E2EConfig config, Transcript transcript, StandaloneServices? standalone) => standalone?.Dataverse ?? new DataverseProbe(new AzTokens(config.TenantId), transcript);
 
     /// <summary>Re-prints a previous run from its persisted report.</summary>
     public static int Report(CommandOptions options)

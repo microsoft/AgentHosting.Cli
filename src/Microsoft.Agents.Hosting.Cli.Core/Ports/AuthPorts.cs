@@ -137,7 +137,31 @@ public readonly record struct AuthProfileTelemetryContext(
     string? Authority,
     CloudInstance Cloud,
     Guid TenantId,
-    Guid? PrincipalObjectId);
+    Guid? PrincipalObjectId)
+{
+    /// <summary>
+    /// Reads the profile tenant and includes a verified principal only when its authenticated tenant matches.
+    /// </summary>
+    public static AuthProfileTelemetryContext? FromProfile(AuthProfile? profile)
+    {
+        if (profile is null
+            || string.IsNullOrWhiteSpace(profile.AccountKey)
+            || !Guid.TryParse(profile.TenantId, out Guid tenantId)
+            || tenantId == Guid.Empty)
+        {
+            return null;
+        }
+
+        Guid? principalObjectId =
+            Guid.TryParse(profile.AuthenticatedTenantId, out Guid authenticatedTenantId)
+            && authenticatedTenantId == tenantId
+            && Guid.TryParse(profile.PrincipalObjectId, out Guid principal)
+            && principal != Guid.Empty
+                ? principal
+                : null;
+        return new(profile.AccountKey, profile.ClientId, profile.Authority, profile.Cloud, tenantId, principalObjectId);
+    }
+}
 
 /// <summary>
 /// Read-only optional metadata seam over the existing profile store. It never acquires a token,
@@ -145,7 +169,7 @@ public readonly record struct AuthProfileTelemetryContext(
 /// </summary>
 public interface IAuthProfileTelemetryStore
 {
-    /// <summary>Returns verified metadata for the active profile, or no context when unavailable.</summary>
+    /// <summary>Returns the active profile tenant with any matching verified principal, or no context when unavailable.</summary>
     ValueTask<AuthProfileTelemetryContext?> GetActiveTelemetryContextAsync(
         CancellationToken cancellationToken);
 }

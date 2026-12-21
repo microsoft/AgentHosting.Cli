@@ -117,6 +117,7 @@ public sealed class CliOutputRenderer
                 BlueprintIdentityProvisioningException blueprint => blueprint.PartialReport,
                 AppRegistrationIdentityProvisioningException appReg => appReg.PartialReport,
                 PackagePublicationException publication => publication.PartialResult,
+                ManagedAgentException managed => managed.PartialResult,
                 _ => null,
             };
         }

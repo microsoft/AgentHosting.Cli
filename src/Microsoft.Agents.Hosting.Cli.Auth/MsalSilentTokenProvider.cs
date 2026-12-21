@@ -124,6 +124,7 @@ public sealed class MsalSilentTokenProvider :
             {
                 builder = client.AcquireTokenSilent(requestedScopes, account);
             }
+
             else if (useBroker)
             {
                 builder = client.AcquireTokenSilent(requestedScopes, PublicClientApplication.OperatingSystemAccount);
@@ -323,6 +324,17 @@ public sealed class MsalSilentTokenProvider :
         return string.IsNullOrWhiteSpace(selectedAccountKey)
             ? null
             : accounts.FirstOrDefault(account => IsExactAccount(account, selectedAccountKey));
+    }
+
+    internal ITokenProvider ForProfile(AuthProfile profile) => new CapturedTokenProvider(this, profile);
+
+    private sealed class CapturedTokenProvider(MsalSilentTokenProvider owner, AuthProfile profile) : ITokenProvider
+    {
+        public Task<TokenAcquisitionResult> AcquireTokenSilentAsync(string resource, string? targetTenantId, CancellationToken cancellationToken) =>
+            AcquireTokenSilentAsync([PacResourceScopeNormalizer.ForProfile(profile).ToDefaultScope(resource)], targetTenantId, cancellationToken);
+
+        public Task<TokenAcquisitionResult> AcquireTokenSilentAsync(IReadOnlyList<string> scopes, string? targetTenantId, CancellationToken cancellationToken) =>
+            owner.AcquireForProfileAsync(profile, scopes, targetTenantId, cancellationToken);
     }
 
     internal static void EnsureLegacyUser(AuthProfile profile)

@@ -23,6 +23,7 @@ public sealed class AmsDeploymentAdapterTests
     private const string Commit = "0123456789abcdef0123456789abcdef01234567";
     private const string EntityTag = "\"0x8DE1\"";
     private const string TunnelEndpoint = "https://contoso-3978.usw2.devtunnels.ms/api/messages";
+    private const string ManagedIdentity = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     private const string DeploymentsRoute = $"https://api.powerplatform.com/agenthosting/environments/{Home}/agents/{Agent}/deployments";
     private static readonly string Digest = new('a', 64);
 
@@ -79,6 +80,16 @@ public sealed class AmsDeploymentAdapterTests
         Sku = "F0",
         Endpoint = TunnelEndpoint,
     };
+
+    private static readonly string FederatedCredentialBody =
+        $$"""
+        {
+          "name": "ams-fic",
+          "issuer": "https://login.microsoftonline.com/{{Tenant}}/v2.0",
+          "subject": "{{ManagedIdentity}}",
+          "audiences": ["api://AzureADTokenExchange"]
+        }
+        """;
 
     [Fact]
     public async Task Read_GetsTheDeploymentOnTheControlPlaneWithTheReadPermission()
@@ -202,6 +213,19 @@ public sealed class AmsDeploymentAdapterTests
         Assert.True(result.IsCustomEndpoint);
         Assert.Equal(TunnelEndpoint, result.RequestedEndpoint);
         Assert.Null(result.RuntimeEndpoint);
+    }
+
+    [Fact]
+    public async Task Create_ForADefaultIdentity_SendsNoAudienceAndReadsTheRecordWithoutAnApplicationId()
+    {
+        var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.Created, WithEntraApplication(NotDeployedBody(Deployment, "dev-proof"), "\"Default\"", null)));
+
+        var result = await Adapter(handler, ReadAndUpdateTokens()).CreateAsync(CreateRequest() with { EntraId = null, EntraIdType = "Default" }, default);
+
+        Assert.Equal(
+            JsonNode.Parse($$"""{ "agentType": "CodeAgent", "deploymentType": "Test", "deploymentName": "dev-proof", "environmentId": "{{Target}}", "entraAppIdType": "Default", "language": "Python", "languageVersion": "3.12" }""")!.ToJsonString(),
+            JsonNode.Parse(Assert.Single(handler.Requests).Body)!.ToJsonString());
+        Assert.Equal(((string?)null, "Default"), (result.EntraId, result.EntraIdType));
     }
 
     [Theory]
@@ -464,6 +488,86 @@ public sealed class AmsDeploymentAdapterTests
     }
 
     [Fact]
+    public async Task Deploy_ReadsTheFederatedIdentityCredentialAmsReturnsOnce()
+    {
+        var body = JsonNode.Parse(DeploymentBody)!.AsObject();
+        body["managedIdentityId"] = ManagedIdentity;
+        body["federatedIdentityCredential"] = JsonNode.Parse(FederatedCredentialBody);
+
+        var result = await Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body.ToJsonString())), ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default);
+
+        Assert.Equivalent(new AgentDeploymentFederatedIdentityCredential { Name = "ams-fic", Issuer = $"https://login.microsoftonline.com/{Tenant}/v2.0", Subject = ManagedIdentity, Audiences = ["api://AzureADTokenExchange"] }, result.FederatedIdentityCredential, strict: true);
+        Assert.Equal(ManagedIdentity, result.ManagedIdentityId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deploy_WithoutAFederatedIdentityCredential_HasNone(bool sentAsNull)
+    {
+        var body = JsonNode.Parse(DeploymentBody)!.AsObject();
+        if (sentAsNull)
+        {
+            body["federatedIdentityCredential"] = null;
+        }
+
+        Assert.Null((await Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body.ToJsonString())), ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default)).FederatedIdentityCredential);
+    }
+
+    [Theory]
+    [InlineData("\"private-response-detail\"")]
+    [InlineData("42")]
+    [InlineData("[]")]
+    [InlineData("true")]
+    [InlineData("{}")]
+    [InlineData("""{"issuer":"i","subject":"private-response-detail","audiences":["a"]}""")]
+    [InlineData("""{"name":"n","subject":"private-response-detail","audiences":["a"]}""")]
+    [InlineData("""{"name":"n","issuer":"private-response-detail","audiences":["a"]}""")]
+    [InlineData("""{"name":"n","issuer":"i","subject":"private-response-detail"}""")]
+    [InlineData("""{"name":"n","issuer":"i","subject":"private-response-detail","audiences":null}""")]
+    [InlineData("""{"name":"n","issuer":"i","subject":"private-response-detail","audiences":[]}""")]
+    [InlineData("""{"name":"n","issuer":"i","subject":"private-response-detail","audiences":"a"}""")]
+    [InlineData("""{"name":"n","issuer":"i","subject":"private-response-detail","audiences":[" "]}""")]
+    [InlineData("""{"name":"n","issuer":"i","subject":"private-response-detail","audiences":[42]}""")]
+    [InlineData("""{"name":" ","issuer":"i","subject":"private-response-detail","audiences":["a"]}""")]
+    [InlineData("""{"name":{},"issuer":"i","subject":"private-response-detail","audiences":["a"]}""")]
+    public async Task Deploy_AMalformedFederatedIdentityCredential_IsRejected(string credential)
+    {
+        var body = JsonNode.Parse(DeploymentBody)!.AsObject();
+        body["federatedIdentityCredential"] = JsonNode.Parse(credential);
+
+        var exception = await Assert.ThrowsAsync<AgentDeployException>(() => Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body.ToJsonString())), ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default));
+
+        Assert.Equal("invalid-ams-response", exception.ErrorKind);
+        Assert.DoesNotContain("private-response-detail", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("\"Default\"", null, null)]
+    [InlineData("2", "null", null)]
+    [InlineData("\"default\"", "\"\"", null)]
+    [InlineData("\"Default\"", "\" \"", null)]
+    [InlineData("\"Default\"", $"\"{Entra}\"", Entra)]
+    public async Task Read_ADefaultRecord_HasAnApplicationIdOnlyOnceAmsCreatedIt(string entraAppIdType, string? entraAppId, string? expected)
+    {
+        var result = await Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, WithEntraApplication(NotDeployedBody(Deployment, "dev-default"), entraAppIdType, entraAppId))), ReadAndUpdateTokens()).ReadAsync(Reference(), default);
+
+        Assert.Equal((expected, "Default"), (result.EntraId, result.EntraIdType));
+    }
+
+    [Theory]
+    [InlineData("\"Default\"", "{}")]
+    [InlineData("\"Default\"", "42")]
+    [InlineData("\"Default\"", "[]")]
+    [InlineData("\"Default\"", "false")]
+    [InlineData("\"Blueprint\"", null)]
+    [InlineData("\"Blueprint\"", "\" \"")]
+    public async Task Read_AnInvalidApplicationIdForTheIdentityKind_IsRejected(string entraAppIdType, string? entraAppId)
+    {
+        Assert.Equal("invalid-ams-response", (await Assert.ThrowsAsync<AgentDeployException>(() => Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, WithEntraApplication(DeploymentBody, entraAppIdType, entraAppId))), ReadAndUpdateTokens()).ReadAsync(Reference(), default))).ErrorKind);
+    }
+
+    [Fact]
     public async Task Redirect_IsRejectedWithoutASecondCredentialBearingRequest()
     {
         var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Redirect(HttpStatusCode.TemporaryRedirect, "https://attacker.example/collect"));
@@ -602,6 +706,19 @@ public sealed class AmsDeploymentAdapterTests
         body.Remove("packageSizeInBytes");
         body.Remove("commitId");
         body.Remove("endpoint");
+        return body.ToJsonString();
+    }
+
+    private static string WithEntraApplication(string deploymentBody, string entraAppIdType, string? entraAppId)
+    {
+        var body = JsonNode.Parse(deploymentBody)!.AsObject();
+        body["entraAppIdType"] = JsonNode.Parse(entraAppIdType);
+        body.Remove("entraAppId");
+        if (entraAppId is not null)
+        {
+            body["entraAppId"] = JsonNode.Parse(entraAppId);
+        }
+
         return body.ToJsonString();
     }
 

@@ -1,4 +1,5 @@
 using Microsoft.Agents.Hosting.Cli.Core.Environments;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
@@ -12,14 +13,31 @@ public sealed class CopilotEnvironmentResolver
 {
     private readonly EnvironmentSelectionService _environments;
     private readonly PowerPlatformCloudMap _cloudMap;
+    private readonly ICopilotEnvironmentIdentityPort? _identity;
 
     /// <summary>Creates a resolver over <paramref name="environments"/>.</summary>
     /// <param name="environments">The environment selection service.</param>
     /// <param name="cloudMap">Decides which Dataverse organizations this cloud serves.</param>
-    public CopilotEnvironmentResolver(EnvironmentSelectionService environments, PowerPlatformCloudMap cloudMap)
+    /// <param name="identity">Verifies unverified organization coordinates before remote writes.</param>
+    public CopilotEnvironmentResolver(EnvironmentSelectionService environments, PowerPlatformCloudMap cloudMap,
+        ICopilotEnvironmentIdentityPort? identity = null)
     {
         _environments = environments ?? throw new ArgumentNullException(nameof(environments));
         _cloudMap = cloudMap ?? throw new ArgumentNullException(nameof(cloudMap));
+        _identity = identity;
+    }
+
+    /// <summary>Verifies locally recorded coordinates once before writing to the captured organization.</summary>
+    public async Task<CopilotEnvironmentContext> VerifyForWriteAsync(
+        CopilotEnvironmentContext environment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (environment.DataverseIdentityVerified) return environment;
+        var identity = _identity ?? throw new AuthenticationContextException(
+            "No Dataverse organization-identity verifier is configured for the captured write target.");
+        await identity.VerifyAsync(environment, cancellationToken).ConfigureAwait(false);
+        return environment with { DataverseIdentityVerified = true };
     }
 
     /// <summary>Resolves the environment context for one command.</summary>
@@ -27,12 +45,32 @@ public sealed class CopilotEnvironmentResolver
     /// <param name="cancellationToken">Cancels the resolution.</param>
     /// <returns>The resolved environment context.</returns>
     public async Task<CopilotEnvironmentContext> ResolveAsync(string? environmentId, CancellationToken cancellationToken) =>
-        ToContext(await _environments.ResolveForCommandAsync(environmentId, cancellationToken).ConfigureAwait(false));
+        await ResolveAsync(environmentId, [], cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Resolves identity coordinates for local registration without requiring Dataverse.</summary>
+    public Task<PowerPlatformEnvironment> ResolveIdentityAsync(
+        string? environmentId, IReadOnlyList<EnvironmentCoordinates> coordinates, CancellationToken cancellationToken) =>
+        _environments.ResolveForCommandAsync(environmentId, coordinates, cancellationToken);
+
+    /// <summary>Resolves using existing coordinates belonging to the selected target.</summary>
+    public async Task<CopilotEnvironmentContext> ResolveAsync(
+        string? environmentId, IReadOnlyList<EnvironmentCoordinates> coordinates, CancellationToken cancellationToken,
+        bool requireUser = false) =>
+        await RequireDataverseAsync(await _environments.ResolveForCommandAsync(environmentId, coordinates, cancellationToken, requireUser).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
 
     /// <summary>Resolves an additional target without reading another active profile.</summary>
     public async Task<CopilotEnvironmentContext> ResolveForContextAsync(
         EnvironmentResolutionContext context, string environmentId, CancellationToken cancellationToken) =>
-        ToContext(await _environments.ResolveForProfileAsync(context.Profile, environmentId, cancellationToken).ConfigureAwait(false));
+        await RequireDataverseAsync(await _environments.ResolveForProfileAsync(context.Profile, environmentId, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Resolves an additional target using matching local coordinates and the already captured profile.</summary>
+    public async Task<CopilotEnvironmentContext> ResolveForContextAsync(
+        EnvironmentResolutionContext context, string environmentId, IReadOnlyList<EnvironmentCoordinates> coordinates,
+        CancellationToken cancellationToken) =>
+        await RequireDataverseAsync(await _environments.ResolveForContextAsync(context, environmentId, coordinates, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
 
     /// <summary>Resolves the explicit or the active environment from the environment inventory, so its Dataverse organization is current.</summary>
     /// <param name="environmentId">An explicit environment id, or <see langword="null"/> for the active selection.</param>
@@ -40,9 +78,7 @@ public sealed class CopilotEnvironmentResolver
     /// <returns>The resolved environment context.</returns>
     public async Task<CopilotEnvironmentContext> ResolveFromInventoryAsync(string? environmentId, CancellationToken cancellationToken)
     {
-        var resolved = await ResolveAsync(environmentId, cancellationToken).ConfigureAwait(false);
-
-        return environmentId is null ? await ResolveForContextAsync(resolved.Context!, resolved.EnvironmentId, cancellationToken).ConfigureAwait(false) : resolved;
+        return ToContext(await _environments.DiscoverForCommandAsync(environmentId, cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -64,6 +100,16 @@ public sealed class CopilotEnvironmentResolver
         };
     }
 
+    private async Task<CopilotEnvironmentContext> RequireDataverseAsync(
+        PowerPlatformEnvironment environment, CancellationToken cancellationToken)
+    {
+        if (environment.InstanceUrl is null && !environment.DataverseIdentityVerified
+            && environment.Context?.Profile.PrincipalType == AuthPrincipalType.User)
+            environment = await _environments.DiscoverForProfileAsync(
+                environment.Context.Profile, environment.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        return ToContext(environment);
+    }
+
     private CopilotEnvironmentContext ToContext(PowerPlatformEnvironment environment)
     {
         if (TryToContext(environment) is { } context)
@@ -82,6 +128,7 @@ public sealed class CopilotEnvironmentResolver
             ? new CopilotEnvironmentContext
             {
                 EnvironmentId = environment.EnvironmentId,
+                DataverseIdentityVerified = environment.DataverseIdentityVerified,
                 Context = environment.Context,
                 TenantId = environment.TenantId,
                 DataverseOrganization = dataverseOrganization,

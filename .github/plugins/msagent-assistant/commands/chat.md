@@ -56,8 +56,16 @@ label is descriptive, not registry verification. Do not register or clone
 anything implicitly; stop if the target cannot be established.
 
 Run `msagent auth status --json` before a new conversation. If sign-in or a
-different account is needed, ask the user before the separate `auth login` or
-account-switch operation. Do not assume that `--json` disables interaction.
+different profile is needed, ask before separate `auth create` or profile selection.
+Status alone does not prove token freshness or service authorization.
+Existing application profiles can use public-cloud production app-only `test ask` without interactive
+user login. The published agent must support app invocation, share access with the same-tenant
+application, and use appropriate authentication. Invoke application permission/admin consent
+and supported shared-account tools without end-user authentication are required.
+Never fall back to delegated consent or another profile on an SP failure.
+Do not assume that `--json` disables user-profile interaction. A supplied cloud-ID lookup
+below also requires matching Dataverse coordinates; do not attempt SP environment discovery
+or edit generated state when they are missing.
 
 ### Verify a supplied cloud ID before every turn
 
@@ -65,6 +73,10 @@ For either route, resolve the selected target's schema and environment. For a
 registered target, use the selected deployment's `environmentId` and the owning
 record's `mcsSchemaName`; ask for any missing schema rather than guessing.
 Require any user-supplied schema or environment to agree with those values.
+`agent list` requires a user profile for every scope/type. With SP, stop if a supplied cloud
+ID requires this lookup; do not run it, silently switch profiles, or skip the constraint.
+Ask the user to revise the request or separately authorize user-profile verification.
+
 When a cloud `mcsAgentId` was supplied, run:
 
 ```text

@@ -172,6 +172,55 @@ public sealed class PlaygroundCommandHostTests
                 : null;
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task HostedDirectLineRequiresAmsFeatureButJsonStillReachesLazyRejection(bool enabled, bool json)
+    {
+        var handler = new RecordingHandler();
+        var cli = new AgentHostCli(
+            new FakeOperations(),
+            new HandlerProvider(handler),
+            enabled
+                ? new TestFeatureFlags(FeatureName.LiveTestFeatures, FeatureName.AmsFeatures)
+                : new TestFeatureFlags(FeatureName.LiveTestFeatures));
+        var arguments = new List<string>
+        {
+            "test", "playground", "--target", "directline",
+            "--agent-id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "--deployment-id", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        };
+        if (json)
+        {
+            arguments.Add("--json");
+        }
+
+        var exitCode = await cli.InvokeAsync(
+            arguments.ToArray(), new StringWriter(), new StringWriter(), color: false);
+
+        Assert.Equal(enabled || json ? 0 : 2, exitCode);
+        Assert.Equal(enabled || json ? 1 : 0, handler.Calls);
+    }
+
+    [Fact]
+    public async Task HostedDirectLineBindsAmsNamesHomeAndSite()
+    {
+        var handler = new RecordingHandler();
+        var cli = new AgentHostCli(new FakeOperations(), new HandlerProvider(handler), TestFeatureFlags.Everything);
+
+        Assert.Equal(0, await cli.InvokeAsync(
+            ["test", "playground", "--target", "directline", "--agent-name", "hosted",
+             "--deployment-name", "dev", "--environment-id", "home", "--site", "web", "--non-interactive"],
+            new StringWriter(), new StringWriter(), color: false));
+
+        Assert.Equal("hosted", handler.Request!.AgentName);
+        Assert.Equal("dev", handler.Request.DeploymentName);
+        Assert.Equal("home", handler.Request.EnvironmentId);
+        Assert.Equal("web", handler.Request.SiteName);
+        Assert.True(handler.Request.NonInteractive);
+    }
+
     private sealed class RecordingHandler : ICommandHandler<PlaygroundRequest, ILiveTestStreamingResult>
     {
         public int Calls { get; private set; }

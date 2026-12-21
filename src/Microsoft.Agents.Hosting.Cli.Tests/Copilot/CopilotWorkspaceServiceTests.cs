@@ -2,12 +2,13 @@ using Microsoft.Agents.Hosting.Cli.Core.Copilot;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
+using Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.Copilot;
 
 public sealed class CopilotWorkspaceServiceTests
 {
-    private static CopilotWorkspaceService Create(FakeCopilotWorkspacePort workspaces, FakeCopilotCatalogPort? catalog = null, FakeCopilotFileSystem? fileSystem = null, string? instanceUrl = CopilotTestFixtures.DataverseOrganization)
+    private static CopilotWorkspaceService Create(ICopilotWorkspacePort workspaces, FakeCopilotCatalogPort? catalog = null, FakeCopilotFileSystem? fileSystem = null, string? instanceUrl = CopilotTestFixtures.DataverseOrganization)
     {
         var files = fileSystem ?? new FakeCopilotFileSystem();
 
@@ -71,16 +72,69 @@ public sealed class CopilotWorkspaceServiceTests
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Push_PassesTheOverwriteDecisionToThePort(bool overwrite, bool overwriteCustomConnectors)
+    {
+        var workspaces = new FakeCopilotWorkspacePort();
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
+
+        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = overwriteCustomConnectors }, CancellationToken.None);
+
+        Assert.Equal(overwrite, workspaces.LastPushOverwrite);
+        Assert.Equal(overwriteCustomConnectors, workspaces.LastPushOverwriteCustomConnectors);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Push_PassesTheOverwriteDecisionToThePort(bool overwrite)
+    public async Task Push_WithoutAConnectorSetting_LetsConnectorsFollowOverwrite(bool overwrite)
     {
         var workspaces = new FakeCopilotWorkspacePort();
         workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
 
         await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite }, CancellationToken.None);
 
-        Assert.Equal(overwrite, workspaces.LastPushOverwrite);
+        Assert.Equal(overwrite, workspaces.LastPushOverwriteCustomConnectors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_ThroughAPortWithoutTheConnectorOverload_PushesWhenConnectorsFollowOverwrite(bool overwrite)
+    {
+        var workspaces = new RecordingPullWorkspacePort();
+
+        await Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = overwrite }, CancellationToken.None);
+
+        Assert.Equal(1, workspaces.Inner.PushCalls);
+        Assert.Equal(overwrite, workspaces.Inner.LastPushOverwriteCustomConnectors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_ThroughAPortWithoutTheConnectorOverload_RefusesASeparateConnectorSetting(bool overwrite)
+    {
+        var workspaces = new RecordingPullWorkspacePort();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => Create(workspaces).PushAsync(new CopilotPushRequest { Overwrite = overwrite, OverwriteCustomConnectors = !overwrite }, CancellationToken.None));
+
+        Assert.Equal(0, workspaces.Inner.PushCalls);
+    }
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(0, 0)]
+    [InlineData(5, 5)]
+    public async Task Push_ThroughAPortWithoutTheConnectorOverload_ReportsItsPushedCountOrElseTheComponentsAndWorkflowsItSent(int? reported, int expected)
+    {
+        var workspaces = new RecordingPullWorkspacePort(new FakeCopilotWorkspacePort { PushedItemCountReturns = reported, AuxiliaryChangeCountReturns = 1 });
+        workspaces.Inner.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
+
+        var result = await Create(workspaces).PushAsync(new CopilotPushRequest(), CancellationToken.None);
+
+        Assert.Equal((1, 1, expected), (result.ComponentCount, result.AuxiliaryChangeCount, result.PushedItemCount));
     }
 
     [Fact]
@@ -109,6 +163,21 @@ public sealed class CopilotWorkspaceServiceTests
 
         Assert.Equal("pushed", result.Status);
         Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public async Task Push_CarriesConnectorFailuresApartFromWarnings()
+    {
+        var workspaces = new FakeCopilotWorkspacePort();
+        var connector = CopilotTestFixtures.ConnectorFailure("Weather");
+        workspaces.LocalChanges.Add(CopilotTestFixtures.Change("Greeting"));
+        workspaces.PushWarnings.Add("Workflow 'Escalate' is not running: the service left it disabled.");
+        workspaces.PushConnectorFailuresByDirectory["/work"] = [connector];
+
+        var result = await Create(workspaces).PushAsync(new CopilotPushRequest(), CancellationToken.None);
+
+        Assert.Equal([connector], result.ConnectorFailures);
+        Assert.Equal(["Workflow 'Escalate' is not running: the service left it disabled."], result.Warnings);
     }
 
     [Fact]

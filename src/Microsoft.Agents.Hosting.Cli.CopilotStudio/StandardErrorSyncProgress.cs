@@ -9,6 +9,7 @@ namespace Microsoft.Agents.Hosting.Cli.CopilotStudio;
 public sealed class StandardErrorSyncProgress : ISyncProgress
 {
     private const string FailurePrefix = "Failed to ";
+    private const string ReadOnlyComponentsPrefix = "Read-only components:";
     private readonly TextWriter _standardError;
     private readonly bool _verbose;
     private readonly TimeProvider _clock;
@@ -31,7 +32,7 @@ public sealed class StandardErrorSyncProgress : ISyncProgress
     /// <param name="message">The progress message.</param>
     public void Report(string message)
     {
-        if (!string.IsNullOrWhiteSpace(message) && (_verbose || IsFailure(message)))
+        if (!string.IsNullOrWhiteSpace(message) && (_verbose || IsFailure(message) || message.StartsWith(ReadOnlyComponentsPrefix, StringComparison.Ordinal)))
         {
             if (_verbose)
             {

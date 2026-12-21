@@ -1,5 +1,9 @@
 # MSAgent CLI evaluation commands
 
+All evaluation and test-set verbs require a user profile, including list, show, and export.
+Application/SP profiles are unsupported; app-only `test ask` does not enable maker evaluations.
+See the [SP support matrix](Command_Auth.md#service-principal-support).
+
 [Back to agent commands](Command_Agent.md)
 
 ## Subcommands

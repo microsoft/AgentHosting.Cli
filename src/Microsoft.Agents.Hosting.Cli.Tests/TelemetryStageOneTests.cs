@@ -325,7 +325,7 @@ public sealed class TelemetryStageOneTests
         Assert.Equal(0, exitCode);
         Assert.Empty(stderr.ToString());
         Assert.Equal(1, resolver.ResolveCalls);
-        Assert.Equal(TelemetryEnvironmentTarget.Unknown, resolver.LastTarget);
+        Assert.Equal(TelemetryEnvironmentTarget.Absent, resolver.LastTarget);
         Assert.Equal(TelemetryLocation.Europe, resolver.LastDestination?.Location);
         Assert.Equal(2, events.Length);
         Assert.All(events, item =>

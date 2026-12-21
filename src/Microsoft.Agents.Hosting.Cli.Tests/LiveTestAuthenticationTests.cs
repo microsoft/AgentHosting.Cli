@@ -1,5 +1,6 @@
 using Microsoft.Agents.Hosting.Cli.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Auth;
+using Microsoft.Agents.Hosting.Cli.Core.Environments;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
@@ -12,6 +13,93 @@ public sealed class LiveTestAuthenticationTests
     private const string ActiveUser = "alice@contoso.com";
 
     private static readonly AgentHostClientAppConfiguration LiveTestClient = AgentHostClientAppConfiguration.Create(ClientId, FakePlatformInfo.Linux());
+
+    [Theory]
+    [InlineData(CloudInstance.UsGov, PowerPlatformApiRing.Production)]
+    [InlineData(CloudInstance.Public, PowerPlatformApiRing.Preprod)]
+    public async Task CaptureRejectsUnsupportedApplicationTargetBeforeAcquisition(CloudInstance cloud, PowerPlatformApiRing ring)
+    {
+        using var directory = new TempDir();
+        var profiles = InMemoryAuthProfileStore.SignedOut();
+        await profiles.UpsertAsync(new AuthProfile
+        {
+            ProfileId = "app", AccountKey = "app", Username = string.Empty, TenantId = TargetTenant, ClientId = ClientId,
+            PrincipalType = AuthPrincipalType.ServicePrincipal, Cloud = cloud, Ring = ring,
+        }, default);
+        var credentials = new RecordingCredentials(false);
+        var silent = new MsalSilentTokenProvider(FakeClientProviders.Create(FakePlatformInfo.Linux(), directory.Path),
+            profiles, profileCredentials: credentials);
+        var acquisition = new RecordingAcquisition(new TokenAcquisitionResult { AccessToken = "unused", TenantId = TargetTenant });
+        var provider = new MsalLiveTestTokenProvider(silent, acquisition, Options(), FakePlatformInfo.Linux(), profiles);
+
+        await Assert.ThrowsAsync<UsageException>(() => provider.CaptureAsync(default));
+
+        Assert.Empty(credentials.Profiles);
+        Assert.Equal(0, acquisition.CallCount);
+    }
+
+    [Theory]
+    [InlineData(AuthPrincipalType.User, false)]
+    [InlineData(AuthPrincipalType.User, true)]
+    [InlineData(AuthPrincipalType.ServicePrincipal, false)]
+    [InlineData(AuthPrincipalType.ServicePrincipal, true)]
+    public async Task CapturedAuthenticationUsesOneProfileForPreflightAndCallbacks(AuthPrincipalType mode, bool interactionRequired)
+    {
+        using var directory = new TempDir();
+        var profiles = InMemoryAuthProfileStore.SignedOut();
+        var profile = new AuthProfile
+        {
+            ProfileId = "captured", AccountKey = "captured-account", TenantId = TargetTenant, Username = string.Empty,
+            PrincipalType = mode, CredentialReference = "owned:test", ClientId = ClientId,
+        };
+        await profiles.UpsertAsync(profile, default);
+        var credentials = new RecordingCredentials(interactionRequired);
+        var silent = new MsalSilentTokenProvider(FakeClientProviders.Create(FakePlatformInfo.Linux(), directory.Path),
+            profiles, profileCredentials: credentials);
+        var acquisition = new RecordingAcquisition(new TokenAcquisitionResult { AccessToken = "consented", TenantId = TargetTenant });
+        var provider = new MsalLiveTestTokenProvider(silent, acquisition, Options(), FakePlatformInfo.Linux(), profiles);
+        var captured = await provider.CaptureAsync(default);
+        await profiles.UpsertAsync(profile with { ProfileId = "other", AccountKey = "other-account" }, default);
+
+        if (interactionRequired)
+        {
+            if (mode == AuthPrincipalType.ServicePrincipal)
+                await Assert.ThrowsAsync<InteractionRequiredException>(() => captured.AcquireTokenAsync(TargetTenant, false, default));
+            else
+                Assert.Equal("consented", await captured.AcquireTokenAsync(TargetTenant, false, default));
+        }
+        else
+        {
+            Assert.Equal("captured-token", await captured.AcquireTokenAsync(TargetTenant, false, default));
+            await ((ITokenProvider)captured).AcquireTokenSilentAsync(
+                [mode == AuthPrincipalType.User ? MsalLiveTestTokenProvider.CopilotStudioInvokeScope : "https://api.powerplatform.com/.default"],
+                TargetTenant, default);
+            Assert.Equal(2, credentials.Profiles.Count);
+        }
+
+        Assert.All(credentials.Profiles, item => Assert.Equal("captured", item.ProfileId));
+        Assert.All(credentials.Scopes, scopes => Assert.Equal(
+            [mode == AuthPrincipalType.User ? MsalLiveTestTokenProvider.CopilotStudioInvokeScope : "https://api.powerplatform.com/.default"], scopes));
+        Assert.Equal(interactionRequired && mode == AuthPrincipalType.User ? 1 : 0, acquisition.CallCount);
+        if (acquisition.CallCount > 0) Assert.Equal("captured", acquisition.CapturedProfile?.ProfileId);
+    }
+
+    private sealed class RecordingCredentials(bool interactionRequired) : IProfileCredentialProvider
+    {
+        public List<AuthProfile> Profiles { get; } = [];
+        public List<IReadOnlyList<string>> Scopes { get; } = [];
+        public Task<TokenAcquisitionResult> AcquireAsync(AuthProfile profile, IReadOnlyList<string> scopes, string? targetTenantId, CancellationToken ct)
+        {
+            Profiles.Add(profile);
+            Scopes.Add(scopes);
+            return interactionRequired
+                ? Task.FromException<TokenAcquisitionResult>(new InteractionRequiredException("Application consent is missing."))
+                : Task.FromResult(new TokenAcquisitionResult { AccessToken = "captured-token", TenantId = targetTenantId });
+        }
+        public Task<AuthProfile> AuthenticateAsync(Core.Operations.AuthCreateRequest request, CancellationToken ct) => throw new NotSupportedException();
+        public Task CompleteCreationAsync(AuthProfile profile, CancellationToken ct) => throw new NotSupportedException();
+        public Task RemoveOwnedCredentialAsync(AuthProfile profile, CancellationToken ct) => throw new NotSupportedException();
+    }
 
     [Fact]
     public async Task AcquireDelegatedToken_UsesSharedSilentProviderAndCopilotInvokeScope()
@@ -312,6 +400,7 @@ public sealed class LiveTestAuthenticationTests
         public string InteractionMessage { get; private set; } = string.Empty;
         public string InteractionRemediation { get; private set; } = string.Empty;
         public InteractionRequiredResource InteractionResource { get; private set; }
+        public AuthProfile? CapturedProfile { get; private set; }
 
         public Task<TokenAcquisitionResult> AcquireAsync(
             bool nonInteractive,
@@ -322,7 +411,8 @@ public sealed class LiveTestAuthenticationTests
             string interactionMessage,
             string interactionRemediation,
             InteractionRequiredResource interactionResource,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AuthProfile? capturedProfile = null)
         {
             CallCount++;
             NonInteractive = nonInteractive;
@@ -333,6 +423,7 @@ public sealed class LiveTestAuthenticationTests
             InteractionMessage = interactionMessage;
             InteractionRemediation = interactionRemediation;
             InteractionResource = interactionResource;
+            CapturedProfile = capturedProfile;
             return Task.FromResult(_result);
         }
     }

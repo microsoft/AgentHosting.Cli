@@ -48,7 +48,7 @@ prerequisites, compatibility evidence and deferred validation.
 
 ## Conditional skill loading
 
-All nine skills keep routing and common safeguards in `SKILL.md`.
+All skills keep routing and common safeguards in `SKILL.md`.
 Detailed instructions stay in skill-local references and are read only for the selected path:
 
 | Skill | Required path | Conditional additions |
@@ -56,6 +56,7 @@ Detailed instructions stay in skill-local references and are read only for the s
 | `add-channel` | Exact authored workspace, GitHub-harness check, channel schema and additive merge rules | Teams, Microsoft 365 Copilot, or both, only when requested; no deployment or publication |
 | `add-knowledge` | Common schema plus the selected source schema | SharePoint/OneDrive URL normalization; access-check setup only after informed opt-in |
 | `add-skill` | Author from requirements, or acquire from local upload, gallery, or WorkIQ AI Catalog | Default authoring produces `SKILL.md` plus helper-generated upload companions; import instructions after consent; acceptance after import; inline only for an explicit, compatibility-verified exception |
+| `available-models` | Existing registered MCS agent, explicit deployment, identity check, and read-only environment runtime catalog | Ask for missing targets; no implicit setup, sign-in, model edits, deployment, or publication |
 | `delete-agent` | Registered project or unregistered workspace | Initialization/deletion recovery only on failure; existing-record inspection only when recovery requires it |
 | `create-agent` | Field validation, single create-help check, scaffold, development deployment, deploy, and final pull | Existing-destination rules only for a non-empty root; guided interview; accepted component authoring; explicit publish handoff only after full success; failure recovery (including over-limit fields and outdated-CLI resume) |
 | `clone-agent` | Exact source selector, environment, destination, clone, and local-result verification | Display-name lookup or source-not-found recovery; detailed failure recovery |
@@ -77,6 +78,25 @@ before authoring skills, not only its schema references. Copying
 `create-agent` alone does not supply those dependencies; missing contracts or helpers stop authoring, and a
 missing publish skill leaves the verified draft unpublished. This refactor does not change the
 creation CLI flag contract or make those optional integrations fully standalone.
+
+### Discovering available runtime models
+
+Ask which models are available, allowed, or selectable for an existing agent/deployment, or
+explicitly request the `available-models` skill. The management agent routes this intent to
+`msagent-assistant:available-models`, which uses `msagent deployment available-models` with
+an explicit local deployment and JSON/non-interactive output. The installed CLI must expose
+that command; the skill stops if it is unavailable.
+
+The result is the selected deployment environment's runtime catalog, not an individual-agent
+eligibility guarantee or the agent's configured model. Local registration is required; cloned
+source files are not. Missing registration, deployment selection, or authentication does not
+authorize setup, sign-in, or a deploy. Discovery does not change model settings.
+
+This is a coding-assistant skill, not an `add-skill` import into the deployed agent's
+`behaviors/`. CLI updates alone do not distribute it: install/update the plugin separately
+through the approved host workflow. Metadata and routing improve discovery but do not
+guarantee automatic activation. Verify native invocation with an instrumented host session;
+offline contract tests and synthetic evaluation decisions are not evidence of activation.
 
 ### Adding MCS channels
 

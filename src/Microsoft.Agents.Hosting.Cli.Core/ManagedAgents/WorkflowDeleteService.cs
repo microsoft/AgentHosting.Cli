@@ -54,7 +54,9 @@ public sealed class WorkflowDeleteService
         var agent = ManagedAgentResolver.RequireMcsWorkflow(owner, "msagent agent delete");
         var workflowId = ManagedAgentResolver.RequireWorkflowId(agent);
         var deployments = _resolver.ListDeployments(projectDirectory, agent.AgentId);
-        var environment = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment),
+            McsDeploymentFields.Coordinates(deployment), cancellationToken, requireUser: true).ConfigureAwait(false);
+        environment = await _environmentResolver.VerifyForWriteAsync(environment, cancellationToken).ConfigureAwait(false);
         var agentUseWarning = await _workflows.GetAgentUseWarningAsync(environment, workflowId, cancellationToken).ConfigureAwait(false);
         var planned = new ManagedAgentDeleteResult
         {

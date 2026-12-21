@@ -28,7 +28,7 @@ line and asserts on exit code, stdout, and — where it matters — the cloud st
 | `identity` | `ID-01`–`ID-05` | 5 | `azure` | `identity create app/blueprint --dry-run` and argument validation |
 | `mcs-eval` | `EV-01`–`EV-28` | 28 | `eval` | `agent eval` conversation test sets, CSV import and export, generated conversations, project-based agent resolution for both workspace shapes, and the scored runs — start, list, show, cancel, delete and `--watch` |
 | `mcs-standaloneworkflow` | `SW-A01`–`SW-X03` | 56 | `swf` | The aggressive standalone-workflow suite: every fixture shape deployed as draft and activated, with full, partial and missing connections; clone/pull round trips against a second operator; listing, delete and slot rules; refusals checked for side effects; every report checked against a read-only Dataverse oracle. See [Standalone-workflow suite](#standalone-workflow-suite-swf) |
-| `mcs-copy` | `MC-01`–`MC-104` | 68 | `copy` | `agent copy` from local and cloud sources, agents and standalone workflows: argument handling, preparation and its refusals, including a schema name or other identity another agent in the environment already holds, the first deploy that creates each copy's own agent or flow and the redeploys into it, deleting a copy with `--all-resources`, source and copy isolation, `agent show`/`deployment show`, pull and clone round trips, interrupted copies, bring-up of every real agent in the corpus, messy command orders, and concurrent commands |
+| `mcs-copy` | `MC-01`–`MC-106` | 70 | `copy` | `agent copy` from local and cloud sources, agents and standalone workflows: argument handling, preparation and its refusals, including a schema name or other identity another agent in the environment already holds, the first deploy that creates each copy's own agent or flow and the redeploys into it, including a custom connector edited in a clone and deployed in place without `--overwrite`, then refused until `--overwrite` from the copy's stale workspace and by a deploy that recreates the copy's deleted agent, deleting a copy with `--all-resources`, source and copy isolation, `agent show`/`deployment show`, pull and clone round trips, interrupted copies, bring-up of every real agent in the corpus, messy command orders, and concurrent commands |
 
 Each scenario carries a **safety tier**, which is what the confirmation prompt counts:
 
@@ -56,7 +56,7 @@ authoritative index, and it never executes anything.
 | Copilot Credits in that environment | the `eval` pack | `agent eval run` and `agent eval generate` are billed against them |
 | A corpus of real agent workspaces | the `mcs-copy` corpus rows | `mcs.copy.corpusRoot`; read-only, only copies of it are copied, and a run fails with `DATA LOSS` if a file under it changes |
 | The environments to protect | the `mcs-copy` corpus rows | `mcs.forbiddenEnvironmentIds`; any command naming one is stopped before it starts, and so is a corpus copy that still names one |
-| Azure CLI (`az`) on `PATH` | the `azure` pack | cleanup shells out to it, because `msagent` cannot delete a bot |
+| Azure CLI (`az`) on `PATH`, signed in to the tenant | the `azure` pack, and deleting the classic fixture's custom connectors | cleanup shells out to it, because `msagent` can delete neither a bot nor a custom connector on its own |
 | An Azure subscription and resource group | the `azure` pack | bots are created here when `allowCreate` is true |
 
 **Interactive consent comes first.** ARM consent is granted through a separate client and cannot be
@@ -254,6 +254,12 @@ The `copy` pack records each copy before its first deploy, by its schema name un
 the agent it created, together with the workflow ids the copy assigned, which the deploy creates its
 workflows under. Cleanup deletes each copy with `agent delete --all-resources`, which removes its
 agent and every workflow, prompt, connection reference, and custom connector its workspace names.
+
+A fixture copy's custom connectors are recorded for each environment a deployment slot of the copy
+targets. Deleting a fixture agent leaves its connectors behind, so once the agent is deleted cleanup
+deletes each connector by id from that environment's Dataverse, with an `az` token, and sends no
+agent command. A connector whose fixture agent was not deleted is kept, and a later
+`cleanup --run-id` retries it after retrying the agent.
 ---
 
 ## Fixtures
@@ -263,11 +269,16 @@ Two agent workspaces are bundled under `fixtures/` and used by default:
 | Fixture | Shape |
 |---|---|
 | `MCSCliAgent` | a CLI-shaped agent — `settings.mcs.yml` and `agent.sync.yaml` |
-| `MCSClassicAgent` | a classic agent — topics, knowledge files, prompts, and connection references |
+| `MCSClassicAgent` | a classic agent — topics, knowledge files, prompts, connection references, and a custom connector |
 
 They are checked in and known to deploy cleanly. Point `mcs.workspaces` at your own only when you are
 specifically testing your own content — schema names are rewritten per run, so a fixture is never
 deployed under a name that could collide with another operator's run.
+
+Every copy of `MCSClassicAgent` gives its custom connector an id, name, and display name of its own
+and points the connection reference at the connector's new internal id, so each deploy creates the
+copy's own connector instead of updating one another copy or run deployed, and none needs
+`--overwrite`.
 
 ---
 

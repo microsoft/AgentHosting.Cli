@@ -852,6 +852,149 @@ public sealed class PlaygroundExecutionTests
         Tenant = "11111111-1111-1111-1111-111111111111",
     };
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostedDirectLineUsesAmsAfterPrerequisitesWithoutMcsAuthentication(bool byName)
+    {
+        var doubles = new Doubles { IsInputRedirected = true, IsOutputRedirected = true };
+        var request = new PlaygroundRequest
+        {
+            Target = "directline",
+            AgentId = byName ? null : "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            AgentName = byName ? "hosted-agent" : null,
+            DeploymentId = byName ? null : "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            DeploymentName = byName ? "dev" : null,
+            EnvironmentId = "home",
+            NonInteractive = true,
+        };
+        doubles.CreateConversation = (actual, token) =>
+        {
+            Assert.Equal(request, actual);
+            Assert.Equal(1, doubles.DetectNodeCalls);
+            Assert.Equal(0, doubles.ResolveCalls);
+            Assert.Equal(0, doubles.ClientConfigurationCalls);
+            Assert.Equal(0, doubles.DiscoverCalls);
+            return Task.FromResult<PlaygroundConnection>(Conversation());
+        };
+
+        Assert.Equal(0, await RenderAsync(CreateExecution(request, doubles)));
+        Assert.Equal(1, doubles.ConversationCalls);
+        var launched = Assert.IsType<PlaygroundConnection.Conversation>(doubles.LaunchedConnection);
+        Assert.Equal(Conversation().Session, launched.Session);
+        Assert.Equal("dl_test", launched.UserId);
+        Assert.DoesNotContain("CANARY", doubles.Output.ToString() + doubles.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("masked terminal prompt", doubles.Output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HostedDirectLineUpgradesAnOlderPlaygroundBeforeRequestingAToken()
+    {
+        var doubles = new Doubles
+        {
+            Tool = Tool("0.2.31"),
+            InstallTool = Tool("0.2.32"),
+        };
+        var request = HostedRequest() with { NonInteractive = true, InstallPlayground = true };
+        doubles.CreateConversation = (_, _) =>
+        {
+            Assert.Equal(1, doubles.InstallCalls);
+            return Task.FromResult<PlaygroundConnection>(Conversation());
+        };
+
+        Assert.Equal(0, await RenderAsync(CreateExecution(request, doubles)));
+        Assert.Equal(1, doubles.ConversationCalls);
+        Assert.Equal(1, doubles.LaunchCalls);
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("prerequisite")]
+    [InlineData("install-declined")]
+    [InlineData("conflicting-agent")]
+    [InlineData("conflicting-deployment")]
+    [InlineData("project")]
+    [InlineData("schema")]
+    [InlineData("tenant")]
+    [InlineData("missing-agent")]
+    [InlineData("missing-deployment")]
+    [InlineData("site-only")]
+    public async Task HostedDirectLineDoesNotMintTokensForRejectedInvocations(string reason)
+    {
+        var doubles = new Doubles();
+        var request = HostedRequest();
+        request = reason switch
+        {
+            "json" => request with { Json = true },
+            "conflicting-agent" => request with { AgentName = "conflicting" },
+            "conflicting-deployment" => request with { DeploymentName = "conflicting" },
+            "project" => request with { Project = "private-project" },
+            "schema" => request with { SchemaName = "private-schema" },
+            "tenant" => request with { Tenant = "private-tenant" },
+            "missing-agent" => request with { AgentId = null },
+            "missing-deployment" => request with { DeploymentId = null },
+            "site-only" => new PlaygroundRequest { Target = "directline", SiteName = "web" },
+            _ => request,
+        };
+        if (reason == "prerequisite")
+        {
+            doubles.DetectNode = (_, _) => Task.FromResult(Discovery(null));
+        }
+        if (reason == "install-declined")
+        {
+            doubles.Tool = null;
+            doubles.PromptOutcome = ConfirmationOutcome.Declined;
+        }
+
+        Assert.NotEqual(0, await RenderAsync(CreateExecution(request, doubles)));
+        Assert.Equal(0, doubles.ConversationCalls);
+        Assert.Equal(0, doubles.LaunchCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostedDirectLineProviderFailuresDoNotLaunchOrExposeCredentials(bool cancel)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var doubles = new Doubles();
+        doubles.CreateConversation = (_, token) =>
+        {
+            if (cancel)
+            {
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
+            throw new InvalidOperationException("CANARY-token-and-response");
+        };
+
+        var exitCode = await RenderAsync(CreateExecution(HostedRequest(), doubles), cancellation.Token);
+
+        Assert.Equal(cancel ? 130 : ExitCodes.Failure, exitCode);
+        Assert.Equal(1, doubles.ConversationCalls);
+        Assert.Equal(0, doubles.LaunchCalls);
+        Assert.DoesNotContain("CANARY", doubles.Output.ToString() + doubles.Error, StringComparison.Ordinal);
+    }
+
+    private static PlaygroundRequest HostedRequest() => new()
+    {
+        Target = "directline",
+        AgentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        DeploymentId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    };
+
+    private static PlaygroundConnection.Conversation Conversation() => new(
+        new DeploymentChannelToken
+        {
+            Token = "CANARY-token",
+            ConversationId = "CANARY-conversation",
+            Endpoint = "https://directline.botframework.com",
+            ExpiresInSeconds = 3600,
+            SiteName = "default",
+        },
+        "dl_test",
+        DateTimeOffset.UtcNow);
+
     private static PlaygroundExecution CreateExecution(PlaygroundRequest request, Doubles doubles) =>
         new(
             request,
@@ -868,7 +1011,12 @@ public sealed class PlaygroundExecutionTests
             },
             () => doubles.IsInputRedirected,
             () => doubles.IsOutputRedirected,
-            details => doubles.Telemetry.Add(details));
+            details => doubles.Telemetry.Add(details),
+            (actual, token) =>
+            {
+                doubles.ConversationCalls++;
+                return doubles.CreateConversation(actual, token);
+            });
 
     private static async Task<int> RenderAsync(
         PlaygroundExecution execution,
@@ -973,6 +1121,9 @@ public sealed class PlaygroundExecutionTests
         }
 
         public Func<LiveTestRequest, LiveTestDestination> Resolve { get; set; }
+        public int ConversationCalls { get; set; }
+        public Func<PlaygroundRequest, CancellationToken, Task<PlaygroundConnection>> CreateConversation { get; set; } =
+            (_, _) => Task.FromResult<PlaygroundConnection>(Conversation());
         public Func<LiveTestDestination, bool, CancellationToken, Task<LiveTestDestination>> Discover { get; set; }
         public Func<AgentHostClientAppConfiguration> ClientConfiguration { get; set; }
         public Func<CancellationToken, Task<PlaygroundToolDiscoveryResult>> Locate { get; set; }
@@ -985,8 +1136,8 @@ public sealed class PlaygroundExecutionTests
         public IPlaygroundGlobalInstaller Installer => new DelegateInstaller(Install);
         public IPlaygroundLauncher Launcher => new DelegateLauncher(Launch, this);
         public IConfirmationPrompt Confirmation => new DelegateConfirmation(Confirm);
-        public PlaygroundTool? Tool { get; set; } = Tool("0.2.30");
-        public PlaygroundTool? InstallTool { get; set; } = Tool("0.2.30");
+        public PlaygroundTool? Tool { get; set; } = Tool("0.2.32");
+        public PlaygroundTool? InstallTool { get; set; } = Tool("0.2.32");
         public PlaygroundToolDiscoveryResult? DiscoveryResult { get; set; }
         public Exception? LocateException { get; set; }
         public bool IsInputRedirected { get; set; }
@@ -1033,7 +1184,7 @@ public sealed class PlaygroundExecutionTests
         private sealed class DelegateInstaller(
             Func<CancellationToken, Task<PlaygroundTool>> callback) : IPlaygroundGlobalInstaller
         {
-            public Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken) =>
+            public Task<PlaygroundTool> InstallAsync(CancellationToken cancellationToken, PlaygroundVersion? minimumVersion = null) =>
                 callback(cancellationToken);
         }
 
@@ -1053,8 +1204,15 @@ public sealed class PlaygroundExecutionTests
         Func<CancellationToken, Task<PlaygroundToolDiscoveryResult>> detectNpm,
         Func<PlaygroundTool?, CancellationToken, Task<PlaygroundToolDiscoveryResult>> detectNode) : IPlaygroundToolLocator
     {
-        public Task<PlaygroundToolDiscoveryResult> LocateAsync(CancellationToken cancellationToken) =>
-            locate(cancellationToken);
+        public async Task<PlaygroundToolDiscoveryResult> LocateAsync(
+            CancellationToken cancellationToken,
+            PlaygroundVersion? minimumVersion = null)
+        {
+            var result = await locate(cancellationToken);
+            return result.Tool is { } tool && minimumVersion is { } required && tool.Version < required
+                ? new PlaygroundToolDiscoveryResult(null, result.Rejections)
+                : result;
+        }
 
         public Task<PlaygroundToolDiscoveryResult> DetectNpmAsync(CancellationToken cancellationToken) =>
             detectNpm(cancellationToken);

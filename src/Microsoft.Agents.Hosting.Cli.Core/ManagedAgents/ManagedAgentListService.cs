@@ -33,6 +33,7 @@ public sealed class ManagedAgentListService
     private readonly CopilotProjectIdentityReader _projectIdentities;
     private readonly IManagedAgentRegistry _agents;
     private readonly IAgentDeploymentRegistry _deployments;
+    private readonly CopilotWorkspaceLocator? _workspaces;
 
     /// <summary>Creates the service.</summary>
     /// <param name="environmentResolver">Resolves one environment, or the whole tenant inventory.</param>
@@ -43,7 +44,8 @@ public sealed class ManagedAgentListService
     /// <param name="projectIdentities">Reads the current project's schema name, for the annotation join.</param>
     /// <param name="agents">The managed-agent table.</param>
     /// <param name="deployments">The deployment table.</param>
-    public ManagedAgentListService(CopilotEnvironmentResolver environmentResolver, ICopilotCatalogPort catalog, IWorkflowStorePort workflows, ManagedAgentResolver resolver, AgentConfigLocator locator, CopilotProjectIdentityReader projectIdentities, IManagedAgentRegistry agents, IAgentDeploymentRegistry deployments)
+    /// <param name="workspaces">Reads coordinates from an existing connected workspace.</param>
+    public ManagedAgentListService(CopilotEnvironmentResolver environmentResolver, ICopilotCatalogPort catalog, IWorkflowStorePort workflows, ManagedAgentResolver resolver, AgentConfigLocator locator, CopilotProjectIdentityReader projectIdentities, IManagedAgentRegistry agents, IAgentDeploymentRegistry deployments, CopilotWorkspaceLocator? workspaces = null)
     {
         _environmentResolver = environmentResolver ?? throw new ArgumentNullException(nameof(environmentResolver));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
@@ -53,6 +55,7 @@ public sealed class ManagedAgentListService
         _projectIdentities = projectIdentities ?? throw new ArgumentNullException(nameof(projectIdentities));
         _agents = agents ?? throw new ArgumentNullException(nameof(agents));
         _deployments = deployments ?? throw new ArgumentNullException(nameof(deployments));
+        _workspaces = workspaces;
     }
 
     /// <summary>Lists the agents in scope.</summary>
@@ -87,7 +90,16 @@ public sealed class ManagedAgentListService
 
         if (!request.Tenant)
         {
-            var environment = await _environmentResolver.ResolveAsync(request.EnvironmentId, cancellationToken).ConfigureAwait(false);
+            var project = _locator.ResolveProjectDirectory(request.Project);
+            var coordinates = (_locator.ConfigExists(project)
+                ? _deployments.List(project).SelectMany(slot => McsDeploymentFields.Coordinates(slot)).ToArray()
+                : []).AsEnumerable();
+            if (_workspaces is not null)
+            {
+                var workspace = await _workspaces.FindAsync(project, cancellationToken).ConfigureAwait(false);
+                coordinates = coordinates.Concat(McsDeploymentFields.Coordinates(workspace: workspace));
+            }
+            var environment = await _environmentResolver.ResolveAsync(request.EnvironmentId, coordinates.ToArray(), cancellationToken, requireUser: true).ConfigureAwait(false);
             rows.AddRange(await read(environment, Probe(limit), cancellationToken).ConfigureAwait(false));
 
             return Project("environment", environment.EnvironmentId, agentType, limit, rows, diagnostics);

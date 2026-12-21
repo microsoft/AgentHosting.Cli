@@ -940,7 +940,7 @@ public sealed class AgentTypeTelemetryTests
         }
         else
         {
-            await Assert.ThrowsAsync<Microsoft.Agents.Hosting.Cli.Core.Errors.CopilotStudioException>(
+            await Assert.ThrowsAsync<Microsoft.Agents.Hosting.Cli.Core.Errors.EndpointTrustException>(
                 () => service.PullAsync(new ManagedAgentPullRequest { Project = project.Root }, CancellationToken.None));
         }
         session.RecordOutcome(trusted ? CommandTelemetryOutcome.Success : CommandTelemetryOutcome.Failure);
@@ -1279,6 +1279,7 @@ public sealed class AgentTypeTelemetryTests
             new Resolver(),
             new FixedClock(ManagedAgentFixtures.Now),
             typeof(AgentHostCli).Assembly,
+            policyTimeout: TelemetryTestBudgets.Policy,
             flushTimeout: TelemetryTestBudgets.Flush,
             transport: transport);
 

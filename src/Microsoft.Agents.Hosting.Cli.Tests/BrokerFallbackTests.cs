@@ -143,6 +143,31 @@ public sealed class BrokerFallbackNoticeTests
             BrokerFallbackNotice.Create("wam_runtime_init_failed, correlation ID 00000000-0000-0000-0000-000000000002"));
 
     [Fact]
+    public void TheMacOsNoticeExplainsTheBrokerPrerequisiteAndPolicyLimitedFallback() =>
+        Assert.Equal(
+            string.Join(Environment.NewLine + Environment.NewLine,
+                "Broker sign-in could not complete (loopback_redirect_uri, correlation ID 00000000-0000-0000-0000-000000000002).",
+                "Broker-based sign-in on macOS requires a configured Microsoft Enterprise SSO plug-in, provided by Company Portal.",
+                "Continuing with device-code sign-in. Your organization's policies must permit this method. If it is blocked, contact your device or identity administrator to resolve broker sign-in."),
+            BrokerFallbackNotice.Create("loopback_redirect_uri, correlation ID 00000000-0000-0000-0000-000000000002", FakePlatformInfo.MacOs()));
+
+    [Theory]
+    [InlineData("windows")]
+    [InlineData("linux")]
+    [InlineData("unknown")]
+    public void OtherPlatformsKeepTheExistingNotice(string platform) =>
+        Assert.Equal(
+            BrokerFallbackNotice.Create("wam_runtime_init_failed"),
+            BrokerFallbackNotice.Create("wam_runtime_init_failed", FakePlatformInfo.Named(platform)));
+
+    [Fact]
     public void TheNoticeRequiresTheReason() =>
         Assert.Throws<ArgumentNullException>(() => BrokerFallbackNotice.Create(null!));
+
+    [Fact]
+    public void ThePlatformAwareNoticeRequiresItsInputs()
+    {
+        Assert.Throws<ArgumentNullException>(() => BrokerFallbackNotice.Create(null!, FakePlatformInfo.MacOs()));
+        Assert.Throws<ArgumentNullException>(() => BrokerFallbackNotice.Create("loopback_redirect_uri", null!));
+    }
 }

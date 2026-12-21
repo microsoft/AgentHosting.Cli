@@ -1,3 +1,4 @@
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Copilot;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
@@ -24,6 +25,65 @@ public sealed class ManagedAgentDeleteServiceTests
             prompt);
 
     private static FakeCopilotWorkspacePort Disconnected() => new() { WorkspaceExists = false };
+
+    [Theory]
+    [InlineData(true, false, AuthPrincipalType.ServicePrincipal, false)]
+    [InlineData(false, false, AuthPrincipalType.ServicePrincipal, false)]
+    [InlineData(true, true, AuthPrincipalType.ServicePrincipal, false)]
+    [InlineData(true, false, AuthPrincipalType.User, true)]
+    [InlineData(false, false, AuthPrincipalType.User, true)]
+    [InlineData(true, true, AuthPrincipalType.User, true)]
+    [InlineData(true, false, AuthPrincipalType.User, false)]
+    [InlineData(false, false, AuthPrincipalType.User, false)]
+    [InlineData(true, true, AuthPrincipalType.User, false)]
+    public async Task Delete_RequiresUserAndVerifiedTargetBeforeRemoteLookup(
+        bool connected, bool explicitDeployment, AuthPrincipalType principal, bool rejectIdentity)
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var store = ManagedAgentFixtures.Store();
+        store.Add(workspace.Root, ManagedAgentFixtures.Agent());
+        store.Add(workspace.Root, ManagedAgentFixtures.Deployment() with { DataverseUrl = CopilotTestFixtures.DataverseOrganization });
+        var inventory = new FakeEnvironmentClient();
+        var identity = new RecordingEnvironmentIdentity
+        {
+            Failure = rejectIdentity ? new EndpointTrustException("The organization belongs to another environment.") : null,
+        };
+        var (environments, _, tokens) = await ProfilePrincipalPreflightTests.ContextAsync(
+            principal, inventory: inventory, identity: identity, dataverseCoordinates: !connected && !explicitDeployment);
+        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "agent-1" };
+        var prompt = new ScriptedConfirmationPrompt();
+        var resources = new FakeAgentResourcePort();
+        var service = Create(store, catalog, connected ? new FakeCopilotWorkspacePort() : Disconnected(),
+            prompt, environments, resources);
+        var request = new ManagedAgentDeleteRequest { AgentId = "agent-1", DeploymentName = explicitDeployment ? "dev" : null };
+
+        if (principal == AuthPrincipalType.ServicePrincipal || rejectIdentity)
+        {
+            var failure = await Assert.ThrowsAnyAsync<AgentHostingException>(() => service.DeleteAsync(request, default));
+            Assert.IsType(principal == AuthPrincipalType.ServicePrincipal ? typeof(UserPrincipalRequiredException) : typeof(EndpointTrustException), failure);
+            Assert.Equal(principal == AuthPrincipalType.ServicePrincipal ? 0 : 1, identity.Targets.Count);
+            Assert.Equal(0, catalog.GetAgentCalls);
+            Assert.Empty(catalog.ResolvedValues);
+            Assert.Empty(catalog.DeletedEnvironments);
+            Assert.Empty(resources.Searches);
+            Assert.Empty(resources.Deleted);
+            Assert.Equal(0, prompt.Calls);
+            Assert.Single(store.Read(workspace.Root).ManagedAgents);
+            Assert.Single(store.Read(workspace.Root).AgentDeployments);
+        }
+        else
+        {
+            await service.DeleteAsync(request, default);
+            var verified = Assert.Single(catalog.DeletedEnvironments);
+            Assert.True(verified.DataverseIdentityVerified);
+            Assert.Equal(Assert.Single(identity.Targets).Context, verified.Context);
+            Assert.Same(verified, Assert.Single(connected && !explicitDeployment ? catalog.GetAgentEnvironments : catalog.ResolvedEnvironments));
+        }
+
+        Assert.Equal(0, inventory.ListCalls);
+        Assert.Empty(tokens.Resources);
+    }
 
     [Fact]
     public async Task Delete_RemovesTheCloudAgentThenEveryRecord()
