@@ -20,6 +20,8 @@ public static class AuthCreateInput
             throw new UsageException("An authentication target and scope collection are required.");
         try { PowerPlatformApiTargetSelection.Require(request.Target); }
         catch (ArgumentException) { throw new UsageException("A registered Power Platform API cloud target is required."); }
+        if (request.WorkflowValidation && (workload.Any(x => x) || password || request.Target.Cloud != CloudInstance.Public))
+            throw new UsageException("--workflowValidation requires an interactive user profile in the public cloud.");
         if (workload.Count(x => x) > 1) throw new UsageException("Credential methods are mutually exclusive.");
         if (password && (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrEmpty(request.Password)
             || workload.Any(x => x) || request.DeviceCode))

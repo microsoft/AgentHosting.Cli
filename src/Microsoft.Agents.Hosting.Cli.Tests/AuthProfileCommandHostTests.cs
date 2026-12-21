@@ -41,8 +41,24 @@ public sealed class AuthProfileCommandHostTests
             Assert.DoesNotContain((string)row[0], result.Output);
             Assert.DoesNotMatch($@"(?<!\S){row[1]}(?=[,\s])", result.Output);
         }
-        foreach (var option in new[] { "--name", "--environment", "--cloud", "--tenant", "--deviceCode", "--username", "--password" })
+        foreach (var option in new[] { "--name", "--environment", "--cloud", "--tenant", "--deviceCode", "--workflowValidation", "--username", "--password" })
             Assert.Contains(option, result.Output);
+    }
+
+    [Theory]
+    [InlineData("--workflowValidation")]
+    [InlineData("-wv")]
+    public async Task WorkflowValidationSetupBindsWithoutChangingTheSelectedTarget(string option)
+    {
+        var operations = new FakeOperations();
+        var result = await Run(operations,
+            ["auth", "create", "--tenant", Tenant, "--environment", "env-a", "--deviceCode", option, "--json"]);
+
+        Assert.Equal(0, result.Exit);
+        Assert.True(operations.LastAuthCreate?.WorkflowValidation);
+        Assert.Equal(Tenant, operations.LastAuthCreate?.Tenant);
+        Assert.Equal("env-a", operations.LastAuthCreate?.Environment);
+        Assert.True(operations.LastAuthCreate?.DeviceCode);
     }
 
     [Theory]

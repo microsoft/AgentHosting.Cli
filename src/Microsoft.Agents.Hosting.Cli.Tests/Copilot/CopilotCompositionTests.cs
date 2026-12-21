@@ -121,6 +121,7 @@ public sealed class CopilotCompositionTests
     [InlineData(typeof(ISyncComponentCollectionDataverseClient))]
     [InlineData(typeof(ICopilotConnectionPort))]
     [InlineData(typeof(IWorkflowStorePort))]
+    [InlineData(typeof(IWorkflowValidationPort))]
     [InlineData(typeof(IStandaloneWorkflowSynchronizer))]
     public void EveryServiceTheCommandsDependOn_Resolves(Type serviceType)
     {

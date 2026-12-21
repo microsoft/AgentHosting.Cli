@@ -19,12 +19,14 @@ public sealed class AuthProfileOperations : IAuthProfileOperations
     private readonly IAuthProfilePicker? _picker;
     private readonly IAuthenticationSession? _legacySession;
     private readonly EnvironmentSelectionScopes? _selectionScopes;
+    private readonly IWorkflowValidationTokenProvider? _workflowValidation;
 
     public AuthProfileOperations(IAuthProfileManagementStore profiles, IAuthProfileCreationStore creationStore,
         IProfileCredentialProvider credentials,
         EnvironmentSelectionService environments, IEnvironmentSelectionStore selections, IInteractionPolicy interaction,
         IClock clock, IOwnedProfileCredentialCleanup? cleanup = null, IAuthProfilePicker? picker = null,
-        IAuthenticationSession? legacySession = null, EnvironmentSelectionScopes? selectionScopes = null)
+        IAuthenticationSession? legacySession = null, EnvironmentSelectionScopes? selectionScopes = null,
+        IWorkflowValidationTokenProvider? workflowValidation = null)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _creationStore = creationStore ?? throw new ArgumentNullException(nameof(creationStore));
@@ -37,6 +39,7 @@ public sealed class AuthProfileOperations : IAuthProfileOperations
         _picker = picker;
         _legacySession = legacySession;
         _selectionScopes = selectionScopes;
+        _workflowValidation = workflowValidation;
     }
 
     public async Task<AuthProfileOperationResult> CreateAsync(AuthCreateRequest request, CancellationToken cancellationToken)
@@ -70,6 +73,15 @@ public sealed class AuthProfileOperations : IAuthProfileOperations
             {
                 var environment = await _environments.ResolveForProfileAsync(staged, request.Environment, cancellationToken).ConfigureAwait(false);
                 staged = staged with { DefaultEnvironment = Default(environment) };
+            }
+            if (request.WorkflowValidation)
+            {
+                var validation = _workflowValidation
+                    ?? throw new AuthProfileStateException("The host has no workflow validation authentication provider.");
+                var tenant = staged.DefaultEnvironment?.TenantId ?? staged.TenantId;
+                if (string.IsNullOrWhiteSpace(tenant))
+                    throw new AuthProfileStateException("Workflow validation sign-in requires a bound tenant.");
+                await validation.AcquireAsync(staged, tenant, allowInteraction: true, cancellationToken).ConfigureAwait(false);
             }
             cancellationToken.ThrowIfCancellationRequested();
             var creation = await _creationStore.CreateWithReplacementAsync(staged, cancellationToken).ConfigureAwait(false);

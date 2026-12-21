@@ -80,6 +80,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWorkflowScaffoldPort, EmbeddedWorkflowScaffolder>();
         services.AddSingleton<IWorkflowWorkspacePort, WorkflowWorkspaceAdapter>();
         services.AddSingleton<IWorkflowStorePort, WorkflowDataverseClient>();
+        services.AddSingleton<IWorkflowValidationPort, WorkflowFlowRpValidationAdapter>();
         services.AddSingleton<IStandaloneWorkflowDataverseClient>(provider => (IStandaloneWorkflowDataverseClient)provider.GetRequiredService<ISyncDataverseClient>());
         services.AddSingleton<IStandaloneWorkflowSynchronizer>(provider => new StandaloneWorkflowSynchronizer(provider.GetRequiredService<IStandaloneWorkflowDataverseClient>()));
         services.AddSingleton<ICopilotWorkspaceAttachPort, WorkspaceReattachAdapter>();

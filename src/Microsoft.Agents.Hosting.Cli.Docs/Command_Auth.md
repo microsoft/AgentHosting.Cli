@@ -45,7 +45,9 @@ This is the support matrix for application/service-principal (SP) profiles:
 | Known environment ID binding | SP binds GUID, `Default-<GUID>`, and supported provider-resource IDs without inventory. ID-only binding does not supply a Dataverse URL. User `env select` intentionally refreshes inventory, including IDs. |
 | Environment inventory, friendly-name/URL discovery | Unsupported; rejected before credential acquisition (12019). Use an explicit known ID for supported operations, not discovery. |
 | `agent list` (every scope and agent type) | Unsupported, even with an explicit environment ID or existing coordinates. Select a user profile. Rejected with 12019 before credential acquisition or service calls; no identity fallback. |
-| MCS agent / standalone workflow `init`, `show`, `pull`, local or remote `copy`, `deploy` / `--publish` | Supported with existing matching target coordinates and service authorization. Copy/deploy may establish new cloud agents or workflows. |
+| MCS agent / standalone workflow `init`, `show`, `pull`, local or remote `copy` | Supported with existing matching target coordinates and service authorization. |
+| MCS agent `deploy` / `--publish` | Supported with existing matching target coordinates and service authorization. Deploy may establish a new cloud agent. |
+| Standalone workflow `deploy` / `--publish` | User-only: mandatory workflow validation requires a validation-specific user profile. |
 | MCS `deployment create` | Minimal local setup using existing matching workspace, deployment, or profile coordinates; no new URL input or repair command. |
 | MCS deployment `list`, `show`, `update`, local-record-only `delete` | Local inspection, rename, or record removal; no credential acquisition. Update cannot change environment or stage. |
 | Explicit `agent create` (including clone), agent/cloud deletion, sharing | User-only; SP lifecycle support does not enable these routes. |
@@ -88,8 +90,8 @@ by the addressed service. User `env select` explicitly refreshes inventory. AMS-
 existing discovery behavior for advertised endpoints; they are not enabled for SP.
 
 SP attribution uses a validated tenant-local token `oid` and `ObjectType: ServicePrincipal`,
-not a client ID, fabricated username, or previous user. Workflow deployment preserves existing
-connection bindings; it does not select user-owned connections or open browser consent for SP.
+not a client ID, fabricated username, or previous user. MCS agent deployment preserves existing
+workflow connection bindings; it does not select user-owned connections or open browser consent for SP.
 Catalog/activation failures and unresolved readiness remain warnings or partial deployment,
 with publication withheld when blocked. See [workflow guidance](../../docs/Working%20with%20workflows.md#connection-references-and-deployment).
 
@@ -108,6 +110,7 @@ msagent auth create [options]
 | `--cloud` | `-ci` | `Public`, `Preprod`, `Test`, `UsGov`, `UsGovHigh`, `UsGovDod`, `China`, `UsNat`, `UsSec`; default `Public`. |
 | `--tenant` | `-t` | Nonzero tenant GUID. |
 | `--deviceCode` | `-dc` | Interactive device-code authentication. |
+| `--workflowValidation` | `-wv` | Also obtain validation-specific consent for standalone workflow deployments. Public-cloud interactive user profiles only. |
 | `--username` | `-un` | Username; requires `--password`. |
 | `--password` | `-pw` | ROPC password; requires `--username`. Never persisted. |
 | `--applicationId` | `-id` | Nonzero application GUID for a workload method. |
@@ -143,6 +146,22 @@ with **12007 / exit 3 before cache enumeration or authentication**; cached accou
 this gate. Workload and ROPC methods are eligible for non-interactive use, subject to tenant policy.
 ROPC cannot satisfy MFA or interactive Conditional Access and does not persist the password for
 later renewal.
+
+Standalone `MCSWorkflow` deployment also needs explicit validation setup:
+
+```powershell
+msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation
+```
+
+Sign in as the same intended user for both sign-in steps. Validation uses
+the first-party CLI public application `21fadfba-178a-47f0-8ce6-07c05eb346ca`, resource
+`https://service.powerapps.com`, and exact scope `https://service.powerapps.com/.default`.
+The main CLI application and other resource authentication are unchanged.
+Both sign-in steps use the profile's owned cache, not Azure CLI's own account or cache.
+Validation sign-in must succeed before the new profile replaces the existing one.
+Deployment acquires validation tokens silently and never prompts, even when the
+terminal permits interaction. Recreate legacy profiles with this option;
+password, workload and sovereign profiles are unsupported for validation.
 
 Broker-backed renewal resolves the profile's exact home account through its broker-enabled
 cache reader; it never substitutes the machine's default OS account. If that account is no

@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IProfileCachedAccountReader>(sp => sp.GetRequiredService<ProfileCredentialProvider>());
         services.AddSingleton<IProfileSelectedAccountTokenAcquisition>(sp => sp.GetRequiredService<ProfileCredentialProvider>());
         services.AddSingleton<IProfileConsentTokenAcquisition>(sp => sp.GetRequiredService<ProfileCredentialProvider>());
+        services.AddSingleton<IWorkflowValidationTokenProvider, MsalWorkflowValidationTokenProvider>();
         services.AddSingleton<IAuthProfileOperations>(sp => new AuthProfileOperations(
             sp.GetRequiredService<IAuthProfileManagementStore>(),
             sp.GetRequiredService<IAuthProfileCreationStore>(),
@@ -61,7 +62,8 @@ public static class ServiceCollectionExtensions
             sp.GetService<IOwnedProfileCredentialCleanup>(),
             sp.GetService<IAuthProfilePicker>(),
             sp.GetRequiredService<IAuthenticationSession>(),
-            sp.GetService<EnvironmentSelectionScopes>()));
+            sp.GetService<EnvironmentSelectionScopes>(),
+            sp.GetService<IWorkflowValidationTokenProvider>()));
         return services;
     }
 
