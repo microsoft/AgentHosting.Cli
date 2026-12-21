@@ -1,3 +1,4 @@
+using Microsoft.Agents.Hosting.Cli.Core.Copilot;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
@@ -16,16 +17,17 @@ public sealed class ManagedAgentShareServiceTests
     private const string Grace = "00000000-0000-0000-0000-0000000000dd";
     private const string Stranger = "00000000-0000-0000-0000-0000000000ee";
     private const string Bot = "bot-1";
+    private const string OtherGateway = "https://powervamg.us-il302.gateway.prod.island.powerapps.com/";
 
-    private static ManagedAgentShareService Create(JsonAgentConfigStore store, FakeAgentSharingPort sharing, IDirectoryPrincipalPort directory, ICopilotCatalogPort? catalog = null, ITenantUserDirectoryPort? tenantDirectory = null, TimeSpan? tenantNamingTimeout = null) =>
-        Construct(store, sharing, directory, catalog ?? Catalog(), tenantDirectory ?? new FakeTenantUserDirectoryPort(), tenantNamingTimeout);
+    private static ManagedAgentShareService Create(JsonAgentConfigStore store, FakeAgentSharingPort sharing, IDirectoryPrincipalPort directory, ICopilotCatalogPort? catalog = null, ITenantUserDirectoryPort? tenantDirectory = null, TimeSpan? tenantNamingTimeout = null, string? gateway = CopilotTestFixtures.AgentManagementGateway) =>
+        Construct(store, sharing, directory, catalog ?? Catalog(), tenantDirectory ?? new FakeTenantUserDirectoryPort(), tenantNamingTimeout, gateway);
 
-    private static ManagedAgentShareService Construct(JsonAgentConfigStore store, FakeAgentSharingPort sharing, IDirectoryPrincipalPort directory, ICopilotCatalogPort catalog, ITenantUserDirectoryPort tenantDirectory, TimeSpan? tenantNamingTimeout = null) =>
+    private static ManagedAgentShareService Construct(JsonAgentConfigStore store, FakeAgentSharingPort sharing, IDirectoryPrincipalPort directory, ICopilotCatalogPort catalog, ITenantUserDirectoryPort tenantDirectory, TimeSpan? tenantNamingTimeout = null, string? gateway = CopilotTestFixtures.AgentManagementGateway, CopilotEnvironmentResolver? environments = null) =>
         new(
             ManagedAgentFixtures.AgentResolver(store),
-            ManagedAgentFixtures.Resolver(
-                EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization),
-                EnvironmentFixtures.Environment("env-2", instanceUrl: CopilotTestFixtures.DataverseOrganization)),
+            environments ?? ManagedAgentFixtures.Resolver(
+                CopilotTestFixtures.GatewayEnvironment("env-1", gateway: gateway),
+                CopilotTestFixtures.GatewayEnvironment("env-2", gateway: OtherGateway)),
             catalog,
             ManagedAgentFixtures.Identities(),
             sharing,
@@ -740,12 +742,15 @@ public sealed class ManagedAgentShareServiceTests
         store.Add(workspace.Root, ManagedAgentFixtures.Agent() with { McsAgentId = Bot });
         store.Add(workspace.Root, ManagedAgentFixtures.Deployment("slot-1", environmentId: "env-1", lastDeployedTime: DateTimeOffset.UtcNow.AddDays(-2)));
         store.Add(workspace.Root, ManagedAgentFixtures.Deployment("slot-2", name: "prod", stage: DeploymentStages.Prod, environmentId: "env-2", lastDeployedTime: DateTimeOffset.UtcNow));
+        var sharing = new FakeAgentSharingPort();
 
-        var result = await Create(store, new FakeAgentSharingPort(), Directory()).ShareAsync(
+        var result = await Create(store, sharing, Directory()).ShareAsync(
             new ManagedAgentShareRequest { AgentId = "agent-1", User = "ada@contoso.com", Role = "use" },
             CancellationToken.None);
 
         Assert.Equal("env-2", result.EnvironmentId);
+        Assert.NotEmpty(sharing.Environments);
+        Assert.All(sharing.Environments, environment => Assert.Equal(new Uri(OtherGateway), environment.AgentManagementUrl));
     }
 
     [Fact]
@@ -812,6 +817,56 @@ public sealed class ManagedAgentShareServiceTests
             CancellationToken.None);
 
         Assert.Equal("env-2", result.EnvironmentId);
+    }
+
+    [Fact]
+    public async Task Share_SendsTheGatewayTheSelectedEnvironmentAdvertises()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var sharing = OwnedAgent();
+
+        await Create(Seeded(workspace), sharing, Directory()).ShareAsync(
+            new ManagedAgentShareRequest { AgentId = "agent-1", User = "ada@contoso.com", Role = "use" },
+            CancellationToken.None);
+
+        Assert.Equal(2, sharing.Environments.Count);
+        Assert.All(sharing.Environments, environment => Assert.Equal(new Uri(CopilotTestFixtures.AgentManagementGateway), environment.AgentManagementUrl));
+    }
+
+    [Fact]
+    public async Task Share_RefusesAnotherEnvironmentNamedLikeTheSelectedOneBeforeAnyLookupOrWrite()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var sharing = OwnedAgent();
+        var catalog = Catalog();
+        var (environments, _) = ManagedAgentFixtures.StaleSelectionResolver(CopilotTestFixtures.DataverseOrganization, CopilotTestFixtures.GatewayEnvironment("env-2", "env-1", OtherGateway));
+
+        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() => Construct(Seeded(workspace), sharing, Directory(), catalog, new FakeTenantUserDirectoryPort(), environments: environments).ShareAsync(
+            new ManagedAgentShareRequest { AgentId = "agent-1", User = "ada@contoso.com", Role = "use" },
+            CancellationToken.None));
+
+        Assert.Empty(catalog.ResolvedValues);
+        Assert.Equal(0, sharing.ReadCalls);
+        Assert.Empty(sharing.Writes);
+    }
+
+    [Fact]
+    public async Task ShareShow_RefusesAnEnvironmentAdvertisingNoGatewayBeforeAnyLookup()
+    {
+        using var workspace = new TemporaryWorkspace();
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var sharing = OwnedAgent();
+        var catalog = Catalog();
+
+        var failure = await Assert.ThrowsAsync<CopilotStudioException>(() => Create(Seeded(workspace), sharing, Directory(), catalog, gateway: null).ShowAsync(
+            new ManagedAgentShareShowRequest { AgentId = "agent-1" },
+            CancellationToken.None));
+
+        Assert.Equal("agent-management-endpoint-missing", failure.ErrorKind);
+        Assert.Equal(0, sharing.ReadCalls);
+        Assert.Empty(catalog.ResolvedValues);
     }
 
     [Fact]

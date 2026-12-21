@@ -151,7 +151,7 @@ public sealed class CopilotStudioException : AgentHostingException
         $"Environment '{environmentId}' advertises no Copilot Studio endpoint, so its agents cannot be reached.",
         ExitCodes.Failure,
         "agent-management-endpoint-missing",
-        $"Re-run 'msagent env select {environmentId}' to refresh the environment inventory. An environment with no Copilot Studio endpoint hosts no agents.");
+        $"Confirm that Copilot Studio is available in environment '{environmentId}' for the signed-in account, or ask the environment administrator to enable it.");
 
     /// <summary>The sharing snapshot the service returned could not be read as a complete state.</summary>
     /// <param name="operation">The request that returned it.</param>

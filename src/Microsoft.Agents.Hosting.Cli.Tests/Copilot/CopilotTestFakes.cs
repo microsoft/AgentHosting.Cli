@@ -491,6 +491,11 @@ internal static class CopilotTestFixtures
 {
     public const string DataverseOrganization = "https://contoso.crm.dynamics.com/";
 
+    public const string AgentManagementGateway = "https://powervamg.us-il301.gateway.prod.island.powerapps.com/";
+
+    public static PowerPlatformEnvironment GatewayEnvironment(string environmentId, string displayName = "Contoso Dev", string? gateway = AgentManagementGateway) =>
+        EnvironmentFixtures.Environment(environmentId, displayName, instanceUrl: DataverseOrganization) with { AgentManagementUrl = gateway };
+
     public static CopilotEnvironmentResolver Resolver(string? instanceUrl = DataverseOrganization)
     {
         var client = new FakeEnvironmentClient(EnvironmentFixtures.Environment("env-1", instanceUrl: instanceUrl));

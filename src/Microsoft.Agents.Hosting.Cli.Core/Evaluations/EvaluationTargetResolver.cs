@@ -58,9 +58,7 @@ public sealed class EvaluationTargetResolver : IEvaluationTargetResolver
     {
         ArgumentNullException.ThrowIfNull(selector);
 
-        var environment = await RequireGatewayAsync(
-            await _environmentResolver.ResolveAsync(TargetEnvironmentId(selector), cancellationToken).ConfigureAwait(false),
-            cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveWithAgentManagementGatewayAsync(TargetEnvironmentId(selector), cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(selector.AgentId))
         {
@@ -99,21 +97,6 @@ public sealed class EvaluationTargetResolver : IEvaluationTargetResolver
         project.Selector is { } named && await _catalog.ResolveAgentIdAsync(environment, named, cancellationToken).ConfigureAwait(false) is { } agentId
             ? Observed(environment, agentId, project.DisplayName)
             : throw CopilotStudioException.AgentNotFound(project.Selector ?? project.DisplayName, environment.EnvironmentId);
-
-    private async Task<CopilotEnvironmentContext> RequireGatewayAsync(CopilotEnvironmentContext environment, CancellationToken cancellationToken)
-    {
-        if (environment.AgentManagementUrl is not null)
-        {
-            return environment;
-        }
-
-        var inventory = await _environmentResolver.ListAsync(cancellationToken).ConfigureAwait(false);
-
-        return inventory.Reachable.FirstOrDefault(candidate =>
-            candidate.AgentManagementUrl is not null
-            && string.Equals(candidate.EnvironmentId, environment.EnvironmentId, StringComparison.OrdinalIgnoreCase))
-            ?? throw CopilotStudioException.AgentManagementEndpointMissing(environment.EnvironmentId);
-    }
 
     private ProjectAgent? ProjectSelector(EvaluationSelector selector, string verb)
     {

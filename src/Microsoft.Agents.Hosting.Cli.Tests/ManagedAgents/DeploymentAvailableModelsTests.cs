@@ -7,6 +7,7 @@ using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents.Storage;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
 using Microsoft.Agents.Hosting.Cli.Core.Ports;
 using Microsoft.Agents.Hosting.Cli.Hosting;
+using Microsoft.Agents.Hosting.Cli.Tests.Copilot;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
@@ -49,6 +50,18 @@ public sealed class DeploymentAvailableModelsTests
         Assert.Equal(1, fixture.Inventory.ListCalls);
         Assert.Equal(0, fixture.Selection.WriteCalls);
         Assert.Equal(before, File.ReadAllText(configPath));
+    }
+
+    [Fact]
+    public async Task ReadsTheGatewayTheSelectedEnvironmentAdvertises()
+    {
+        using var fixture = new Fixture(selectedEnvironmentId: "env-target");
+        var listedBefore = fixture.Inventory.ListCalls;
+
+        await fixture.Handler.HandleAsync(fixture.Request, default);
+
+        Assert.Equal(new Uri(CopilotTestFixtures.AgentManagementGateway), fixture.Catalog.Environment?.AgentManagementUrl);
+        Assert.Equal(listedBefore + 1, fixture.Inventory.ListCalls);
     }
 
     [Theory]
@@ -223,7 +236,7 @@ public sealed class DeploymentAvailableModelsTests
             EnvironmentFixtures.Environment("env-1", instanceUrl: "https://home.crm.dynamics.com/"),
             EnvironmentFixtures.Environment("env-target", instanceUrl: "https://target.crm.dynamics.com/") with
             {
-                AgentManagementUrl = "https://gateway.island.powerapps.com/",
+                AgentManagementUrl = CopilotTestFixtures.AgentManagementGateway,
             });
         public InMemoryEnvironmentSelectionStore Selection { get; } = new();
         public Catalog Catalog { get; } = new();
@@ -235,15 +248,20 @@ public sealed class DeploymentAvailableModelsTests
             DeploymentName = "production",
         };
 
-        public Fixture(string agentType = AgentTypes.McsAgent)
+        public Fixture(string agentType = AgentTypes.McsAgent, string? selectedEnvironmentId = null)
         {
             Store.Add(Workspace.Root, ManagedAgentFixtures.Agent() with { AgentType = agentType });
             Store.Add(Workspace.Root, ManagedAgentFixtures.Deployment(
                 name: "production", stage: DeploymentStages.Prod, environmentId: "env-target") with
             { AgentType = agentType });
             var profiles = InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant);
+            var selection = EnvironmentFixtures.Service(Inventory, Selection, profiles);
+            if (selectedEnvironmentId is not null)
+            {
+                selection.SelectAsync(selectedEnvironmentId, CancellationToken.None).GetAwaiter().GetResult();
+            }
             var environments = new CopilotEnvironmentResolver(
-                EnvironmentFixtures.Service(Inventory, Selection, profiles),
+                selection,
                 PowerPlatformCloudMap.ForCloud(Core.Auth.CloudInstance.Public));
             Handler = new(ManagedAgentFixtures.AgentResolver(Store), environments, Catalog);
         }

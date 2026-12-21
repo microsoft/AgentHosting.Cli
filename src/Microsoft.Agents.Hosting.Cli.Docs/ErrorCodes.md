@@ -159,7 +159,7 @@ mean a change partially completed or its result is uncertain.
 | [13001](ErrorCodes/13001.md) | Destination trust failed, recorded Dataverse URLs conflict with each other or a discovered target, or organization identity disagrees with the captured environment/tenant. |
 | [13002](ErrorCodes/13002.md) | The active cloud changed after this process created its service clients. |
 | [13003](ErrorCodes/13003.md) | The command requires an environment but no active selection is available, or China requires an advertised endpoint that cannot be derived. |
-| [13004](ErrorCodes/13004.md) | User discovery/selection did not find the environment, including an exact China ID needing an advertised endpoint; other ordinary supported MCS commands do not inventory-precheck known targets. |
+| [13004](ErrorCodes/13004.md) | User discovery/selection did not find the environment, including an exact known ID that a China user or a Copilot Studio gateway command (sharing, model listing, evaluations) refreshes; other ordinary supported MCS commands do not inventory-precheck known targets. |
 | [13005](ErrorCodes/13005.md) | The selected environment or matching local coordinates, including a legacy target's recorded tenant, are not bound to the captured profile's tenant. |
 | [13006](ErrorCodes/13006.md) | The persisted environment selection could not be read, validated, or saved. |
 | [13007](ErrorCodes/13007.md) | The target API rejected a missing, invalid, or expired authentication token. |
@@ -262,7 +262,7 @@ mean a change partially completed or its result is uncertain.
 | --- | --- |
 | [17001](ErrorCodes/17001.md) | The Copilot Studio operation has no selected or explicit environment. |
 | [17002](ErrorCodes/17002.md) | Matching target coordinates lack the required Dataverse URL; SP cannot discover it, so use existing connected coordinates or user-profile setup. |
-| [17003](ErrorCodes/17003.md) | Environment inventory did not advertise the required Copilot Studio endpoint. |
+| [17003](ErrorCodes/17003.md) | The current inventory does not advertise the Copilot Studio endpoint that sharing, model listing, and evaluations require; selecting the environment again does not help. |
 | [17004](ErrorCodes/17004.md) | The service did not return a complete readable sharing snapshot. |
 | [17005](ErrorCodes/17005.md) | The recipient selector does not uniquely identify an account in the environment. |
 | [17006](ErrorCodes/17006.md) | The workspace connection state needed for workflow readiness could not be saved. |

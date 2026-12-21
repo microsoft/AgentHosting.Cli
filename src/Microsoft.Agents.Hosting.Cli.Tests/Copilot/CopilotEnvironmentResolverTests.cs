@@ -9,12 +9,21 @@ namespace Microsoft.Agents.Hosting.Cli.Tests.Copilot;
 
 public sealed class CopilotEnvironmentResolverTests
 {
+    private const string KnownEnvironmentId = "11111111-2222-3333-4444-555555555555";
+
     private static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) Create(params PowerPlatformEnvironment[] environments)
     {
         var client = new FakeEnvironmentClient(environments);
         var service = EnvironmentFixtures.Service(client, new InMemoryEnvironmentSelectionStore(), InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant));
 
         return (new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public)), client);
+    }
+
+    private static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) Advertising(string? gateway, bool selected)
+    {
+        var environment = CopilotTestFixtures.GatewayEnvironment(KnownEnvironmentId, gateway: gateway);
+
+        return selected ? ManagedAgentFixtures.TrackedResolver(environment) : Create(environment);
     }
 
     [Fact]
@@ -317,6 +326,104 @@ public sealed class CopilotEnvironmentResolverTests
         var context = await resolver.ResolveFromInventoryAsync("env-1", CancellationToken.None);
 
         Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), context.DataverseOrganization);
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Fact]
+    public async Task ResolveFromInventory_WithoutAnEnvironment_NeverAdoptsAnotherEnvironmentNamedLikeTheSelectedOne()
+    {
+        var (resolver, client) = ManagedAgentFixtures.StaleSelectionResolver(CopilotTestFixtures.DataverseOrganization, CopilotTestFixtures.GatewayEnvironment("env-2", "env-1"));
+
+        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() => resolver.ResolveFromInventoryAsync(null, CancellationToken.None));
+
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Fact]
+    public async Task Resolve_NeverAdoptsAnotherEnvironmentNamedLikeTheSelectedOneWhenItsOrganizationIsMissing()
+    {
+        var (resolver, client) = ManagedAgentFixtures.StaleSelectionResolver(null, CopilotTestFixtures.GatewayEnvironment("env-2", "env-1"));
+
+        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() => resolver.ResolveAsync(null, CancellationToken.None));
+
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Theory]
+    [InlineData(true, KnownEnvironmentId)]
+    [InlineData(true, null)]
+    [InlineData(false, KnownEnvironmentId)]
+    public async Task ResolveWithAgentManagementGateway_CarriesTheAdvertisedGatewayAfterOneInventoryRead(bool selected, string? environmentId)
+    {
+        var (resolver, client) = Advertising(CopilotTestFixtures.AgentManagementGateway, selected);
+        var listedBefore = client.ListCalls;
+
+        var environment = await resolver.ResolveWithAgentManagementGatewayAsync(environmentId, CancellationToken.None);
+
+        Assert.Equal(KnownEnvironmentId, environment.EnvironmentId);
+        Assert.Equal(new Uri(CopilotTestFixtures.AgentManagementGateway), environment.AgentManagementUrl);
+        Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), environment.DataverseOrganization);
+        Assert.True(environment.DataverseIdentityVerified);
+        Assert.Equal(listedBefore + 1, client.ListCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveWithAgentManagementGateway_FailsAfterOneInventoryReadWhenNoGatewayIsAdvertised(bool selected)
+    {
+        var (resolver, client) = Advertising(null, selected);
+        var listedBefore = client.ListCalls;
+
+        var failure = await Assert.ThrowsAsync<CopilotStudioException>(() => resolver.ResolveWithAgentManagementGatewayAsync(KnownEnvironmentId, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.CopilotStudio.AgentManagementEndpointMissing, failure.ErrorCode);
+        Assert.Equal(listedBefore + 1, client.ListCalls);
+    }
+
+    [Theory]
+    [InlineData(true, "env-1")]
+    [InlineData(false, "env-1")]
+    [InlineData(true, KnownEnvironmentId)]
+    [InlineData(false, KnownEnvironmentId)]
+    [InlineData(false, null)]
+    public async Task ResolveWithAgentManagementGateway_RefusesAServicePrincipalBeforeReadingTheInventoryWhetherOrNotCoordinatesAreRecorded(bool dataverseCoordinates, string? environmentId)
+    {
+        var inventory = new FakeEnvironmentClient(CopilotTestFixtures.GatewayEnvironment("env-1"));
+        var (resolver, _, _) = await ProfilePrincipalPreflightTests.ContextAsync(AuthPrincipalType.ServicePrincipal, inventory: inventory, dataverseCoordinates: dataverseCoordinates);
+
+        var failure = await Assert.ThrowsAsync<UserPrincipalRequiredException>(() => resolver.ResolveWithAgentManagementGatewayAsync(environmentId, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.Authentication.UserPrincipalRequired, failure.ErrorCode);
+        Assert.Equal(0, inventory.ListCalls);
+    }
+
+    [Fact]
+    public async Task ResolveWithAgentManagementGateway_PrefersTheInventoryOrganizationOverAStaleSelection()
+    {
+        var (resolver, client) = ManagedAgentFixtures.StaleSelectionResolver("https://renamed.crm.dynamics.com/", CopilotTestFixtures.GatewayEnvironment("env-1"));
+
+        var environment = await resolver.ResolveWithAgentManagementGatewayAsync("env-1", CancellationToken.None);
+
+        Assert.Equal(new Uri(CopilotTestFixtures.DataverseOrganization), environment.DataverseOrganization);
+        Assert.Equal(new Uri(CopilotTestFixtures.AgentManagementGateway), environment.AgentManagementUrl);
+        Assert.Equal(1, client.ListCalls);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("env-1", null)]
+    [InlineData("env-1", "env-1")]
+    [InlineData("env-1", "/providers/Microsoft.PowerApps/environments/env-1")]
+    [InlineData("env-1 replacement", null)]
+    [InlineData("env-1 replacement", "env-1")]
+    public async Task ResolveWithAgentManagementGateway_NeverAdoptsAnotherEnvironmentNamedLikeTheSelectedOne(string? otherDisplayName, string? environmentId)
+    {
+        var (resolver, client) = ManagedAgentFixtures.StaleSelectionResolver(CopilotTestFixtures.DataverseOrganization,
+            otherDisplayName is null ? [] : [CopilotTestFixtures.GatewayEnvironment("env-2", otherDisplayName)]);
+
+        await Assert.ThrowsAsync<EnvironmentNotFoundException>(() => resolver.ResolveWithAgentManagementGatewayAsync(environmentId, CancellationToken.None));
+
         Assert.Equal(1, client.ListCalls);
     }
 }

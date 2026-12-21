@@ -59,6 +59,11 @@ public sealed class CopilotEnvironmentResolver
         await RequireDataverseAsync(await _environments.ResolveForCommandAsync(environmentId, coordinates, cancellationToken, requireUser).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
 
+    /// <summary>Resolves the environment context for a command that calls the Copilot Studio agent-management gateway, reading the inventory when resolution did not carry the gateway.</summary>
+    public async Task<CopilotEnvironmentContext> ResolveWithAgentManagementGatewayAsync(string? environmentId, CancellationToken cancellationToken) =>
+        await RequireDataverseAsync(await _environments.ResolveForCommandAsync(environmentId, [], cancellationToken, requireUser: true).ConfigureAwait(false),
+            cancellationToken, requireGateway: true).ConfigureAwait(false);
+
     /// <summary>Resolves an additional target without reading another active profile.</summary>
     public async Task<CopilotEnvironmentContext> ResolveForContextAsync(
         EnvironmentResolutionContext context, string environmentId, CancellationToken cancellationToken) =>
@@ -101,13 +106,14 @@ public sealed class CopilotEnvironmentResolver
     }
 
     private async Task<CopilotEnvironmentContext> RequireDataverseAsync(
-        PowerPlatformEnvironment environment, CancellationToken cancellationToken)
+        PowerPlatformEnvironment environment, CancellationToken cancellationToken, bool requireGateway = false)
     {
-        if (environment.InstanceUrl is null && !environment.DataverseIdentityVerified
+        if ((environment.InstanceUrl is null || requireGateway && environment.AgentManagementUrl is null) && !environment.DataverseIdentityVerified
             && environment.Context?.Profile.PrincipalType == AuthPrincipalType.User)
-            environment = await _environments.DiscoverForProfileAsync(
+            environment = await _environments.RefreshForProfileAsync(
                 environment.Context.Profile, environment.EnvironmentId, cancellationToken).ConfigureAwait(false);
-        return ToContext(environment);
+        var context = ToContext(environment);
+        return requireGateway && context.AgentManagementUrl is null ? throw CopilotStudioException.AgentManagementEndpointMissing(context.EnvironmentId) : context;
     }
 
     private CopilotEnvironmentContext ToContext(PowerPlatformEnvironment environment)
