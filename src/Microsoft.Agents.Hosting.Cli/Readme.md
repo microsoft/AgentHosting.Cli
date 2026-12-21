@@ -175,8 +175,8 @@ There is no bypass flag; regular agent deployments are unchanged.
 
 Prepare the intended user profile explicitly with
 `msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation`.
-Sign in as the same user for both application prompts. Validation uses the tested
-Azure CLI public application and `https://service.powerapps.com/.default` in the
+Sign in as the same user for both sign-in steps. Validation uses the first-party
+CLI public application and `https://service.powerapps.com/.default` in the
 profile's private cache; the CLI's main application and Azure CLI's own cache are
 unchanged. Deployment never opens interactive sign-in. Legacy profiles require
 this explicit setup; password and workload profiles are unsupported for validation.

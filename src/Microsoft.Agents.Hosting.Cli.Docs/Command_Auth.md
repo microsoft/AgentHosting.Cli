@@ -153,11 +153,11 @@ Standalone `MCSWorkflow` deployment also needs explicit validation setup:
 msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation
 ```
 
-Sign in as the same intended user for both application prompts. Validation uses
-public application `04b07795-8ddb-461a-bbee-02f9e1bf7b46`, resource
+Sign in as the same intended user for both sign-in steps. Validation uses
+the first-party CLI public application `21fadfba-178a-47f0-8ce6-07c05eb346ca`, resource
 `https://service.powerapps.com`, and exact scope `https://service.powerapps.com/.default`.
 The main CLI application and other resource authentication are unchanged.
-Both applications use the profile's owned cache, not Azure CLI's own account or cache.
+Both sign-in steps use the profile's owned cache, not Azure CLI's own account or cache.
 Validation sign-in must succeed before the new profile replaces the existing one.
 Deployment acquires validation tokens silently and never prompts, even when the
 terminal permits interaction. Recreate legacy profiles with this option;

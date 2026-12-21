@@ -127,7 +127,7 @@ or strips designer metadata to pass a check.
 
 The adapter supports public-cloud Production, PreProd, and Test routing using the
 deployment's captured user profile, tenant, ring, and environment. Validation uses
-the tested Azure CLI public application (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`),
+the first-party CLI public application (`21fadfba-178a-47f0-8ce6-07c05eb346ca`),
 resource `https://service.powerapps.com`, and exact scope
 `https://service.powerapps.com/.default`. The CLI's main application and other
 resource scopes are unchanged.
@@ -138,7 +138,7 @@ Explicitly prepare an owned user profile before deploying:
 msagent auth create --name WorkflowDev --tenant <tenant-guid> --environment <environment-id> --deviceCode --workflowValidation
 ```
 
-Sign in as the same intended user for both application prompts. Validation
+Sign in as the same intended user for both sign-in steps. Validation
 credentials stay in that profile's private cache; the CLI does not use Azure CLI's
 account or cache. Legacy profiles must be recreated with this setup.
 Password and workload profiles are not supported for workflow validation.

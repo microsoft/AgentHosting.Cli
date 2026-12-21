@@ -218,7 +218,7 @@ mean a change partially completed or its result is uncertain.
 | [14051](ErrorCodes/14051.md) | A deploy to an environment the workspace is not connected to created the agent under another schema name, so it deleted the agent and stopped. |
 | [14052](ErrorCodes/14052.md) | The deploy was recorded, but one or more custom connectors did not reach the target environment. |
 | [14053](ErrorCodes/14053.md) | Mandatory standalone workflow validation rejected the local definition or FlowRP reported blocking errors. |
-| [14054](ErrorCodes/14054.md) | Mandatory standalone workflow validation could not obtain a complete, authoritative read-only FlowRP verdict; validation-specific sign-in or service recovery may be required. |
+| [14054](ErrorCodes/14054.md) | Mandatory standalone workflow validation could not obtain a complete, authoritative read-only FlowRP verdict; first-party CLI validation sign-in or service recovery may be required. |
 
 ## Package
 

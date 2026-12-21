@@ -318,8 +318,8 @@ Standalone deploys require explicit validation sign-in before running the suite:
 msagent auth create --name WorkflowE2E --tenant <approved-tenant-guid> --environment <approved-environment-id> --deviceCode --workflowValidation
 ```
 
-Use the approved user for both application prompts. FlowRP validation uses public
-application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` and exact scope
+Use the approved user for both sign-in steps. FlowRP validation uses the first-party CLI public
+application `21fadfba-178a-47f0-8ce6-07c05eb346ca` and exact scope
 `https://service.powerapps.com/.default` in the selected profile's owned cache.
 The normal CLI application is unchanged, and deployment cannot prompt or fall back
 to Azure CLI's account/cache. Password, workload and legacy profiles cannot supply

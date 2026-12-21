@@ -275,7 +275,7 @@ public sealed class WorkflowFlowRpValidationAdapterTests : IDisposable
 
     [Theory]
     [InlineData("aud", "https://api.powerplatform.com")]
-    [InlineData("appid", "21fadfba-178a-47f0-8ce6-07c05eb346ca")]
+    [InlineData("appid", "04b07795-8ddb-461a-bbee-02f9e1bf7b46")]
     [InlineData("tid", "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")]
     [InlineData("scp", "")]
     [InlineData("idtyp", "app")]

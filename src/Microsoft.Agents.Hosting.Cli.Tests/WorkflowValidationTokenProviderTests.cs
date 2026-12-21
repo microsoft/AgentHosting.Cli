@@ -33,7 +33,7 @@ public sealed class WorkflowValidationTokenProviderTests
             .AcquireAsync(profile, Tenant, allowInteraction, default);
 
         Assert.Same(profile, credentials.Profile);
-        Assert.Equal("04b07795-8ddb-461a-bbee-02f9e1bf7b46", credentials.Client.ToString("D"));
+        Assert.Equal("21fadfba-178a-47f0-8ce6-07c05eb346ca", credentials.Client.ToString("D"));
         Assert.Equal(["https://service.powerapps.com/.default"], credentials.Scopes);
         Assert.Equal(Tenant, credentials.TenantId);
         Assert.Equal(allowInteraction, credentials.AllowInteraction);
@@ -44,7 +44,7 @@ public sealed class WorkflowValidationTokenProviderTests
 
     [Theory]
     [InlineData("aud", "https://api.bap.microsoft.com")]
-    [InlineData("appid", "21fadfba-178a-47f0-8ce6-07c05eb346ca")]
+    [InlineData("appid", "04b07795-8ddb-461a-bbee-02f9e1bf7b46")]
     [InlineData("tid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")]
     [InlineData("idtyp", "app")]
     public async Task WrongValidationIdentityFailsClosed(string claim, string value)
@@ -140,7 +140,7 @@ public sealed class WorkflowValidationTokenProviderTests
         internal Dictionary<string, object> Claims { get; } = new()
         {
             ["aud"] = "https://service.powerapps.com",
-            ["appid"] = "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+            ["appid"] = "21fadfba-178a-47f0-8ce6-07c05eb346ca",
             ["tid"] = Tenant,
             ["oid"] = "ffffffff-ffff-ffff-ffff-ffffffffffff",
             ["scp"] = "user_impersonation",
