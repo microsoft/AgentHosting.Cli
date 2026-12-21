@@ -252,7 +252,7 @@ public sealed class ManagedAgentShareService
             throw ManagedAgentException.NotDeployedYet(agent.DisplayName, agent.AgentId);
         }
 
-        var environment = await _environmentResolver.ResolveAsync(ManagedAgentResolver.TargetEnvironmentId(agent, MostRecentlyDeployed(deployments)), cancellationToken).ConfigureAwait(false);
+        var environment = await _environmentResolver.ResolveWithAgentManagementGatewayAsync(ManagedAgentResolver.TargetEnvironmentId(agent, MostRecentlyDeployed(deployments)), cancellationToken).ConfigureAwait(false);
 
         var mcsAgentId = await _catalog.ResolveAgentIdAsync(environment, selector, cancellationToken).ConfigureAwait(false)
             ?? throw ManagedAgentException.ShareTargetNotInEnvironment(agent.DisplayName, agent.AgentId, environment.EnvironmentId);

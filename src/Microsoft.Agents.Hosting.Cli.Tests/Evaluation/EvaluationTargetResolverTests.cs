@@ -10,7 +10,6 @@ namespace Microsoft.Agents.Hosting.Cli.Tests.Evaluation;
 
 public sealed class EvaluationTargetResolverTests
 {
-    private const string Gateway = "https://powervamg.us-il301.gateway.prod.island.powerapps.com/";
     private const string SchemaName = "con_agent";
 
     private readonly FakeCopilotCatalogPort _catalog = new() { ResolveReturns = null };
@@ -18,7 +17,7 @@ public sealed class EvaluationTargetResolverTests
     private static EvaluationTargetResolver Resolver(JsonAgentConfigStore store, FakeCopilotCatalogPort catalog, params string[] environmentIds)
     {
         var environments = (environmentIds.Length == 0 ? ["env-1"] : environmentIds)
-            .Select(id => EnvironmentFixtures.Environment(id, instanceUrl: CopilotTestFixtures.DataverseOrganization) with { AgentManagementUrl = Gateway })
+            .Select(id => CopilotTestFixtures.GatewayEnvironment(id))
             .ToArray();
 
         return new EvaluationTargetResolver(
@@ -59,6 +58,18 @@ public sealed class EvaluationTargetResolverTests
     }
 
     [Fact]
+    public async Task ResolveAsync_CarriesTheGatewayTheSelectedEnvironmentAdvertises()
+    {
+        using var workspace = new TemporaryWorkspace(schemaName: SchemaName);
+        _catalog.ResolveReturns = "bot-7";
+
+        var target = await ResolveAsync(Seeded(workspace), new EvaluationTestSetListRequest { Project = workspace.Root });
+
+        Assert.Equal("env-1", target.Environment.EnvironmentId);
+        Assert.Equal(new Uri(CopilotTestFixtures.AgentManagementGateway), target.Environment.AgentManagementUrl);
+    }
+
+    [Fact]
     public async Task ResolveAsync_UsesTheRecordsEnvironmentWhenNoneIsActive()
     {
         using var workspace = new TemporaryWorkspace(schemaName: SchemaName);
@@ -66,7 +77,7 @@ public sealed class EvaluationTargetResolverTests
 
         var target = await new EvaluationTargetResolver(
             ManagedAgentFixtures.ResolverWithoutSelection(
-                EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization) with { AgentManagementUrl = Gateway }),
+                CopilotTestFixtures.GatewayEnvironment("env-1")),
             _catalog,
             ManagedAgentFixtures.AgentResolver(Seeded(workspace)),
             new AgentConfigLocator(),
@@ -85,7 +96,7 @@ public sealed class EvaluationTargetResolverTests
 
         await Assert.ThrowsAsync<EnvironmentNotSelectedException>(() => new EvaluationTargetResolver(
             ManagedAgentFixtures.ResolverWithoutSelection(
-                EnvironmentFixtures.Environment("env-1", instanceUrl: CopilotTestFixtures.DataverseOrganization) with { AgentManagementUrl = Gateway }),
+                CopilotTestFixtures.GatewayEnvironment("env-1")),
             _catalog,
             ManagedAgentFixtures.AgentResolver(ManagedAgentFixtures.Store()),
             new AgentConfigLocator(),

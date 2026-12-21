@@ -534,7 +534,7 @@ internal static class ManagedAgentFixtures
         return (new CopilotEnvironmentResolver(service, PowerPlatformCloudMap.ForCloud(CloudInstance.Public), new RecordingEnvironmentIdentity()), client);
     }
 
-    public static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) StaleSelectionResolver(string selectedOrganization, params PowerPlatformEnvironment[] inventory)
+    public static (CopilotEnvironmentResolver Resolver, FakeEnvironmentClient Client) StaleSelectionResolver(string? selectedOrganization, params PowerPlatformEnvironment[] inventory)
     {
         var selection = new InMemoryEnvironmentSelectionStore();
         var profiles = InMemoryAuthProfileStore.SignedIn("op@contoso.com", EnvironmentFixtures.ContosoTenant);

@@ -10,6 +10,8 @@ internal sealed class FakeAgentSharingPort : IAgentSharingPort
 
     public List<(string AgentId, AgentSharingState State)> Writes { get; } = [];
 
+    public List<CopilotEnvironmentContext> Environments { get; } = [];
+
     public int ReadCalls { get; private set; }
 
     /// <summary>What a write reports back, when the service is to disagree with what was asked for.</summary>
@@ -30,6 +32,7 @@ internal sealed class FakeAgentSharingPort : IAgentSharingPort
     public Task<AgentSharingState> ReadAsync(CopilotEnvironmentContext environment, string agentId, CancellationToken cancellationToken)
     {
         ReadCalls++;
+        Environments.Add(environment);
 
         return Task.FromResult(StateOf(agentId));
     }
@@ -37,6 +40,7 @@ internal sealed class FakeAgentSharingPort : IAgentSharingPort
     public Task<AgentSharingState> WriteAsync(CopilotEnvironmentContext environment, string agentId, AgentSharingState state, CancellationToken cancellationToken)
     {
         Writes.Add((agentId, state));
+        Environments.Add(environment);
 
         var applied = WriteReturns ?? state;
         _states[agentId] = applied;

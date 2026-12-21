@@ -203,6 +203,9 @@ public sealed class EnvironmentSelectionService
         AuthProfile profile, string environment, CancellationToken cancellationToken) =>
         ResolveAvailableAsync(Capture(profile), environment, cancellationToken);
 
+    internal Task<PowerPlatformEnvironment> RefreshForProfileAsync(AuthProfile profile, string environmentId, CancellationToken cancellationToken) =>
+        ResolveAvailableAsync(Capture(profile), environmentId, cancellationToken, exactId: true);
+
     /// <summary>Refreshes an explicit or selected target from user inventory.</summary>
     public async Task<PowerPlatformEnvironment> DiscoverForCommandAsync(string? environment, CancellationToken cancellationToken)
     {
@@ -211,7 +214,7 @@ public sealed class EnvironmentSelectionService
 
         var context = await CaptureActiveAsync(cancellationToken).ConfigureAwait(false);
         var id = environment ?? (await ResolveDefaultAsync(context, required: true, cancellationToken).ConfigureAwait(false))!.EnvironmentId;
-        var resolved = await ResolveAvailableAsync(context, id, cancellationToken).ConfigureAwait(false);
+        var resolved = await ResolveAvailableAsync(context, id, cancellationToken, exactId: environment is null).ConfigureAwait(false);
         ObserveResolved(resolved);
         return resolved;
     }
@@ -364,7 +367,7 @@ public sealed class EnvironmentSelectionService
         || requested.StartsWith("/providers/Microsoft.PowerApps/environments/", StringComparison.OrdinalIgnoreCase);
 
     private async Task<PowerPlatformEnvironment> ResolveAvailableAsync(
-        EnvironmentResolutionContext context, string environment, CancellationToken cancellationToken)
+        EnvironmentResolutionContext context, string environment, CancellationToken cancellationToken, bool exactId = false)
     {
         if (string.IsNullOrWhiteSpace(environment))
             throw new UsageException("An environment id, URL, or name is required.");
@@ -372,12 +375,12 @@ public sealed class EnvironmentSelectionService
         if (requested.Length > 2048 || requested.Any(char.IsControl))
             throw new UsageException("The environment target is not a bounded id, URL, or name.");
         Uri? requestedUrl = null;
-        if (requested.Contains("://", StringComparison.Ordinal))
+        if (!exactId && requested.Contains("://", StringComparison.Ordinal))
         {
             requestedUrl = RequireOrganizationUrl(requested, PowerPlatformCloudMap.ForTarget(context.Target));
         }
         var environments = await ListAvailableAsync(context, cancellationToken).ConfigureAwait(false);
-        var knownId = IsKnownId(requested, NormalizeId(requested));
+        var knownId = exactId || IsKnownId(requested, NormalizeId(requested));
         var exact = environments.Where(e => requestedUrl is null
             && SameId(NormalizeId(e.EnvironmentId), NormalizeId(requested))).ToList();
         if (exact.Count == 0 && !knownId)

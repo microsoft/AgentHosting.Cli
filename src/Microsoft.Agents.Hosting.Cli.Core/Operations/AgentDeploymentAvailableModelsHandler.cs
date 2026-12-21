@@ -32,8 +32,7 @@ public sealed class AgentDeploymentAvailableModelsHandler(
             request.DeploymentId, request.DeploymentName);
         var agent = ManagedAgentResolver.RequireMcsAgent(owner, Verb);
 
-        var environment = await environments.ResolveAsync(
-            ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
+        var environment = await environments.ResolveWithAgentManagementGatewayAsync(ManagedAgentResolver.TargetEnvironmentId(agent, deployment), cancellationToken).ConfigureAwait(false);
         var models = await catalog.ListModelsAsync(environment, cancellationToken).ConfigureAwait(false);
         return new AgentDeploymentAvailableModelsResult
         {
