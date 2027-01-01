@@ -884,7 +884,7 @@ public sealed record ManagedAgentDeployResult : ITextGridRenderable
     /// <summary>Whether the workflow ended up activated or a draft, for a standalone workflow.</summary>
     public string? WorkflowState { get; init; }
 
-    /// <summary>How many connection references the workflow still needs bound, for a standalone workflow.</summary>
+    /// <summary>How many connection references still need a connection bound after the deploy.</summary>
     public int UnboundConnectionCount { get; init; }
 
     /// <summary>Whether a new cloud agent was created rather than an existing one updated.</summary>
@@ -1479,7 +1479,7 @@ public sealed record AgentDeploymentConnectionItem
     public string? ConnectorStatus { get; init; }
 
     /// <summary>
-    /// What happened: <c>bound</c>, <c>already-bound</c>, <c>created</c>, <c>unbound</c>,
+    /// What happened: <c>bound</c>, <c>already-bound</c>, <c>created</c>, <c>end-user</c>, <c>unbound</c>,
     /// <c>no-candidate</c>, <c>unknown</c>, or <c>undeclared</c>.
     /// </summary>
     public required string State { get; init; }
@@ -1534,10 +1534,10 @@ public sealed record AgentDeploymentConnectionResult : ITextGridRenderable
     /// <summary>The environment the connections live in.</summary>
     public required string EnvironmentId { get; init; }
 
-    /// <summary>Whether the agent is ready to run: every reference is bound.</summary>
+    /// <summary>Whether the agent is ready to run: every reference is bound or needs no binding.</summary>
     public bool Ready { get; init; }
 
-    /// <summary>Whether every connection reference is bound.</summary>
+    /// <summary>Whether every connection reference is bound or needs no binding.</summary>
     public bool ConnectionsReady { get; init; }
 
     /// <summary>

@@ -198,7 +198,7 @@ public sealed class ManagedAgentDeployService
         });
         var deployedOn = _clock.UtcNow;
 
-        var activation = await _workflowActivation.RunAsync(target, workspaceDirectory, workspaceStandsForEnvironment: overlay is null, recordsWorkflowStates: overlay is null, cancellationToken).ConfigureAwait(false);
+        var activation = await _workflowActivation.RunAsync(target, workspaceDirectory, workspaceStandsForEnvironment: overlay is null, recordsWorkflowStates: overlay is null, ConnectionCommandHints.ServicePrincipalUpdate(target, request.Project, agent.AgentId, deployment.DeploymentId, string.Equals(schemaName, identity.SchemaName, StringComparison.OrdinalIgnoreCase) ? null : schemaName), cancellationToken).ConfigureAwait(false);
 
         componentWarnings.AddRange(pushed.Warnings);
         blockers.AddRange(ExceptSupersededWorkflows(componentWarnings, activation.Reported.Count > 0));
@@ -224,6 +224,7 @@ public sealed class ManagedAgentDeployService
             AuxiliaryChangeCount = pushed.AuxiliaryCount,
             PushedItemCount = pushed.PushedItemCount,
             DeployedOn = deployedOn,
+            UnboundConnectionCount = activation.UnboundConnectionCount,
             Warnings = [.. blockers.Concat(notices).Distinct(StringComparer.Ordinal)],
         };
 

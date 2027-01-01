@@ -15,6 +15,9 @@ public IReadOnlyList<string> Reported { get; init; } = [];
 /// <summary>How many connection references are still unbound after the pass.</summary>
 public int UnboundConnectionCount { get; init; }
 
+/// <summary>Whether the pass read the connection references, so its unbound count and warnings supersede the push's.</summary>
+public bool ConnectionsRead { get; init; }
+
 /// <summary>The workflows the service reports as running.</summary>
 public IReadOnlyList<string> Activated { get; init; } = [];
 
@@ -30,6 +33,8 @@ public bool Failed { get; init; }
 /// </summary>
 public sealed class WorkflowActivationPass
 {
+    private const string ResolveAndDeployAgain = "Resolve the cause, then deploy again.";
+
     private readonly ICopilotConnectionPort _connections;
     private readonly WorkflowStateCache _workflowStates;
     private readonly ManagedAgentPrincipalResolver _principals;
@@ -52,28 +57,44 @@ public sealed class WorkflowActivationPass
     /// <param name="recordsWorkflowStates">Whether the pass records workflow states in the workspace.</param>
     /// <param name="cancellationToken">Cancels the pass.</param>
     /// <returns>Warnings naming the workflows that are not running, and the workflows now running.</returns>
-    public async Task<WorkflowActivationOutcome> RunAsync(CopilotEnvironmentContext environment, string workspaceDirectory, bool workspaceStandsForEnvironment, bool recordsWorkflowStates, CancellationToken cancellationToken)
+    public Task<WorkflowActivationOutcome> RunAsync(CopilotEnvironmentContext environment, string workspaceDirectory, bool workspaceStandsForEnvironment, bool recordsWorkflowStates, CancellationToken cancellationToken) =>
+        RunAsync(environment, workspaceDirectory, workspaceStandsForEnvironment, recordsWorkflowStates, servicePrincipalUpdateCommand: null, cancellationToken);
+
+    /// <summary>Activates every eligible draft, and records what the service reported.</summary>
+    /// <param name="environment">The environment the deploy targeted.</param>
+    /// <param name="workspaceDirectory">The workspace that was pushed.</param>
+    /// <param name="workspaceStandsForEnvironment">Whether the workspace stands for the environment, so its own workflow states and the service's echo of them count.</param>
+    /// <param name="recordsWorkflowStates">Whether the pass records workflow states in the workspace.</param>
+    /// <param name="servicePrincipalUpdateCommand">The command a user profile runs to bind what a service principal's deploy left unbound, or <see langword="null"/> to suggest it without naming the deployment.</param>
+    /// <param name="cancellationToken">Cancels the pass.</param>
+    /// <returns>Warnings naming the workflows that are not running, and the workflows now running.</returns>
+    public async Task<WorkflowActivationOutcome> RunAsync(CopilotEnvironmentContext environment, string workspaceDirectory, bool workspaceStandsForEnvironment, bool recordsWorkflowStates, string? servicePrincipalUpdateCommand, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(environment);
         environment = await _principals.BindActorAsync(environment, cancellationToken).ConfigureAwait(false);
+        servicePrincipalUpdateCommand ??= ConnectionCommandHints.ServicePrincipalUpdate(environment);
         var workflowStates = recordsWorkflowStates ? _workflowStates : null;
         IReadOnlyList<string> confirmedActivated = [];
+        IReadOnlyList<ConnectionPlanItem>? unresolved = null;
 
         try
         {
             var snapshot = await _connections.ReadConnectionsAsync(environment, workspaceDirectory, cancellationToken).ConfigureAwait(false);
-            var ambiguous = await BindUnambiguousAsync(environment, workspaceDirectory, snapshot, cancellationToken).ConfigureAwait(false);
+            var observed = Observe(snapshot);
+            unresolved = Unresolved(observed);
 
-            if (ambiguous.Bound > 0)
+            if (await BindUnambiguousAsync(environment, workspaceDirectory, observed, cancellationToken).ConfigureAwait(false) is { } plan)
             {
+                unresolved = Unresolved(plan);
                 snapshot = await _connections.ReadConnectionsAsync(environment, workspaceDirectory, cancellationToken).ConfigureAwait(false);
+                unresolved = Unresolved(Observe(snapshot));
             }
 
             if (snapshot.Workflows.Count == 0)
             {
                 workflowStates?.Invalidate(workspaceDirectory, environment.EnvironmentId);
 
-                return new WorkflowActivationOutcome { Warnings = [.. Summarize(0, ambiguous.Unresolved)], UnboundConnectionCount = ambiguous.Unresolved.Count };
+                return new WorkflowActivationOutcome { Warnings = [.. Summarize(0, unresolved, servicePrincipalUpdateCommand)], UnboundConnectionCount = unresolved.Count, ConnectionsRead = true };
             }
 
             var requested = snapshot.Workflows.Where(workflow => workflow.CanEnable).Select(workflow => new CopilotWorkflowStateChange { WorkflowId = workflow.WorkflowId, Activate = true }).ToArray();
@@ -84,9 +105,10 @@ public sealed class WorkflowActivationPass
             workflowStates?.Write(workspaceDirectory, environment.EnvironmentId, WorkflowStateProjection.ToCacheEntries(workflowsForEnvironment, activation));
             return new WorkflowActivationOutcome
             {
-                Warnings = [.. Summarize(NotRunning(workflowsForEnvironment, activation), ambiguous.Unresolved).Concat(activation.Refused)],
+                Warnings = [.. Summarize(NotRunning(workflowsForEnvironment, activation), unresolved, servicePrincipalUpdateCommand).Concat(activation.Refused)],
                 Reported = [.. snapshot.Workflows.Select(workflow => workflow.DisplayName)],
-                UnboundConnectionCount = ambiguous.Unresolved.Count,
+                UnboundConnectionCount = unresolved.Count,
+                ConnectionsRead = true,
                 Activated = activation.Activated,
                 ConfirmedActivated = confirmedActivated,
                 Failed = activation.Refused.Count > 0,
@@ -102,7 +124,14 @@ public sealed class WorkflowActivationPass
         {
             workflowStates?.Invalidate(workspaceDirectory, environment.EnvironmentId);
 
-            return new WorkflowActivationOutcome { ConfirmedActivated = confirmedActivated, Failed = true, Warnings = [$"The workflows could not be activated after the push: {failure.Message} Run `msagent deployment connection update` to retry."] };
+            return new WorkflowActivationOutcome
+            {
+                ConfirmedActivated = confirmedActivated,
+                Failed = true,
+                UnboundConnectionCount = unresolved?.Count ?? 0,
+                ConnectionsRead = unresolved is not null,
+                Warnings = [$"The workflows could not be activated after the push: {failure.Message} {(servicePrincipalUpdateCommand is null ? ConnectionCommandHints.RunUpdate(null, "retry") : ResolveAndDeployAgain)}", .. Summarize(0, unresolved ?? [], servicePrincipalUpdateCommand)],
+            };
         }
     }
 
@@ -115,34 +144,43 @@ public sealed class WorkflowActivationPass
     /// </summary>
     /// <param name="environment">The environment the deploy targeted.</param>
     /// <param name="workspaceDirectory">The workspace that was pushed.</param>
-    /// <param name="snapshot">The references as they stand after the push.</param>
+    /// <param name="observed">The references as they stand after the push.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    /// <returns>How many references were bound, and the ones left for the operator.</returns>
-    private async Task<(int Bound, IReadOnlyList<ConnectionPlanItem> Unresolved)> BindUnambiguousAsync(CopilotEnvironmentContext environment, string workspaceDirectory, CopilotConnectionSnapshot snapshot, CancellationToken cancellationToken)
+    /// <returns>The decisions the bindings were written from, or <see langword="null"/> when nothing was bound.</returns>
+    private async Task<IReadOnlyList<ConnectionPlanItem>?> BindUnambiguousAsync(CopilotEnvironmentContext environment, string workspaceDirectory, IReadOnlyList<ConnectionPlanItem> observed, CancellationToken cancellationToken)
     {
-        var isUser = environment.Context?.Profile.PrincipalType == AuthPrincipalType.User;
-        var principal = isUser
-            ? await _principals.ResolveUsernameAsync(environment, cancellationToken).ConfigureAwait(false)
-            : null;
-        var plan = snapshot.References.Select(view => ConnectionReadinessPlanner.Plan(view, principal)).ToArray();
+        if (environment.Context?.Profile.PrincipalType != AuthPrincipalType.User)
+        {
+            return null;
+        }
+
+        var principal = await _principals.ResolveUsernameAsync(environment, cancellationToken).ConfigureAwait(false);
+        var plan = observed.Select(item => ConnectionReadinessPlanner.Plan(item, principal)).ToArray();
         var bindings = plan
-            .Where(item => isUser && item.State == ConnectionReadinessPlanner.Bound)
+            .Where(item => item.State == ConnectionReadinessPlanner.Bound)
             .Select(item => new CopilotConnectionBinding { LogicalName = item.View.LogicalName, ConnectionId = item.ConnectionId! })
             .ToArray();
 
-        if (bindings.Length > 0)
+        if (bindings.Length == 0)
         {
-            await _connections.BindAsync(environment, workspaceDirectory, bindings, cancellationToken).ConfigureAwait(false);
+            return null;
         }
 
-        return (bindings.Length, [.. plan.Where(item => !ConnectionReadinessPlanner.IsResolved(item))]);
+        await _connections.BindAsync(environment, workspaceDirectory, bindings, cancellationToken).ConfigureAwait(false);
+
+        return plan;
     }
+
+    private static ConnectionPlanItem[] Observe(CopilotConnectionSnapshot snapshot) => [.. snapshot.References.Select(ConnectionReadinessPlanner.Observe)];
+
+    private static IReadOnlyList<ConnectionPlanItem> Unresolved(IEnumerable<ConnectionPlanItem> plan) => [.. plan.Where(item => !ConnectionReadinessPlanner.IsResolved(item))];
 
     /// <summary>States how much of the agent is not running yet, in one line.</summary>
     /// <param name="workflows">How many workflows are not running.</param>
-    /// <param name="unresolved">The references auto-binding left alone.</param>
+    /// <param name="unresolved">The references still needing a connection.</param>
+    /// <param name="servicePrincipalUpdateCommand">The command a user profile runs for a service principal, or <see langword="null"/> when a user deployed.</param>
     /// <returns>One warning, or none when there is nothing left to report.</returns>
-    private static IEnumerable<string> Summarize(int workflows, IReadOnlyList<ConnectionPlanItem> unresolved)
+    private static IEnumerable<string> Summarize(int workflows, IReadOnlyList<ConnectionPlanItem> unresolved, string? servicePrincipalUpdateCommand)
     {
         var counts = new List<string>();
 
@@ -153,10 +191,10 @@ public sealed class WorkflowActivationPass
 
         if (unresolved.Count > 0)
         {
-            counts.Add($"{Count(unresolved.Count, "connection reference", "connection references")} not bound");
+            counts.Add($"{Count(unresolved.Count, "connection reference", "connection references")} not bound{(servicePrincipalUpdateCommand is null ? string.Empty : $": {string.Join(", ", unresolved.Select(item => item.View.LogicalName))}")}");
         }
 
-        return counts.Count == 0 ? [] : [$"{string.Join(" and ", counts)}. Run `msagent deployment connection update` to see and fix them."];
+        return counts.Count == 0 ? [] : [$"{string.Join(" and ", counts)}. {(servicePrincipalUpdateCommand is not null && unresolved.Count == 0 ? ResolveAndDeployAgain : ConnectionCommandHints.RunUpdate(servicePrincipalUpdateCommand, "see and fix them"))}"];
     }
 
     /// <summary>Counts a thing with the verb that agrees with it.</summary>

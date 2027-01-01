@@ -429,6 +429,61 @@ public sealed class ConnectionReadinessPlannerTests
     }
 
     [Fact]
+    public void Observe_AReferenceOnlyEndUsersConnectIsReadyWithoutABinding()
+    {
+        var item = ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_teams", "shared_teams") with { EndUserCredentialsOnly = true });
+
+        Assert.Equal(ConnectionReadinessPlanner.EndUser, item.State);
+        Assert.Null(item.ConnectionId);
+        Assert.True(ConnectionReadinessPlanner.IsResolved(item));
+        Assert.True(ConnectionReadinessPlanner.IsReady([item]));
+        Assert.False(ConnectionReadinessPlanner.IsBinding(item));
+        Assert.False(ConnectionReadinessPlanner.IsProvablyWithoutAConnection(item));
+        Assert.False(ConnectionSelectionScope.NeedsDecision(item));
+    }
+
+    [Fact]
+    public void Plan_NeverBindsAReferenceOnlyEndUsersConnectEvenToTheOperatorsOwnConnection()
+    {
+        var item = ManagedAgentFixtures.Plan(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true });
+
+        Assert.Equal(ConnectionReadinessPlanner.EndUser, item.State);
+        Assert.Null(item.ConnectionId);
+        Assert.Equal(["conn-1"], item.Candidates.Select(candidate => candidate.ConnectionId));
+    }
+
+    [Fact]
+    public void Plan_NeverBindsAnUndeclaredReferenceOnlyEndUsersConnect()
+    {
+        var item = ManagedAgentFixtures.Plan(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true, IsDeclared = false });
+
+        Assert.Equal(ConnectionReadinessPlanner.Unbound, item.State);
+        Assert.Null(item.ConnectionId);
+    }
+
+    [Fact]
+    public void Observe_EndUserCredentialsNeitherHideABindingNorDeclareAReference()
+    {
+        var bound = ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", "conn-1") with { EndUserCredentialsOnly = true });
+        var undeclared = ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_teams", "shared_teams") with { EndUserCredentialsOnly = true, IsDeclared = false });
+
+        Assert.Equal(ConnectionReadinessPlanner.AlreadyBound, bound.State);
+        Assert.Equal(ConnectionReadinessPlanner.Undeclared, undeclared.State);
+        Assert.False(ConnectionReadinessPlanner.IsResolved(undeclared));
+    }
+
+    [Fact]
+    public void Select_StillBindsAReferenceOnlyEndUsersConnectToTheConnectionTheOperatorNames()
+    {
+        var item = ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true });
+
+        var bound = ConnectionReadinessPlanner.Select(item, "conn-1");
+
+        Assert.Equal(ConnectionReadinessPlanner.Bound, bound.State);
+        Assert.Equal("conn-1", bound.ConnectionId);
+    }
+
+    [Fact]
     public void Select_WhenTheConnectionsCouldNotBeListed_TakesTheOperatorsIdOnTrustButDoesNotClaimItIsVerified()
     {
         var item = ManagedAgentFixtures.Plan(ManagedAgentFixtures.Reference("cr_sql", "shared_sql") with { CatalogUnavailable = true });
@@ -517,7 +572,7 @@ public sealed class ConnectionReadinessPlannerTests
     }
 
     [Fact]
-    public void Status_IsOnlyEverConnectedOrNotConnected()
+    public void Status_OfAConnectorWithOneReferenceIsThatReferencesState()
     {
         CopilotConnectionView[] views =
         [
@@ -526,14 +581,13 @@ public sealed class ConnectionReadinessPlannerTests
             ManagedAgentFixtures.Reference("cr_unlisted", "shared_office365") with { CatalogUnavailable = true },
             ManagedAgentFixtures.Reference("cr_bound_unlisted", "shared_onedrive", "conn-2"),
             ManagedAgentFixtures.Reference("cr_undeclared", "shared_msnweather") with { IsDeclared = false },
+            ManagedAgentFixtures.Reference("cr_end_user", "shared_rss") with { EndUserCredentialsOnly = true },
         ];
 
         var plan = views.Select(ConnectionReadinessPlanner.Observe).ToList();
         var groups = ConnectionSelectionScope.Group(plan, [.. Enumerable.Range(0, plan.Count)]);
 
-        Assert.All(groups, group => Assert.Contains(
-            ConnectionSelectionScope.Status(plan, group),
-            new[] { ConnectionSelectionScope.Connected, ConnectionSelectionScope.NotConnected }));
+        Assert.All(groups, group => Assert.Equal(ConnectionSelectionScope.DescribeState(plan[Assert.Single(group.References)].State), ConnectionSelectionScope.Status(plan, group)));
     }
 
     [Fact]
@@ -759,6 +813,37 @@ public sealed class AgentDeploymentConnectionResultRenderingTests
     }
 
     [Fact]
+    public void Status_AConnectorOnlyEndUsersConnectReadsEndUserCredentials()
+    {
+        var plan = new List<ConnectionPlanItem>
+        {
+            ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_one", "shared_sql") with { EndUserCredentialsOnly = true }),
+            ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_two", "shared_sql") with { EndUserCredentialsOnly = true }),
+        };
+
+        Assert.Equal(ConnectionSelectionScope.EndUserCredentials, ConnectionSelectionScope.Status(plan, Assert.Single(ConnectionSelectionScope.Group(plan, [0, 1]))));
+    }
+
+    [Fact]
+    public void Status_AConnectorMixingEveryStatusNamesEachCount()
+    {
+        var plan = new List<ConnectionPlanItem>
+        {
+            ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_one", "shared_sql", "conn-1")),
+            ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_two", "shared_sql") with { EndUserCredentialsOnly = true }),
+            ConnectionReadinessPlanner.Observe(ManagedAgentFixtures.Reference("cr_three", "shared_sql")),
+        };
+
+        Assert.Equal("connected (1), end-user credentials (1), not connected (1)", ConnectionSelectionScope.Status(plan, Assert.Single(ConnectionSelectionScope.Group(plan, [0, 1, 2]))));
+    }
+
+    [Fact]
+    public void Status_AConnectorWithNoReferencesIsConnected()
+    {
+        Assert.Equal(ConnectionSelectionScope.Connected, ConnectionSelectionScope.Status([], new ConnectorGroup("shared_sql", [])));
+    }
+
+    [Fact]
     public void Group_ByConnectorPutsEveryReferenceOfOneConnectorTogether()
     {
         var plan = new List<ConnectionPlanItem>
@@ -862,27 +947,10 @@ public sealed class AgentDeploymentConnectionResultRenderingTests
     [InlineData(ConnectionReadinessPlanner.Unbound, ConnectionSelectionScope.NotConnected)]
     [InlineData(ConnectionReadinessPlanner.NoCandidate, ConnectionSelectionScope.NotConnected)]
     [InlineData(ConnectionReadinessPlanner.Undeclared, ConnectionSelectionScope.NotConnected)]
+    [InlineData(ConnectionReadinessPlanner.EndUser, ConnectionSelectionScope.EndUserCredentials)]
     public void DescribeState_SpeaksTheSameWordsAsAConnectorStatus(string state, string expected)
     {
         Assert.Equal(expected, ConnectionSelectionScope.DescribeState(state));
-    }
-
-    [Fact]
-    public void DescribeState_OnlyEverSaysConnectedOrNotConnected()
-    {
-        string[] states =
-        [
-            ConnectionReadinessPlanner.Bound,
-            ConnectionReadinessPlanner.AlreadyBound,
-            ConnectionReadinessPlanner.Created,
-            ConnectionReadinessPlanner.Unbound,
-            ConnectionReadinessPlanner.NoCandidate,
-            ConnectionReadinessPlanner.Undeclared,
-        ];
-
-        Assert.All(states, state => Assert.Contains(
-            ConnectionSelectionScope.DescribeState(state),
-            new[] { ConnectionSelectionScope.Connected, ConnectionSelectionScope.NotConnected }));
     }
 
     [Fact]
@@ -1268,6 +1336,88 @@ public sealed class WorkflowActivationPassTests
         Assert.Equal("wf-1", recorded.Key);
         Assert.Equal(WorkflowStateCache.Activated, recorded.Value);
     }
+
+    [Fact]
+    public async Task RunAsync_NeitherBindsNorReportsAReferenceOnlyEndUsersConnect()
+    {
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true });
+
+        var outcome = await Run(connections);
+
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Empty(outcome.Warnings);
+        Assert.Equal(0, outcome.UnboundConnectionCount);
+    }
+
+    [Fact]
+    public async Task RunAsync_NeverBindsTheOperatorsConnectionToAnUndeclaredReferenceOnlyEndUsersConnect()
+    {
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true, IsDeclared = false });
+
+        var outcome = await Run(connections);
+
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Equal(1, outcome.UnboundConnectionCount);
+        Assert.Equal(["1 connection reference is not bound. Run `msagent deployment connection update` to see and fix them."], outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task RunAsync_CountsAReferenceTheServiceStillReportsUnboundAfterTheBind()
+    {
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")));
+
+        var outcome = await Run(connections);
+
+        Assert.Equal(1, connections.BindCalls);
+        Assert.Equal(1, outcome.UnboundConnectionCount);
+        Assert.Equal(["1 connection reference is not bound. Run `msagent deployment connection update` to see and fix them."], outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenActivationFails_StillReportsTheReferencesLeftUnbound()
+    {
+        var connections = new FakeConnectionPort { ActivateThrows = new InvalidOperationException("Catalog access denied.") };
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams"));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "wf-1", DisplayName = "Flow", CanEnable = true });
+
+        var outcome = await Run(connections);
+
+        Assert.True(outcome.Failed);
+        Assert.Equal(1, outcome.UnboundConnectionCount);
+        Assert.Equal(
+            [
+                "The workflows could not be activated after the push: Catalog access denied. Run `msagent deployment connection update` to retry.",
+                "1 connection reference is not bound. Run `msagent deployment connection update` to see and fix them.",
+            ],
+            outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenTheReadAfterTheBindFails_CountsOnlyWhatTheBindLeftUnbound()
+    {
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")));
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_sql", "shared_sql"));
+        connections.OnBind = () => connections.ReadThrows = new InvalidOperationException("Catalog access denied.");
+
+        var outcome = await Run(connections);
+
+        Assert.Equal("cr_teams", Assert.Single(connections.Bound).LogicalName);
+        Assert.True(outcome.ConnectionsRead);
+        Assert.Equal(1, outcome.UnboundConnectionCount);
+        Assert.Equal(
+            [
+                "The workflows could not be activated after the push: Catalog access denied. Run `msagent deployment connection update` to retry.",
+                "1 connection reference is not bound. Run `msagent deployment connection update` to see and fix them.",
+            ],
+            outcome.Warnings);
+    }
+
+    private static Task<WorkflowActivationOutcome> Run(FakeConnectionPort connections) =>
+        ManagedAgentFixtures.ActivationPass(connections).RunAsync(ManagedAgentFixtures.EnvironmentContext(), "/work/agent", workspaceStandsForEnvironment: true, recordsWorkflowStates: false, CancellationToken.None);
 }
 
 public sealed class WorkflowStateCacheTests
@@ -1631,6 +1781,166 @@ public sealed class AgentDeploymentConnectionServiceTests
         Assert.Equal(ConnectionReadinessPlanner.Unbound, Assert.Single(result.Connections).State);
         Assert.False(result.ConnectionsReady);
         Assert.False(result.Ready);
+    }
+
+    [Fact]
+    public async Task Show_AReferenceOnlyEndUsersConnectIsReadyWithoutAConsentLink()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams") with { EndUserCredentialsOnly = true });
+
+        var result = await Reader(store, connections).ShowAsync(
+            new AgentDeploymentConnectionShowRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        var item = Assert.Single(result.Connections);
+        Assert.Equal(ConnectionReadinessPlanner.EndUser, item.State);
+        Assert.Equal(ConnectionSelectionScope.EndUserCredentials, item.ConnectorStatus);
+        Assert.Null(item.ConsentLink);
+        Assert.True(result.ConnectionsReady);
+        Assert.True(result.Ready);
+    }
+
+    [Fact]
+    public async Task Update_NonInteractive_NeitherBindsNorFlagsAReferenceOnlyEndUsersConnect()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1", owner: "someone@contoso.com")) with { EndUserCredentialsOnly = true });
+
+        var result = await Create(store, connections).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Equal(ConnectionReadinessPlanner.EndUser, Assert.Single(result.Connections).State);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(0, connections.BindCalls);
+        Assert.True(result.Ready);
+    }
+
+    [Fact]
+    public async Task Update_NonInteractive_NamesAnUndeclaredReferenceOnlyEndUsersConnectAsUndeclaredRatherThanUnowned()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true, IsDeclared = false });
+
+        var result = await Create(store, connections).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev", NonInteractive = true },
+            CancellationToken.None);
+
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Equal(["cr_teams: the workspace does not declare it, and only tools that run with end-user credentials use it, so none was bound. To declare it, pass --connection-reference cr_teams --connection-id with one of: conn-1."], result.Diagnostics);
+    }
+
+    [Fact]
+    public async Task Update_NeverAsksAboutAConnectorOnlyEndUsersConnect()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams") with { EndUserCredentialsOnly = true });
+        var prompt = new ScriptedSelectionPrompt();
+        prompt.Choices.Enqueue(new ConnectionSelection(ConnectionSelectionKind.CreateNew));
+
+        var result = await Create(store, connections, prompt: prompt).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Empty(prompt.Asked);
+        Assert.Empty(prompt.Menus);
+        Assert.Equal(0, connections.BindCalls);
+        Assert.Equal(ConnectionReadinessPlanner.EndUser, Assert.Single(result.Connections).State);
+    }
+
+    [Fact]
+    public async Task Update_TheConnectorMenuLeavesOutAConnectorOnlyEndUsersConnect()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_sql", "shared_sql", "conn-1"));
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_office", "shared_office365"));
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams") with { EndUserCredentialsOnly = true });
+        var prompt = new ScriptedSelectionPrompt();
+
+        await Create(store, connections, prompt: prompt).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        var menu = Assert.Single(prompt.Menus);
+        Assert.Equal(2, menu.Connectors.Count);
+        Assert.DoesNotContain(menu.Connectors, connector => connector.References.Contains("cr_teams"));
+    }
+
+    [Fact]
+    public async Task Update_OffersOnlyTheReferencesNeedingAConnectionOnAConnectorEndUsersAlsoConnect()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_end_user", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1", owner: "someone@contoso.com")) with { EndUserCredentialsOnly = true });
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_maker", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1", owner: "someone@contoso.com")));
+        var prompt = new ScriptedSelectionPrompt();
+        prompt.Choices.Enqueue(new ConnectionSelection(ConnectionSelectionKind.Existing, "conn-1"));
+
+        var result = await Create(store, connections, prompt: prompt).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Equal(["cr_maker"], Assert.Single(prompt.References).Select(reference => reference.LogicalName));
+        Assert.Equal(["cr_maker"], connections.Bound.Select(binding => binding.LogicalName));
+        Assert.Equal(ConnectionReadinessPlanner.EndUser, Assert.Single(result.Connections, item => item.ConnectionReference == "cr_end_user").State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Update_ChoosingAConnectionForASharedConnectorLeavesAReferenceOnlyEndUsersConnectAsItWas(bool declared)
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_end_user", "shared_teams", declared ? "conn-previous" : null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true, IsDeclared = declared });
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_maker", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1", owner: "someone@contoso.com")));
+        var prompt = new ScriptedSelectionPrompt();
+        prompt.Choices.Enqueue(new ConnectionSelection(ConnectionSelectionKind.Existing, "conn-1"));
+
+        var result = await Create(store, connections, prompt: prompt).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev" },
+            CancellationToken.None);
+
+        Assert.Equal(["cr_maker"], Assert.Single(prompt.References).Select(reference => reference.LogicalName));
+        Assert.Equal(("cr_maker", "conn-1"), Assert.Single(connections.Bound.Select(binding => (binding.LogicalName, binding.ConnectionId))));
+        Assert.Equal(declared ? "conn-previous" : null, Assert.Single(result.Connections, item => item.ConnectionReference == "cr_end_user").ConnectionId);
+    }
+
+    [Fact]
+    public async Task Update_WithAConnectionId_StillBindsAReferenceOnlyEndUsersConnect()
+    {
+        var (workspace, store) = Deployed();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true });
+
+        var result = await Create(store, connections).UpdateAsync(
+            new AgentDeploymentConnectionRequest { AgentId = "agent-1", DeploymentName = "dev", ConnectionId = "conn-1" },
+            CancellationToken.None);
+
+        Assert.Equal(("cr_teams", "conn-1"), Assert.Single(connections.Bound.Select(binding => (binding.LogicalName, binding.ConnectionId))));
+        Assert.Equal(ConnectionReadinessPlanner.Bound, Assert.Single(result.Connections).State);
     }
 
     [Fact]

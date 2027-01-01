@@ -347,7 +347,7 @@ ID. Recheck that distinct contexts have distinct target references and that any 
 ID has the recorded account-consolidation approval. Apply these checks to reused bindings on resume
 as well; stop on drift rather than automatically rebinding them.
 Require the selected row to have a nonempty `connectionId` and a resolved `state` (`bound`,
-`already-bound`, or `created`), not `unbound`, `no-candidate`, `unknown`, or `undeclared`.
+`already-bound`, or `created`), not `end-user`, `unbound`, `no-candidate`, `unknown`, or `undeclared`.
 Do not treat `success: true` alone as readiness or demand global `ready: true` while other tools
 still reference their old names. Unknown or stale workflow observations are not proof that a
 workflow is active.

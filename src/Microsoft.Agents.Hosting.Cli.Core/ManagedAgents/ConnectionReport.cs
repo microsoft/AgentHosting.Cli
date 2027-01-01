@@ -38,16 +38,10 @@ public static class ConnectionReport
         ConnectionSelectionScope.Group(plan, [.. Enumerable.Range(0, plan.Count)])
             .ToDictionary(group => group.ConnectorId, group => ConnectionSelectionScope.Status(plan, group), StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Names the connections a reference could use where none of them is provably the operator's.
-    ///
-    /// A connection runs as whoever created it, so one belonging to somebody else is never bound
-    /// without being asked for. Naming the ids is what makes that recoverable from a script, where
-    /// there is nobody to answer the prompt and <c>--connection-id</c> is the only way through.
-    /// </summary>
+    /// <summary>Names the connections an unbound reference could use, and why none of them was bound.</summary>
     /// <param name="plan">The decisions this run acted on.</param>
     /// <returns>One diagnostic per reference left for the operator to decide.</returns>
-    public static IReadOnlyList<string> UnownedCandidates(IEnumerable<ConnectionPlanItem> plan)
+    public static IReadOnlyList<string> UnboundCandidates(IEnumerable<ConnectionPlanItem> plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
@@ -55,7 +49,7 @@ public static class ConnectionReport
         [
             .. plan
                 .Where(item => item.State == ConnectionReadinessPlanner.Unbound && item.Candidates.Count > 0)
-                .Select(item => $"{item.View.LogicalName}: no connection belongs to you, so none was bound. Choose one, or pass --connection-reference {item.View.LogicalName} --connection-id with one of: {string.Join(", ", item.Candidates.Select(candidate => candidate.ConnectionId))}."),
+                .Select(item => $"{item.View.LogicalName}: {(item.View.EndUserCredentialsOnly ? "the workspace does not declare it, and only tools that run with end-user credentials use it, so none was bound. To declare it," : "no connection belongs to you, so none was bound. Choose one, or")} pass --connection-reference {item.View.LogicalName} --connection-id with one of: {string.Join(", ", item.Candidates.Select(candidate => candidate.ConnectionId))}."),
         ];
     }
 
@@ -69,7 +63,7 @@ public static class ConnectionReport
         $"{logicalName}: the connections for its connector could not be listed, so none was created — creating one now could duplicate a connection the environment already holds. Retry when the catalog can be read, or run `{bindCommand} --connection-id <id>` to bind one you know.";
 
     /// <summary>Whether the deployment is ready overall.</summary>
-    /// <param name="connectionsReady">Whether every reference is bound.</param>
+    /// <param name="connectionsReady">Whether every reference is bound or needs no binding.</param>
     /// <param name="workflowsReady">Whether every workflow is observed as running.</param>
     /// <returns><see langword="true"/> only when both halves are ready.</returns>
     public static bool IsReady(bool connectionsReady, bool workflowsReady) => connectionsReady && workflowsReady;

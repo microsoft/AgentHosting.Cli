@@ -1010,7 +1010,7 @@ public sealed class ManagedAgentException : AgentHostingException
         $"The agent was deployed, but --publish was withheld because the push did not fully land: {string.Join(" ", warnings)} Agent {schemaName} in {environmentId}, deployment {deploymentName}.",
         ExitCodes.Failure,
         "publish-withheld-incomplete-push",
-        "The pushed content is saved as a draft, so nothing live changed. Resolve the reported items — `msagent deployment connection update` binds refused flows — then re-run with --publish.");
+        "The agent was not published; its pushed content is saved as a draft, though workflows whose connections were ready may already be running. Resolve the reported items, binding any unbound connection reference with `msagent deployment connection update`, which needs a user profile, then re-run with --publish.");
 
     /// <summary>The deploy was recorded, but custom connectors it sent did not reach the environment.</summary>
     /// <param name="deployed">The deploy that was recorded, with every other warning it reported.</param>

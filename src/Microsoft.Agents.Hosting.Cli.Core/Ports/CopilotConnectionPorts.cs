@@ -93,6 +93,9 @@ public sealed record CopilotConnectionView
 
     /// <summary>The components that use this reference.</summary>
     public IReadOnlyList<CopilotConnectionUsage> Usages { get; init; } = [];
+
+    /// <summary>Whether only tools and actions that run with end-user credentials use this reference, so each user connects at runtime and no connection needs binding.</summary>
+    public bool EndUserCredentialsOnly { get; init; }
 }
 
 /// <summary>What removing a connection reference achieved.</summary>

@@ -37,9 +37,9 @@ internal sealed class FakeConnectionPort : ICopilotConnectionPort
             .ToDictionary(entry => entry.name, entry => entry.running, StringComparer.OrdinalIgnoreCase),
     };
 
-    public Exception? ActivateThrows { get; init; }
+    public Exception? ActivateThrows { get; set; }
 
-    public Exception? ReadThrows { get; init; }
+    public Exception? ReadThrows { get; set; }
 
     public List<string> Directories { get; } = [];
 
@@ -619,6 +619,8 @@ internal static class ManagedAgentFixtures
         };
 
     public const string Principal = "op@contoso.com";
+
+    public const string UpdateCommand = "msagent deployment connection update --agent-id agent-1 --deployment-id slot-1";
 
     public const string CopyAgentId = "f0f0f0f0-1111-2222-3333-444444444444";
 

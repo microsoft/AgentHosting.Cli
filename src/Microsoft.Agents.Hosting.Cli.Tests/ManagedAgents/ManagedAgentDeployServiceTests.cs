@@ -488,6 +488,7 @@ public sealed class ManagedAgentDeployServiceTests
         Assert.Equal(
             "2 workflows are not running and 2 connection references are not bound. Run `msagent deployment connection update` to see and fix them.",
             Assert.Single(result.Warnings));
+        Assert.Equal(2, result.UnboundConnectionCount);
     }
 
     [Fact]

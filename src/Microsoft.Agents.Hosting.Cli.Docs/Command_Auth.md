@@ -91,7 +91,9 @@ SP attribution uses a validated tenant-local token `oid` and `ObjectType: Servic
 not a client ID, fabricated username, or previous user. Workflow deployment preserves existing
 connection bindings; it does not select user-owned connections or open browser consent for SP.
 Catalog/activation failures and unresolved readiness remain warnings or partial deployment,
-with publication withheld when blocked. See [workflow guidance](../../docs/Working%20with%20workflows.md#connection-references-and-deployment).
+with publication withheld when blocked. Unbound-reference warnings name the references and the update
+command to run with a user profile. References only `authMode: Invoker` tools use never block
+publication. See [workflow guidance](../../docs/Working%20with%20workflows.md#connection-references-and-deployment).
 
 Offline verification does not establish tenant least privilege or successful live service support.
 

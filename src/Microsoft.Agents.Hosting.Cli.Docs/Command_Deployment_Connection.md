@@ -43,7 +43,8 @@ SP lifecycle
 support preserves pre-bound workflow references; it does not auto-select a user's connections
 or perform browser consent. A readable catalog is not proof of permission to activate a workflow.
 Catalog denial, missing bindings, or activation failure remain readiness warnings/blockers and
-can withhold publication. Do not retry with a different identity implicitly. See the
+can withhold publication. An SP deploy's warning names unbound references and the update command to
+run with a user profile. Do not retry with a different identity implicitly. See the
 [SP support matrix](Command_Auth.md#service-principal-support) and
 [workflow readiness guide](../../docs/Working%20with%20workflows.md#connection-references-and-deployment).
 
@@ -65,6 +66,9 @@ activation check. In another environment (see above), a workflow with no state o
 `unknown` rather than the workspace's own state, and a reference the agent uses without declaring it
 reports `undeclared`, because only a deployment in the workspace's environment can declare it.
 `--by-reference` changes the human report layout, not the set of references read.
+
+A declared reference used only by `authMode: Invoker` tools reports `end-user` and needs no binding.
+Any other use, or an unreadable collection or workflow file, still needs one.
 
 | Option | Shortcut | Value | Description |
 | --- | --- | --- | --- |
@@ -134,7 +138,8 @@ reference or a connector with no matching reference is an error. With `--connect
 references must target exactly one connector; this explicit path skips menus.
 
 Automatic proposals preserve already bound references and choose eligible connected candidates owned
-by the signed-in operator. Bindings are written as each choice is settled, and newly unblocked
+by the signed-in operator. Proposals and menus skip references only end-user tools use; `--connection-id`
+can still bind one. Bindings are written as each choice is settled, and newly unblocked
 workflows are enabled immediately. Exiting a menu or a later failure does not undo those changes.
 `--by-reference` controls selection granularity; the result still reports every reference, including
 ones outside the selected scope.

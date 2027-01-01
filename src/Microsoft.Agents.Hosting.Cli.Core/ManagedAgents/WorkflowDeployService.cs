@@ -87,8 +87,9 @@ public sealed class WorkflowDeployService
         {
             _resolver.ObserveDeployment(new() { PublishStatus = DeploymentPublishStatus.Unknown });
         }
+        var servicePrincipalUpdateCommand = ConnectionCommandHints.ServicePrincipalUpdate(environment, request.Project, target.Agent.AgentId, deployment.DeploymentId, schemaName: null);
         var activation = activating
-            ? await _activation.RunAsync(environment, target.WorkspaceRoot, workspaceStandsForEnvironment: true, recordsWorkflowStates: true, cancellationToken).ConfigureAwait(false)
+            ? await _activation.RunAsync(environment, target.WorkspaceRoot, workspaceStandsForEnvironment: true, recordsWorkflowStates: true, servicePrincipalUpdateCommand, cancellationToken).ConfigureAwait(false)
             : new WorkflowActivationOutcome();
 
         var running = activating && activation.Activated.Contains(upserted.Workflow.Name, StringComparer.OrdinalIgnoreCase);
@@ -103,7 +104,6 @@ public sealed class WorkflowDeployService
                     ? DeploymentPublishStatus.Blocked : DeploymentPublishStatus.Unknown,
             WorkflowState = TelemetryWorkflowState(confirmedRunning ? WorkflowStateProjection.Activated : observedState),
         });
-        var reportedByActivation = activation.Reported.Count > 0;
 
         var deployedOn = _clock.UtcNow;
 
@@ -133,11 +133,11 @@ public sealed class WorkflowDeployService
             WorkflowState = WorkflowStateProjection.ToPortalLabel(observedState),
             Published = observedState == WorkflowStateProjection.Activated,
             PublishedOn = observedState == WorkflowStateProjection.Activated ? deployedOn : null,
-            UnboundConnectionCount = reportedByActivation ? activation.UnboundConnectionCount : upserted.UnboundConnectionReferences.Count,
+            UnboundConnectionCount = activation.ConnectionsRead ? activation.UnboundConnectionCount : upserted.UnboundConnectionReferences.Count,
             PushedComponentCount = 1,
             PushedItemCount = 1 + upserted.CreatedConnectionReferences.Count,
             DeployedOn = deployedOn,
-            Warnings = [.. DeclaredConnectionReferenceWarnings(upserted.CreatedConnectionReferences), .. PushWarnings(upserted, running), .. activation.Warnings, .. (reportedByActivation ? [] : UnboundConnectionReferenceWarnings(upserted))],
+            Warnings = [.. DeclaredConnectionReferenceWarnings(upserted.CreatedConnectionReferences, activation.ConnectionsRead, servicePrincipalUpdateCommand), .. PushWarnings(upserted, running), .. activation.Warnings, .. (activation.ConnectionsRead ? [] : UnboundConnectionReferenceWarnings(upserted, servicePrincipalUpdateCommand))],
         };
     }
 
@@ -153,15 +153,15 @@ public sealed class WorkflowDeployService
     private static IEnumerable<string> PushWarnings(WorkflowUpsertOutcome upserted, bool activatedByThisDeploy) =>
         upserted.Warning.Length == 0 || (upserted.DraftedForConnections && activatedByThisDeploy) ? [] : [upserted.Warning];
 
-    private static IEnumerable<string> DeclaredConnectionReferenceWarnings(IReadOnlyList<string> created) =>
+    private static IEnumerable<string> DeclaredConnectionReferenceWarnings(IReadOnlyList<string> created, bool connectionsRead, string? servicePrincipalUpdateCommand) =>
         created.Count == 0
             ? []
-            : [$"Declared {created.Count} connection reference(s) the environment did not have, so the workflow could land: {string.Join(", ", created)}. They are unbound until `msagent deployment connection update` binds them."];
+            : [$"Declared {created.Count} connection reference(s) the environment did not have, so the workflow could land: {string.Join(", ", created)}.{(connectionsRead ? string.Empty : $" {ConnectionCommandHints.RunUpdate(servicePrincipalUpdateCommand, "bind them")}")}"];
 
-    private static IEnumerable<string> UnboundConnectionReferenceWarnings(WorkflowUpsertOutcome upserted)
+    private static IEnumerable<string> UnboundConnectionReferenceWarnings(WorkflowUpsertOutcome upserted, string? servicePrincipalUpdateCommand)
     {
         var unbound = upserted.UnboundConnectionReferences.Except(upserted.CreatedConnectionReferences, StringComparer.OrdinalIgnoreCase).ToArray();
 
-        return unbound.Length == 0 ? [] : [$"{unbound.Length} connection reference(s) have no connection: {string.Join(", ", unbound)}. Run `msagent deployment connection update` to bind them."];
+        return unbound.Length == 0 ? [] : [$"{unbound.Length} connection reference(s) have no connection: {string.Join(", ", unbound)}. {ConnectionCommandHints.RunUpdate(servicePrincipalUpdateCommand, "bind them")}"];
     }
 }

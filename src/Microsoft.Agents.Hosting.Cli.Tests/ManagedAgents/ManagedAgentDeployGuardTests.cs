@@ -12,7 +12,7 @@ namespace Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 [Collection("CurrentDirectory")]
 public sealed class ManagedAgentDeployGuardTests
 {
-    private static ManagedAgentDeployService Create(JsonAgentConfigStore store, FakeCopilotWorkspacePort workspaces, FakeCopilotCatalogPort catalog, CopilotEnvironmentResolver? resolver = null, RecordingAttachPort? attach = null)
+    private static ManagedAgentDeployService Create(JsonAgentConfigStore store, FakeCopilotWorkspacePort workspaces, FakeCopilotCatalogPort catalog, CopilotEnvironmentResolver? resolver = null, RecordingAttachPort? attach = null, FakeConnectionPort? connections = null)
     {
         var environments = resolver ?? ManagedAgentFixtures.Resolver();
         var locator = CopilotTestFixtures.Locator(workspaces, new SystemCopilotFileSystem());
@@ -36,7 +36,7 @@ public sealed class ManagedAgentDeployGuardTests
             catalog,
             new CopilotCatalogService(catalog, environments, locator, new FixedClock(ManagedAgentFixtures.Now), (_, _) => Task.CompletedTask),
             ManagedAgentFixtures.Principals(),
-            ManagedAgentFixtures.ActivationPass(),
+            ManagedAgentFixtures.ActivationPass(connections),
             ManagedAgentFixtures.AgentNames(),
             new FixedClock(ManagedAgentFixtures.Now));
     }
@@ -53,6 +53,14 @@ public sealed class ManagedAgentDeployGuardTests
         store.Add(workspace.Root, ManagedAgentFixtures.Deployment(name: DeploymentStages.Dev, stage: DeploymentStages.Dev));
 
         return (workspace, store);
+    }
+
+    private static (FakeCopilotWorkspacePort Workspaces, RecordingAttachPort Attach, FakeCopilotCatalogPort Catalog) AdoptingExistingAgent(JsonAgentConfigStore store, string root)
+    {
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = false };
+        store.Update(root, store.List(root).Single() with { McsAgentId = ExistingAgent });
+
+        return (workspaces, new RecordingAttachPort { AgentCreated = false, OnAttach = () => workspaces.WorkspaceExists = true }, new FakeCopilotCatalogPort { ResolveReturns = ExistingAgent });
     }
 
     private static ManagedAgentDeployRequest Request(string? schemaName = null) => new()
@@ -283,11 +291,8 @@ public sealed class ManagedAgentDeployGuardTests
         var (workspace, store) = Registered();
         using var _ = workspace;
         using var scope = new CurrentDirectoryScope(workspace.Root);
-        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = false };
-        var attach = new RecordingAttachPort { AgentCreated = false, OnAttach = () => workspaces.WorkspaceExists = true };
+        var (workspaces, attach, catalog) = AdoptingExistingAgent(store, workspace.Root);
         attach.AttachNotices.Add("An agent already carried the schema name con_agent in env-1; it was adopted rather than duplicated.");
-        store.Update(workspace.Root, store.List(workspace.Root).Single() with { McsAgentId = "11111111-1111-1111-1111-111111111111" });
-        var catalog = new FakeCopilotCatalogPort { ResolveReturns = "11111111-1111-1111-1111-111111111111" };
         catalog.PublishedOnSequence.Enqueue(null);
         catalog.PublishedOnSequence.Enqueue(ManagedAgentFixtures.Now);
 
@@ -297,6 +302,51 @@ public sealed class ManagedAgentDeployGuardTests
 
         Assert.True(result.Published);
         Assert.Contains(result.Warnings, warning => warning.Contains("adopted rather than duplicated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Deploy_WithPublishWhenOnlyEndUsersConnectTheUnboundReferences_Publishes()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var (workspaces, attach, catalog) = AdoptingExistingAgent(store, workspace.Root);
+        catalog.PublishedOnSequence.Enqueue(null);
+        catalog.PublishedOnSequence.Enqueue(ManagedAgentFixtures.Now);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_users", "shared_office365users", null, ManagedAgentFixtures.Candidate("conn-1")) with { EndUserCredentialsOnly = true });
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_rss", "shared_rss") with { EndUserCredentialsOnly = true });
+
+        var result = await Create(store, workspaces, catalog, attach: attach, connections: connections).DeployAsync(
+            Request() with { Publish = true },
+            CancellationToken.None);
+
+        Assert.True(result.Published);
+        Assert.Equal(1, catalog.PublishCalls);
+        Assert.Equal(0, result.UnboundConnectionCount);
+        Assert.Equal(0, connections.BindCalls);
+        Assert.DoesNotContain(result.Warnings, warning => warning.Contains("not bound", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Deploy_WithPublishWhenAReferenceStillNeedsABinding_WithholdsThePublish()
+    {
+        var (workspace, store) = Registered();
+        using var _ = workspace;
+        using var scope = new CurrentDirectoryScope(workspace.Root);
+        var (workspaces, attach, catalog) = AdoptingExistingAgent(store, workspace.Root);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_users", "shared_office365users") with { EndUserCredentialsOnly = true });
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_blob", "shared_azureblob"));
+
+        var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => Create(store, workspaces, catalog, attach: attach, connections: connections).DeployAsync(
+            Request() with { Publish = true },
+            CancellationToken.None));
+
+        Assert.Equal("publish-withheld-incomplete-push", failure.ErrorKind);
+        Assert.Contains("1 connection reference is not bound.", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("which needs a user profile", failure.Remediation, StringComparison.Ordinal);
+        Assert.Equal(0, catalog.PublishCalls);
     }
 
     [Fact]
