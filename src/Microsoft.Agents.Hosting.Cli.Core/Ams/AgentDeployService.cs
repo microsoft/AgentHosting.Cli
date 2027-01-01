@@ -37,7 +37,13 @@ public sealed class AgentDeployService
         {
             Status = AgentDeployResult.DeployedStatus,
             Deployment = AmsDeploymentView.ToRecord(deployed),
-            Bot = deployed.BotService is null ? AgentDeployResult.BotNone : current.BotService is null ? AgentDeployResult.BotCreated : AgentDeployResult.BotKept,
+            Bot = deployed.BotService is null ? AgentDeployResult.BotNone : deployed.BotServiceOutcome switch
+            {
+                AmsDeploymentResult.CreatedBotServiceOutcome => AgentDeployResult.BotCreated,
+                AmsDeploymentResult.AdoptedBotServiceOutcome or AmsDeploymentResult.MovedBotServiceOutcome => AgentDeployResult.BotKept,
+                _ => current.BotService is null ? AgentDeployResult.BotCreated : AgentDeployResult.BotKept,
+            },
+            BotMoved = deployed.BotServiceOutcome == AmsDeploymentResult.MovedBotServiceOutcome,
             PreviousEndpoint = current.RuntimeEndpoint is { } previous && !string.Equals(previous, deployed.RuntimeEndpoint, StringComparison.Ordinal) ? previous : null,
             KindSwitched = current.IsCustomEndpoint != deployed.IsCustomEndpoint,
             FederatedIdentityCredential = deployed.FederatedIdentityCredential,

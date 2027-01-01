@@ -103,6 +103,7 @@ public sealed class AgentDeployServiceTests
         var exception = await Assert.ThrowsAsync<AgentDeployException>(() => Service(new FakeAmsAgentTransport(), deployments).DeployAsync(ById(), default));
 
         Assert.Equal("deployment-deleting", exception.ErrorKind);
+        Assert.EndsWith("A later deploy of the agent in that environment takes over what the deleted deployment keeps there.", exception.Remediation, StringComparison.Ordinal);
         Assert.Equal(["read"], deployments.Calls);
     }
 
@@ -115,6 +116,58 @@ public sealed class AgentDeployServiceTests
 
         Assert.Equal(AgentDeployResult.BotCreated, result.Bot);
         Assert.Equal([$"Deployment dev-proof ({Deployment}) deployed.", .. result.Deployment.DetailLines(), "Azure Bot Service: created ams-bot-1."], result.ToTextLines());
+    }
+
+    [Theory]
+    [InlineData(AmsDeploymentResult.CreatedBotServiceOutcome, false, AgentDeployResult.BotCreated, false)]
+    [InlineData(AmsDeploymentResult.CreatedBotServiceOutcome, true, AgentDeployResult.BotCreated, false)]
+    [InlineData(AmsDeploymentResult.AdoptedBotServiceOutcome, false, AgentDeployResult.BotKept, false)]
+    [InlineData(AmsDeploymentResult.AdoptedBotServiceOutcome, true, AgentDeployResult.BotKept, false)]
+    [InlineData(AmsDeploymentResult.MovedBotServiceOutcome, false, AgentDeployResult.BotKept, true)]
+    [InlineData(null, false, AgentDeployResult.BotCreated, false)]
+    [InlineData(null, true, AgentDeployResult.BotKept, false)]
+    [InlineData("Replaced", false, AgentDeployResult.BotCreated, false)]
+    [InlineData("Replaced", true, AgentDeployResult.BotKept, false)]
+    public async Task Deploy_ReportsTheBotFromTheOutcomeAmsReportsAndNeverFromTheDeletedDeploymentItIsNamedAfter(string? botServiceOutcome, bool hadBot, string bot, bool botMoved)
+    {
+        var namedAfterDeletedDeployment = Bot() with { OriginDeploymentId = OtherDeployment };
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [hadBot ? DeploymentRecord() with { BotService = namedAfterDeletedDeployment } : DeploymentRecord(state: AmsDeploymentResult.NotDeployedState)], OnDeploy = _ => DeploymentRecord() with { BotService = namedAfterDeletedDeployment, BotServiceOutcome = botServiceOutcome } }).DeployAsync(ById(), default);
+
+        Assert.Equal((bot, botMoved), (result.Bot, result.BotMoved));
+    }
+
+    [Fact]
+    public async Task Deploy_WhenAmsReportsItMovedTheBotOfADeletedDeployment_ReportsItKeptWithItsChannelsAndOAuthConnections()
+    {
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: AmsDeploymentResult.NotDeployedState)], OnDeploy = _ => DeploymentRecord() with { BotService = Bot() with { OriginDeploymentId = OtherDeployment }, BotServiceOutcome = AmsDeploymentResult.MovedBotServiceOutcome } }).DeployAsync(ById(), default);
+
+        Assert.Equal(AgentDeployResult.BotKept, result.Bot);
+        Assert.True(result.BotMoved);
+        Assert.Equal(OtherDeployment, result.Deployment.BotService?.OriginDeploymentId);
+        Assert.Equal([$"Deployment dev-proof ({Deployment}) deployed.", .. result.Deployment.DetailLines(), $"Azure Bot Service: kept ams-bot-1 from deleted deployment {OtherDeployment}, with its channels and OAuth connections."], result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Deploy_AgainARecordWhoseBotIsNamedAfterADeletedDeployment_PrintsEveryLineWithoutClaimingThisDeployMovedTheBot()
+    {
+        var namedAfterDeletedDeployment = Bot() with { OriginDeploymentId = OtherDeployment };
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { BotService = namedAfterDeletedDeployment }], OnDeploy = _ => DeploymentRecord() with { BotService = namedAfterDeletedDeployment, BotServiceOutcome = AmsDeploymentResult.AdoptedBotServiceOutcome } }).DeployAsync(ById(), default);
+
+        Assert.Equal((AgentDeployResult.BotKept, false), (result.Bot, result.BotMoved));
+        Assert.Equal(
+            [
+                $"Deployment dev-proof ({Deployment}) deployed.",
+                $"  agent: {Agent}",
+                $"  home environment: {HomeEnvironment} (tenant {EnvironmentFixtures.ContosoTenant})",
+                $"  target environment: {TargetEnvironment}",
+                "  stage: Dev; kind: package; state: deployed",
+                $"  Entra identity: {Entra} (AppReg)",
+                $"  package: commit {Commit}, Package Revision {Revision}, 1024 bytes, sha256 {new string('a', 64)}",
+                $"  endpoint: {RuntimeEndpoint}",
+                $"  Azure Bot Service: ams-bot-1, app {Entra}, named after deleted deployment {OtherDeployment}",
+                "Azure Bot Service: kept ams-bot-1.",
+            ],
+            result.ToTextLines());
     }
 
     [Fact]

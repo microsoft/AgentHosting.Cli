@@ -21,6 +21,7 @@ public sealed class AgentDeployCommandHostTests
     private const string Commit = "0123456789abcdef0123456789abcdef01234567";
     private const string TunnelEndpoint = "https://contoso-3978.usw2.devtunnels.ms/api/messages";
     private const string BotName = "ams-11111111-33333333-88888888-77777777";
+    private const string OriginDeployment = "78787878-7878-7878-7878-787878787878";
 
     [Fact]
     public void PackageUpload_BindsOnlyPackagePublicationInputs()
@@ -218,8 +219,30 @@ public sealed class AgentDeployCommandHostTests
         Assert.Equal(Revision, deployment.GetProperty("packageRevisionId").GetString());
         Assert.Equal(BotName, deployment.GetProperty("botService").GetProperty("name").GetString());
         Assert.Equal(Entra, deployment.GetProperty("botService").GetProperty("msaAppId").GetString());
+        Assert.False(deployment.GetProperty("botService").TryGetProperty("originDeploymentId", out _));
+        Assert.False(root.GetProperty("botMoved").GetBoolean());
         Assert.False(root.GetProperty("kindSwitched").GetBoolean());
         Assert.False(root.TryGetProperty("federatedIdentityCredential", out _));
+    }
+
+    [Theory]
+    [InlineData(true, $"Azure Bot Service: kept {BotName} from deleted deployment {OriginDeployment}, with its channels and OAuth connections.")]
+    [InlineData(false, $"Azure Bot Service: kept {BotName}.")]
+    public void Deploy_TextAndJsonSayWhetherAmsMovedABotNamedAfterADeletedDeployment(bool botMoved, string botLine)
+    {
+        var operations = new FakeOperations { OnAgentDeploy = _ => FakeOperations.CreateStubDeployResult() with { Bot = AgentDeployResult.BotKept, BotMoved = botMoved, Deployment = FakeOperations.CreateStubDeploymentRecord() with { BotService = Bot() with { OriginDeploymentId = OriginDeployment } } } };
+
+        var (_, stdout, _) = Run(operations, DeployArgs());
+        var (exitCode, json, _) = Run(operations, [.. DeployArgs(), "--json"]);
+
+        var lines = stdout.TrimEnd().Split(Environment.NewLine);
+        Assert.Contains($"  Azure Bot Service: {BotName}, app {Entra}, named after deleted deployment {OriginDeployment}", lines);
+        Assert.Equal(botLine, lines[^1]);
+        Assert.Equal(ExitCodes.Success, exitCode);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal("kept", document.RootElement.GetProperty("bot").GetString());
+        Assert.Equal(botMoved, document.RootElement.GetProperty("botMoved").GetBoolean());
+        Assert.Equal(OriginDeployment, document.RootElement.GetProperty("deployment").GetProperty("botService").GetProperty("originDeploymentId").GetString());
     }
 
     [Fact]

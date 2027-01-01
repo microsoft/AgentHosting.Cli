@@ -243,7 +243,11 @@ id, and AMS creates the identity's Entra application and managed identity at the
 `msagent agent deploy`. Until then the record has no Entra application id: the text shows
 `Entra identity: none yet (Default)`, and JSON shows `entraId` as null. Repeating the create after that
 deploy accepts the record with the application id AMS created, while an `app-reg` or `blueprint` record
-must still carry the id that was sent. AMS creates no Azure Bot Service instance for a `default` identity.
+must still carry the id that was sent. As for the other identity types, the first deploy also binds the
+deployment to an Azure Bot Service instance whose application is the Default identity: a new bot, or the bot
+of that identity that a deleted deployment of the agent kept in the target environment, with its channels and
+OAuth connections. The [`channel`](Command_Deployment_Channel.md) and
+[`oauth`](Command_Deployment_OAuth.md) commands work once a deploy has bound the deployment to its bot.
 
 ```text
 msagent deployment create --agent-name "Contoso Agent" --target-environment-id <environment-id> \
@@ -468,6 +472,16 @@ Requires `AmsFeatures`. The route is chosen as described in
 or by name. `--project`, the Azure options, and `--delete-deployed-mcs-agent` are refused. It removes the
 deployment record in any state, with the record's entity tag.
 
+For a live deployment, the command first says what becomes of it and asks you to type the deployment's name;
+`--non-interactive` supplies consent. A dev endpoint deployment, or one in a target environment other than the
+agent's home environment, keeps answering after its record is removed, through its Azure Bot Service instance
+if it has one (`Still running:`). In the home environment a package deployment stops answering at once,
+because the hosting runtime there reads the record that the delete removes, while AMS keeps its hosting runtime
+copy and its Azure Bot Service instance, if it has one (`Stopped answering:`). While its last deploy is still
+running or failed, the command says only that it may still be answering (`May still be answering:`). A later
+`msagent agent deploy` of the agent in that environment takes over what the deleted deployment keeps, and
+[`msagent agent delete`](Command_Agent.md#deleting-an-ams-code-agent-gated) removes it.
+
 ```text
 msagent deployment delete --agent-name "Contoso Agent" --deployment-name dev-proof
 ```
@@ -528,8 +542,10 @@ or in AMS. The result (`agent-deployment-read`) reports the target environment, 
 (`none deployed yet` before the first deploy), the requested endpoint when it differs from the deployed one
 (the next `msagent agent deploy` without `--commit-id` puts it live, switching a package deployment to it),
 the Entra identity (none yet for a `default` identity before its first deploy), and the Azure Bot Service
-instance, if any. When AMS keeps a federated identity credential for the deployment, the JSON result
-carries it as `deployment.federatedIdentityCredential`, and the text output ends with it and the
+instance, if any; for a bot named after a deleted deployment of the agent, it names that deployment
+(`named after deleted deployment <id>`; `deployment.botService.originDeploymentId` in JSON). When AMS
+keeps a federated identity credential for the deployment, the JSON result carries it as
+`deployment.federatedIdentityCredential`, and the text output ends with it and the
 `az ad app federated-credential create` command that adds it, as described for
 [deploying an AMS code agent](Command_Agent.md#deploying-an-ams-code-agent-gated).
 

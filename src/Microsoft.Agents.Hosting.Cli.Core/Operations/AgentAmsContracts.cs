@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.Operations;
 
@@ -39,7 +40,7 @@ public sealed record AgentAmsDeleteRequest : AgentAmsRequest
 /// <summary>Lists the package uploads of an AMS agent with the deployments that run each.</summary>
 public sealed record AgentCommitListRequest : AgentAmsRequest;
 
-/// <summary>A bot that AMS keeps from the deleted record of a live deployment until the agent is deleted.</summary>
+/// <summary>A bot that AMS keeps from the deleted record of a live deployment until a later deploy of the agent takes it over or the agent is deleted.</summary>
 public sealed record AgentAmsKeptBot
 {
     public required string DeploymentId { get; init; }
@@ -253,13 +254,21 @@ public static class AgentAmsConfirmation
     /// <summary>Returns the text of a delete that stopped before changing anything.</summary>
     public static IReadOnlyList<string> StoppedLines(string status, string name) => status == NameMismatchStatus ? [$"The name typed did not match '{name}'; nothing was deleted."] : ["Delete cancelled; nothing was deleted."];
 
-    /// <summary>Returns the line that says a live deployment keeps answering after its record is deleted.</summary>
-    public static string StillRunningLine(AgentDeploymentAmsRecord deployment) => $"Still running: the deployment keeps answering in environment {deployment.TargetEnvironmentId}{(deployment.BotService is null ? string.Empty : $" through its Azure Bot Service instance {deployment.BotService.Name}")}.";
+    /// <summary>Returns the line that says whether a live deployment still answers once its record is deleted and what AMS keeps of it.</summary>
+    public static string DeletedLiveDeploymentLine(AgentDeploymentAmsRecord deployment) => StopsAnsweringWithItsRecord(deployment)
+        ? $"Stopped answering: the deployment no longer answers in environment {deployment.TargetEnvironmentId}; AMS keeps {(deployment.BotService is { } botService ? $"its Azure Bot Service instance {botService.Name} and AHRG's copy. {TakeoverSentence("them")}" : $"AHRG's copy. {TakeoverSentence("it")}")}"
+        : $"{(deployment.State == AmsDeploymentResult.DeployingState ? $"May still be answering: its last deploy is still running or failed, so whether the deployment still answers in environment {deployment.TargetEnvironmentId}{ThroughItsBot(deployment)} depends on how far that deploy got" : $"Still running: the deployment keeps answering in environment {deployment.TargetEnvironmentId}{ThroughItsBot(deployment)}")}. {TakeoverSentence("it")}";
 
-    /// <summary>Returns what keeps running after the record of a live deployment is deleted.</summary>
+    /// <summary>Returns what becomes of a live deployment, and what AMS keeps of it, once its record is deleted.</summary>
     public static IReadOnlyList<string> LiveDeploymentKeptLines(AgentDeploymentAmsRecord deployment) =>
     [
-        StillRunningLine(deployment),
-        "Until `msagent agent delete` removes it, its channels and OAuth connections cannot be changed, AMS issues no new Direct Line tokens for it, and this agent cannot get another deployment in that environment. `msagent agent show` lists the kept bot.",
+        DeletedLiveDeploymentLine(deployment),
+        "Until then, its channels and OAuth connections cannot be changed and AMS issues no new Direct Line tokens for it. `msagent agent show` lists the kept bot.",
     ];
+
+    private static bool StopsAnsweringWithItsRecord(AgentDeploymentAmsRecord deployment) => deployment.State == AmsDeploymentResult.DeployedState && deployment.Kind == AgentDeploymentAmsRecord.PackageKind && Guid.TryParse(deployment.TargetEnvironmentId, out var targetEnvironmentId) && Guid.TryParse(deployment.HomeEnvironmentId, out var homeEnvironmentId) && targetEnvironmentId == homeEnvironmentId && (deployment.BotService?.Endpoint is null || string.Equals(deployment.BotService.Endpoint, deployment.Endpoint, StringComparison.Ordinal));
+
+    private static string ThroughItsBot(AgentDeploymentAmsRecord deployment) => deployment.BotService is null ? string.Empty : $" through its Azure Bot Service instance {deployment.BotService.Name}";
+
+    private static string TakeoverSentence(string pronoun) => $"A later deploy of the agent in this environment takes {pronoun} over, and `msagent agent delete` removes {pronoun}.";
 }
