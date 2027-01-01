@@ -20,6 +20,9 @@ public static class ConnectionSelectionScope
     /// <summary>Shown for a connector with a reference no connection is bound to.</summary>
     public const string NotConnected = "not connected";
 
+    /// <summary>Shown for a reference each end user connects at runtime, so it needs no bound connection.</summary>
+    public const string EndUserCredentials = "end-user credentials";
+
     /// <summary>Chooses which plan entries a request addresses.</summary>
     /// <param name="plan">Every reference the workspace has.</param>
     /// <param name="request">The command input.</param>
@@ -170,15 +173,49 @@ public static class ConnectionSelectionScope
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(group);
 
-        var bound = group.References.Count(index => ConnectionReadinessPlanner.IsResolved(plan[index]));
-        var open = group.References.Count - bound;
+        var (connected, endUser, notConnected) = (0, 0, 0);
 
-        if (open == 0)
+        foreach (var index in group.References)
         {
-            return Connected;
+            switch (DescribeState(plan[index].State))
+            {
+                case Connected:
+                    connected++;
+                    break;
+                case EndUserCredentials:
+                    endUser++;
+                    break;
+                default:
+                    notConnected++;
+                    break;
+            }
         }
 
-        return bound == 0 ? NotConnected : $"{Connected} ({bound}), {NotConnected} ({open})";
+        return (connected, endUser, notConnected) switch
+        {
+            (_, 0, 0) => Connected,
+            (0, _, 0) => EndUserCredentials,
+            (0, 0, _) => NotConnected,
+            _ => string.Join(", ", Counted(connected, endUser, notConnected)),
+        };
+    }
+
+    private static IEnumerable<string> Counted(int connected, int endUser, int notConnected)
+    {
+        if (connected > 0)
+        {
+            yield return $"{Connected} ({connected})";
+        }
+
+        if (endUser > 0)
+        {
+            yield return $"{EndUserCredentials} ({endUser})";
+        }
+
+        if (notConnected > 0)
+        {
+            yield return $"{NotConnected} ({notConnected})";
+        }
     }
 
     /// <summary>
@@ -189,6 +226,7 @@ public static class ConnectionSelectionScope
     public static string DescribeState(string state) => state switch
     {
         ConnectionReadinessPlanner.Bound or ConnectionReadinessPlanner.AlreadyBound or ConnectionReadinessPlanner.Created => Connected,
+        ConnectionReadinessPlanner.EndUser => EndUserCredentials,
         _ => NotConnected,
     };
 

@@ -99,7 +99,8 @@ msagent deployment connection list --deployment-name dev_slot --json
 Edit the generated source files to add instructions, knowledge, tools, and workflows.
 For connector-backed features, inspect deployment diagnostics and connection
 readiness, then use `msagent deployment connection update --deployment-name dev_slot`
-if binding is needed. A missing workflow reference can require binding before
+if binding is needed. References only `authMode: Invoker` tools use need no binding.
+A missing workflow reference can require binding before
 deployment fully succeeds; inspect state before retrying. Let the user complete
 required OAuth consent; never guess between multiple candidate connections.
 

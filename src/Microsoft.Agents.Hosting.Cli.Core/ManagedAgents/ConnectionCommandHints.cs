@@ -1,4 +1,6 @@
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 
@@ -10,6 +12,8 @@ public static class ConnectionCommandHints
 {
     /// <summary>Shown where a suggestion needs a deployment the request never named.</summary>
     public const string DeploymentPlaceholder = "--deployment-name <name>";
+
+    private const string UpdateCommand = "msagent deployment connection update";
 
     /// <summary>
     /// Repeats the selectors a request supplied, so a suggested command addresses the same deployment.
@@ -52,6 +56,33 @@ public static class ConnectionCommandHints
     /// <returns>A command line that can be run as printed.</returns>
     public static string BindReference(IAgentDeploymentConnectionSelector request, string? agentId, string logicalName) =>
         $"msagent deployment connection update {Selectors(request, agentId)} --connection-reference {logicalName}";
+
+    /// <summary>The command a user profile runs to bind what a service principal's deploy left unbound, naming no deployment.</summary>
+    /// <param name="environment">The environment the deploy targeted, carrying the profile it ran as.</param>
+    /// <returns>The command when a service principal deployed, or <see langword="null"/> when a user did.</returns>
+    public static string? ServicePrincipalUpdate(CopilotEnvironmentContext environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+
+        return environment.Context?.Profile.PrincipalType == AuthPrincipalType.ServicePrincipal ? UpdateCommand : null;
+    }
+
+    /// <summary>The command a user profile runs to bind what a service principal's deploy left unbound.</summary>
+    /// <param name="environment">The environment the deploy targeted, carrying the profile it ran as.</param>
+    /// <param name="project">The project directory the deploy was given, when it was given one.</param>
+    /// <param name="agentId">The record that was deployed.</param>
+    /// <param name="deploymentId">The deployment that was targeted.</param>
+    /// <param name="schemaName">The schema the deployed agent carries, when it is not the one its workspace declares.</param>
+    /// <returns>A command line that can be run as printed when a service principal deployed, or <see langword="null"/> when a user did.</returns>
+    public static string? ServicePrincipalUpdate(CopilotEnvironmentContext environment, string? project, string agentId, string deploymentId, string? schemaName) =>
+        ServicePrincipalUpdate(environment) is { } command ? $"{command} {Selectors(new AgentDeploymentConnectionRequest { Project = project, AgentId = agentId, DeploymentId = deploymentId, SchemaName = schemaName }, agentId)}" : null;
+
+    /// <summary>Tells the operator to run the connection update command, with the user profile a service principal has to hand it to.</summary>
+    /// <param name="servicePrincipalUpdateCommand">The command <see cref="ServicePrincipalUpdate(CopilotEnvironmentContext)"/> built, or <see langword="null"/> when a user deployed.</param>
+    /// <param name="purpose">What running the command achieves.</param>
+    /// <returns>One sentence.</returns>
+    public static string RunUpdate(string? servicePrincipalUpdateCommand, string purpose) =>
+        servicePrincipalUpdateCommand is null ? $"Run `{UpdateCommand}` to {purpose}." : $"Run `{servicePrincipalUpdateCommand}` with a user profile to {purpose}.";
 
     /// <summary>The command that lists this agent's connection references.</summary>
     /// <param name="request">The request whose selectors the suggestion repeats.</param>

@@ -105,7 +105,7 @@ public sealed class AgentDeploymentConnectionService
             await ResolveInteractivelyAsync(request, plan, selected, settlement, target, environment, workspaceDirectory, diagnostics, cancellationToken).ConfigureAwait(false);
         }
 
-        diagnostics.AddRange(ConnectionReport.UnownedCandidates(selected.Select(index => plan[index])));
+        diagnostics.AddRange(ConnectionReport.UnboundCandidates(selected.Select(index => plan[index])));
 
         var activation = settlement.Activation;
         var workflowsForEnvironment = WorkflowStateProjection.ForEnvironment(snapshot.Workflows, target.WorkspaceStandsForEnvironment);
@@ -233,7 +233,7 @@ public sealed class AgentDeploymentConnectionService
     /// </summary>
     private async Task ResolveInteractivelyAsync(AgentDeploymentConnectionRequest request, List<ConnectionPlanItem> plan, IReadOnlyList<int> selected, WorkflowSettlement settlement, AgentDeploymentConnectionTarget target, CopilotEnvironmentContext environment, string workspaceDirectory, List<string> diagnostics, CancellationToken cancellationToken)
     {
-        var groups = ConnectionSelectionScope.Group(plan, selected, request.ByReference);
+        var groups = ConnectionSelectionScope.Group(plan, [.. selected.Where(index => !plan[index].View.EndUserCredentialsOnly)], request.ByReference);
         var openBrowser = !request.NonInteractive;
 
         if (!groups.Any(group => ConnectionSelectionScope.IsSelectable(plan, group)))

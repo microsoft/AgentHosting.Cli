@@ -1,11 +1,20 @@
 using Microsoft.Agents.Hosting.Cli.Core;
+using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 using Microsoft.Agents.Hosting.Cli.Core.Operations;
+using Microsoft.Agents.Hosting.Cli.Core.Ports;
 
 namespace Microsoft.Agents.Hosting.Cli.Tests.ManagedAgents;
 
 public sealed class ConnectionCommandHintsTests
 {
+    private static CopilotEnvironmentContext Deployer(AuthPrincipalType principalType)
+    {
+        var environment = ManagedAgentFixtures.EnvironmentContext();
+
+        return environment with { Context = environment.Context! with { Profile = environment.Context.Profile with { PrincipalType = principalType } } };
+    }
+
     [Fact]
     public void ListConnections_SelectsTheAgentByIdentifierWhateverItsNameHolds()
     {
@@ -58,5 +67,27 @@ public sealed class ConnectionCommandHintsTests
     public void DeleteConnection_NeverOmitsTheConnector()
     {
         Assert.Contains("--connector ", ConnectionCommandHints.DeleteConnection("env-1", "shared_sql", "conn-1"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ServicePrincipalUpdate_AddressesTheDeployedAgentAndDeploymentWithTheDeploysProjectAndSchema()
+    {
+        const string project = @"C:\work\Sales Agents";
+
+        var command = ConnectionCommandHints.ServicePrincipalUpdate(Deployer(AuthPrincipalType.ServicePrincipal), project, "agent-1", "slot-1", "cr_sales");
+
+        Assert.Equal($"msagent deployment connection update --project {CommandLineArgument.Quote(project)} --agent-id agent-1 --deployment-id slot-1 --schema-name cr_sales", command);
+    }
+
+    [Fact]
+    public void ServicePrincipalUpdate_WithoutAProjectOrSchema_NamesOnlyTheAgentAndDeployment()
+    {
+        Assert.Equal("msagent deployment connection update --agent-id agent-1 --deployment-id slot-1", ConnectionCommandHints.ServicePrincipalUpdate(Deployer(AuthPrincipalType.ServicePrincipal), null, "agent-1", "slot-1", null));
+    }
+
+    [Fact]
+    public void ServicePrincipalUpdate_IsNotBuiltForAUser()
+    {
+        Assert.Null(ConnectionCommandHints.ServicePrincipalUpdate(Deployer(AuthPrincipalType.User), null, "agent-1", "slot-1", null));
     }
 }

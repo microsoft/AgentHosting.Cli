@@ -582,11 +582,14 @@ msagent agent deploy (--agent-id <id> | --agent-name <name>) (--deployment-id <i
   connector.
 - For an MCSAgent, deployment records are updated even when content or workflow-activation warnings remain.
   With `--publish`, content/activation blockers withhold publication and fail the command after
-  recording the deploy; informational notices alone do not prevent publication.
+  recording the deploy; informational notices alone do not prevent publication. References only
+  `authMode: Invoker` tools use never withhold publication. Run as SP, the warning names unbound
+  references and the update command to run with a user profile.
 - A standalone workflow deploy always uploads over the target's copy by workflow ID; `--overwrite`
   adds no protection or different behavior. It rejects `--schema-name`. Activation is attempted
   when requested by the local workflow or `--publish`; unbound connections can leave it in draft
-  with warnings. Bind them with `msagent deployment connection update` before retrying.
+  with warnings. Bind them with `msagent deployment connection update` before retrying (as SP, with a
+  user profile). Activation's warnings and unbound count replace the upload's.
 - Output identifies the record, deployment, target environment, action, pushed counts, publication
   or workflow state, and warnings. A promote adds a `workspace` line after `published`, from the
   result's `workspaceEnvironmentId`: `workspace  unchanged; still connected to <environment-id>`, or
@@ -611,7 +614,8 @@ and attachment files. `pushedItemCount` counts every item the push stored, count
 custom connector, AI prompt, workflow, connection reference, and settings change once; for an
 MCSAgent it is the number the text output reports as `pushed`. A standalone workflow deploy reports a
 `pushedComponentCount` of 1 and a `pushedItemCount` of the workflow plus each connection reference it
-had to declare.
+had to declare. `unboundConnectionCount` counts references still needing a binding; end-user references
+are not counted.
 
 For an MCSAgent, `action` is `push`, `reattach`, `retarget`, or `promote`. `workspaceEnvironmentId`
 names the environment the workspace is connected to after the deploy: the deployment's environment,

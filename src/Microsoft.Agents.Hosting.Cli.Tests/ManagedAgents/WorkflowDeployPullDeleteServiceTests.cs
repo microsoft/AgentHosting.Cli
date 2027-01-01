@@ -170,6 +170,7 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         _connections.Views.Add(new CopilotConnectionView { LogicalName = "cr_outlook", ConnectorId = "shared_office365", IsDeclared = true });
         _connections.Views.Add(new CopilotConnectionView { LogicalName = "cr_sharepoint", ConnectorId = "shared_sharepointonline", IsDeclared = true });
         _connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = Guid.NewGuid().ToString(), DisplayName = "WF Hook 2", CanEnable = false, ConnectionReferences = ["cr_teams", "cr_outlook", "cr_sharepoint"] });
+        _connections.OnBind = () => _connections.Views[0] = _connections.Views[0] with { BoundConnectionId = "conn-1", BoundConnectionExists = true };
 
         var result = await Service().DeployAsync(Request(), CancellationToken.None);
 
@@ -292,7 +293,7 @@ public sealed class WorkflowDeployServiceTests : IDisposable
     [Fact]
     public async Task ReferencesDeclaredForTheTargetEnvironmentAreWarnedAbout()
     {
-        Register();
+        Register(activated: false);
         _store.DeclaredConnectionReferences.AddRange(["new_sharedteams_aa643948", "new_sharedmsnweather_2a0bcba7"]);
 
         var result = await Service().DeployAsync(Request(), CancellationToken.None);
@@ -302,6 +303,47 @@ public sealed class WorkflowDeployServiceTests : IDisposable
         Assert.Contains("new_sharedteams_aa643948", warning, StringComparison.Ordinal);
         Assert.Contains("new_sharedmsnweather_2a0bcba7", warning, StringComparison.Ordinal);
         Assert.Contains("deployment connection update", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReferencesTheActivationPassBoundAreDeclaredWithoutAskingForThemToBeBoundAgain()
+    {
+        Register();
+        _store.DeclaredConnectionReferences.Add("new_sharedteams_aa643948");
+        _connections.Views.Add(ManagedAgentFixtures.Reference("new_sharedteams_aa643948", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")));
+        _connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = Guid.NewGuid().ToString(), DisplayName = "WF Hook 2", CanEnable = true, ConnectionReferences = ["new_sharedteams_aa643948"] });
+        _connections.ActivatedWorkflows.Add("WF Hook 2");
+        _connections.OnBind = () => _connections.Views[0] = _connections.Views[0] with { BoundConnectionId = "conn-1", BoundConnectionExists = true };
+
+        var result = await Service().DeployAsync(Request(), CancellationToken.None);
+
+        Assert.True(result.Published);
+        Assert.Contains("Declared 1 connection reference(s) the environment did not have, so the workflow could land: new_sharedteams_aa643948.", result.Warnings);
+        Assert.DoesNotContain(result.Warnings, warning => warning.Contains("deployment connection update", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("activation fails", 0)]
+    [InlineData("no workflow is reported", 0)]
+    [InlineData("connections cannot be read", 1)]
+    public async Task ADeployFallsBackToThePushCountOnlyWhenTheActivationPassCouldNotReadTheConnections(string pass, int unbound)
+    {
+        Register();
+        _store.DraftOnPush = true;
+        _store.UnboundConnectionReferencesOnPush.Add("cr_teams");
+        _connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams", null, ManagedAgentFixtures.Candidate("conn-1")));
+        _connections.OnBind = () => _connections.Views[0] = _connections.Views[0] with { BoundConnectionId = "conn-1", BoundConnectionExists = true };
+        if (pass != "no workflow is reported")
+        {
+            _connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = Guid.NewGuid().ToString(), DisplayName = "WF Hook 2", CanEnable = true, ConnectionReferences = ["cr_teams"] });
+        }
+        _connections.ReadThrows = pass == "connections cannot be read" ? new InvalidOperationException("Catalog access denied.") : null;
+        _connections.ActivateThrows = new InvalidOperationException("Dataverse said no.");
+
+        var result = await Service().DeployAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(unbound, result.UnboundConnectionCount);
+        Assert.Equal(unbound > 0, result.Warnings.Any(warning => warning.Contains("1 connection reference(s) have no connection: cr_teams.", StringComparison.Ordinal)));
     }
 
     [Theory]

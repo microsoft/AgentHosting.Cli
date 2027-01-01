@@ -283,6 +283,8 @@ internal sealed class RecordingWorkspaceSynchronizer : IWorkspaceSynchronizer, I
 
     public DefinitionBase? DefinitionReturns { get; init; }
 
+    public Func<DirectoryPath, DefinitionBase>? DefinitionFor { get; init; }
+
     public Exception? UploadKnowledgeFilesThrows { get; init; }
 
     public ImmutableArray<string> UploadedFileNames { get; init; } = ImmutableArray<string>.Empty;
@@ -557,7 +559,7 @@ internal sealed class RecordingWorkspaceSynchronizer : IWorkspaceSynchronizer, I
         LastCheckKnowledgeFiles = checkKnowledgeFiles;
         Calls.Add(nameof(ReadWorkspaceDefinitionAsync));
 
-        return ReadWorkspaceDefinitionThrows is not null ? Task.FromException<DefinitionBase>(ReadWorkspaceDefinitionThrows) : Task.FromResult(DefinitionReturns ?? new BotDefinition());
+        return ReadWorkspaceDefinitionThrows is not null ? Task.FromException<DefinitionBase>(ReadWorkspaceDefinitionThrows) : Task.FromResult(DefinitionFor?.Invoke(workspaceFolder) ?? DefinitionReturns ?? new BotDefinition());
     }
 
     public Task<ImmutableArray<DirectoryPath>> CloneAllAssetsAsync(DirectoryPath rootFolder, AgentSyncInfo syncInfo, AssetsToClone assetsToClone, AgentInfo agentInfo, IOperationContextProvider operationContextProvider, ISyncDataverseClient dataverseClient, CancellationToken cancellationToken) =>

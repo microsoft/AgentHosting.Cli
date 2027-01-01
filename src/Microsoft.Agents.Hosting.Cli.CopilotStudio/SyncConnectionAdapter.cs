@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Microsoft.Agents.Hosting.Cli.Core.Auth;
 using Microsoft.Agents.Hosting.Cli.Core.Errors;
 using Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
@@ -75,11 +76,139 @@ public sealed class SyncConnectionAdapter : ICopilotConnectionPort, IConnectorCa
 
         RecordConnectionsCache(workspaceFolder, views);
 
+        var workflowReferences = WorkflowConnectionReferences(workspaceFolder);
+        var workflows = TranslateWorkflows(_workflows.GetWorkflowStatusViews(workspaceFolder, views), views, workflowReferences, WorkflowWorkspace.IsStandaloneWorkspace(projectDirectory));
+
         return new CopilotConnectionSnapshot
         {
-            References = Translate(views),
-            Workflows = TranslateWorkflows(_workflows.GetWorkflowStatusViews(workspaceFolder, views), WorkflowWorkspace.IsStandaloneWorkspace(projectDirectory)),
+            References = Translate(views, views.Count == 0 || workflowReferences is null ? FrozenSet<string>.Empty : await EndUserReferencesAsync(projectDirectory, workspaceFolder, definition, workflows, workflowReferences, cancellationToken).ConfigureAwait(false)),
+            Workflows = workflows,
         };
+    }
+
+    private async Task<IReadOnlySet<string>> EndUserReferencesAsync(string workspaceDirectory, DirectoryPath workspaceFolder, DefinitionBase definition, IReadOnlyList<CopilotWorkflowView> workflows, IReadOnlyDictionary<string, IReadOnlyList<string>> workflowReferences, CancellationToken cancellationToken)
+    {
+        var collections = await ReadComponentCollectionsAsync(workspaceDirectory, workspaceFolder, cancellationToken).ConfigureAwait(false);
+
+        if (collections is null)
+        {
+            return FrozenSet<string>.Empty;
+        }
+
+        var references = new EndUserConnectionReferences().Add(definition).AddOtherUses(workflows.SelectMany(workflow => workflow.ConnectionReferences)).AddOtherUses(workflowReferences.Values.SelectMany(names => names));
+
+        foreach (var collection in collections)
+        {
+            references.Add(collection.Definition);
+        }
+
+        if (references.IsEmpty)
+        {
+            return FrozenSet<string>.Empty;
+        }
+
+        foreach (var collection in collections)
+        {
+            if (WorkflowConnectionReferences(collection.Folder) is not { } collectionWorkflowReferences)
+            {
+                return FrozenSet<string>.Empty;
+            }
+
+            references.AddOtherUses(collectionWorkflowReferences.Values.SelectMany(names => names));
+        }
+
+        return references.Names;
+    }
+
+    private async Task<IReadOnlyList<(DirectoryPath Folder, DefinitionBase Definition)>?> ReadComponentCollectionsAsync(string workspaceDirectory, DirectoryPath workspaceFolder, CancellationToken cancellationToken)
+    {
+        var fileAccessor = _fileAccessors.Create(workspaceFolder);
+        var referencesPath = new AgentFilePath(AgentConfigLocator.ReferencesFileName);
+
+        if (!fileAccessor.Exists(referencesPath))
+        {
+            return [];
+        }
+
+        var locator = new AgentConfigLocator();
+        var collections = locator.ComponentCollectionDirectories(workspaceDirectory, locator.EnclosingProjectDirectory(workspaceDirectory));
+
+        if (collections.Missing.Count > 0 || !EveryCollectionNamesItsDirectory(fileAccessor, referencesPath))
+        {
+            return null;
+        }
+
+        var read = new List<(DirectoryPath Folder, DefinitionBase Definition)>(collections.Found.Count);
+
+        foreach (var collection in collections.Found)
+        {
+            var folder = new DirectoryPath(collection.Replace('\\', '/'));
+
+            try
+            {
+                read.Add((folder, await WorkspaceDefinitionReader.ReadAsync(_synchronizer, folder, checkKnowledgeFiles: false, cancellationToken).ConfigureAwait(false)));
+            }
+            catch (Exception failure) when (failure is CopilotStudioException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        return read;
+    }
+
+    private static bool EveryCollectionNamesItsDirectory(IFileAccessor fileAccessor, AgentFilePath referencesPath)
+    {
+        try
+        {
+            return CodeSerializer.Deserialize<ReferencesSourceFile>(ReadText(fileAccessor, referencesPath)) is { } references && references.ComponentCollections.All(collection => !string.IsNullOrWhiteSpace(collection.Directory));
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private Dictionary<string, IReadOnlyList<string>>? WorkflowConnectionReferences(DirectoryPath folder)
+    {
+        var fileAccessor = _fileAccessors.Create(folder);
+        var references = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            foreach (var metadataPath in fileAccessor.ListFiles(WorkflowWorkspace.WorkflowsFolderName, WorkflowWorkspace.MetadataFileName).Where(path => path.ToString().Count(character => character == '/') == 2))
+            {
+                if (ConnectionReferencesOf(fileAccessor, metadataPath) is not { } names)
+                {
+                    return null;
+                }
+
+                references[metadataPath.ToString()] = names;
+            }
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            return null;
+        }
+
+        return references;
+    }
+
+    private static IReadOnlyList<string>? ConnectionReferencesOf(IFileAccessor fileAccessor, AgentFilePath metadataPath)
+    {
+        var definitionPath = new AgentFilePath($"{metadataPath.ParentDirectoryName.TrimEnd('/')}/{WorkflowWorkspace.DefinitionFileName}");
+        IReadOnlyList<WorkflowConnectionReference> defined = [];
+
+        return WorkflowMetadataFile.ReadStrict(ReadText(fileAccessor, metadataPath)) is { } metadata && (!fileAccessor.Exists(definitionPath) || WorkflowDefinitionFile.TryGetConnectionReferences(ReadText(fileAccessor, definitionPath), out defined))
+            ? [.. (metadata.ConnectionReferences ?? []).Concat(defined.Select(reference => reference.LogicalName)).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)]
+            : null;
+    }
+
+    private static string ReadText(IFileAccessor fileAccessor, AgentFilePath path)
+    {
+        using var reader = new StreamReader(fileAccessor.OpenRead(path));
+
+        return reader.ReadToEnd();
     }
 
     /// <inheritdoc />
@@ -340,16 +469,21 @@ public sealed class SyncConnectionAdapter : ICopilotConnectionPort, IConnectorCa
             : (workspaceFolder, await WorkspaceDefinitionReader.ReadAsync(_synchronizer, workspaceFolder, checkKnowledgeFiles: false, cancellationToken).ConfigureAwait(false));
     }
 
-    private static IReadOnlyList<CopilotWorkflowView> TranslateWorkflows(IReadOnlyList<WorkflowStatusView> workflows, bool standalone) =>
+    private static IReadOnlyList<CopilotWorkflowView> TranslateWorkflows(IReadOnlyList<WorkflowStatusView> workflows, IReadOnlyList<AgentConnectionView> views, IReadOnlyDictionary<string, IReadOnlyList<string>>? workflowReferences, bool standalone) =>
         [.. workflows
-            .Select(workflow => new CopilotWorkflowView
+            .Select(workflow =>
             {
-                WorkflowId = workflow.WorkflowId,
-                DisplayName = string.IsNullOrWhiteSpace(workflow.DisplayName) ? workflow.WorkflowId : workflow.DisplayName,
-                FilePath = string.IsNullOrWhiteSpace(workflow.FilePath) ? null : workflow.FilePath,
-                ConnectionReferences = [.. workflow.ConnectionReferenceLogicalNames],
-                CanEnable = workflow.CanEnable,
-                IsActivatedLocally = standalone ? null : LocallyActivated(workflow.State),
+                string[] unlisted = workflowReferences?.GetValueOrDefault(workflow.FilePath) is { } defined ? [.. defined.Except(workflow.ConnectionReferenceLogicalNames, StringComparer.OrdinalIgnoreCase)] : [];
+
+                return new CopilotWorkflowView
+                {
+                    WorkflowId = workflow.WorkflowId,
+                    DisplayName = string.IsNullOrWhiteSpace(workflow.DisplayName) ? workflow.WorkflowId : workflow.DisplayName,
+                    FilePath = string.IsNullOrWhiteSpace(workflow.FilePath) ? null : workflow.FilePath,
+                    ConnectionReferences = [.. workflow.ConnectionReferenceLogicalNames, .. unlisted],
+                    CanEnable = workflow.CanEnable && unlisted.All(name => views.Any(view => view.BoundConnectionExists && string.Equals(view.ConnectionReferenceLogicalName, name, StringComparison.OrdinalIgnoreCase))),
+                    IsActivatedLocally = standalone ? null : LocallyActivated(workflow.State),
+                };
             })
             .OrderBy(workflow => workflow.DisplayName, StringComparer.Ordinal)];
 
@@ -366,7 +500,7 @@ public sealed class SyncConnectionAdapter : ICopilotConnectionPort, IConnectorCa
     private static bool IsVerifiedBinding(AgentConnectionView view) =>
         view.BoundConnectionExists && !view.CatalogUnavailable && view.BoundConnectionId.Length > 0;
 
-    private static IReadOnlyList<CopilotConnectionView> Translate(IReadOnlyList<AgentConnectionView> views) =>
+    private static IReadOnlyList<CopilotConnectionView> Translate(IReadOnlyList<AgentConnectionView> views, IReadOnlySet<string> endUserReferences) =>
         [.. views
             .Select(view => new CopilotConnectionView
             {
@@ -378,6 +512,7 @@ public sealed class SyncConnectionAdapter : ICopilotConnectionPort, IConnectorCa
                 BoundConnectionExists = IsVerifiedBinding(view),
                 CatalogUnavailable = view.CatalogUnavailable,
                 IsDeclared = view.IsDeclared,
+                EndUserCredentialsOnly = endUserReferences.Contains(view.ConnectionReferenceLogicalName),
                 Usages = [.. view.Usages.Select(usage => new CopilotConnectionUsage
                 {
                     FilePath = usage.FilePath,

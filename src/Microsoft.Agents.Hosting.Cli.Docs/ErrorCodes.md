@@ -185,7 +185,7 @@ mean a change partially completed or its result is uncertain.
 | [14008](ErrorCodes/14008.md) | The operation needs a cloud agent that has not yet been established. |
 | [14009](ErrorCodes/14009.md) | Cloud content was pushed, but local deployment or agent records could not be fully updated. |
 | [14010](ErrorCodes/14010.md) | The draft was deployed, but the separate publish step did not complete successfully. |
-| [14011](ErrorCodes/14011.md) | Draft content was saved, but unresolved push or activation warnings prevented publication. |
+| [14011](ErrorCodes/14011.md) | Draft content was saved, but unresolved push, binding, or activation warnings prevented publication. |
 | [14012](ErrorCodes/14012.md) | A push stage failed after the target agent had been connected, created, or adopted. |
 | [14013](ErrorCodes/14013.md) | The project has no selectable MCS deployment records for the requested deployment route. |
 | [14014](ErrorCodes/14014.md) | Deployment records exist, but no explicit destination selector was provided. |

@@ -66,12 +66,82 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
         connections.ActivatedWorkflows.Add("Send mail");
         var activation = new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals);
 
-        var outcome = await activation.RunAsync(environment, _root, true, true, default);
+        var outcome = await activation.RunAsync(environment, _root, true, true, ManagedAgentFixtures.UpdateCommand, default);
 
         Assert.Equal(0, connections.BindCalls);
         Assert.Equal(preBound ? 0 : 1, outcome.UnboundConnectionCount);
         Assert.Equal(preBound ? 1 : 0, connections.StateChanges.Count);
         Assert.Equal(preBound, outcome.Activated.Contains("Send mail"));
+        string[] expected = preBound ? [] : [$"1 workflow is not running and 1 connection reference is not bound: cr_mail. Run `{ManagedAgentFixtures.UpdateCommand}` with a user profile to see and fix them."];
+        Assert.Equal(expected, outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalActivationNamesEveryReferenceStillNeedingABindingWithTheUserProfileCommand()
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var environment = await environments.ResolveAsync("env-1", default);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail"));
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_teams", "shared_teams"));
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_users", "shared_office365users") with { EndUserCredentialsOnly = true });
+
+        var outcome = await new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals).RunAsync(environment, _root, true, true, ManagedAgentFixtures.UpdateCommand, default);
+
+        Assert.Equal([$"2 connection references are not bound: cr_mail, cr_teams. Run `{ManagedAgentFixtures.UpdateCommand}` with a user profile to see and fix them."], outcome.Warnings);
+        Assert.Equal(2, outcome.UnboundConnectionCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ServicePrincipalActivationFailureAsksForAUserProfileOnlyForTheReferencesLeftUnbound(bool readFails)
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var environment = await environments.ResolveAsync("env-1", default);
+        var connections = new FakeConnectionPort
+        {
+            ReadThrows = readFails ? new InvalidOperationException("Catalog access denied.") : null,
+            ActivateThrows = readFails ? null : new InvalidOperationException("Catalog access denied."),
+        };
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail"));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "workflow-1", DisplayName = "Send mail", CanEnable = true });
+
+        var outcome = await new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals).RunAsync(environment, _root, true, true, ManagedAgentFixtures.UpdateCommand, default);
+
+        const string failure = "The workflows could not be activated after the push: Catalog access denied. Resolve the cause, then deploy again.";
+        string[] expected = readFails ? [failure] : [failure, $"1 connection reference is not bound: cr_mail. Run `{ManagedAgentFixtures.UpdateCommand}` with a user profile to see and fix them."];
+        Assert.True(outcome.Failed);
+        Assert.Equal(expected, outcome.Warnings);
+        Assert.Equal(readFails ? 0 : 1, outcome.UnboundConnectionCount);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalActivationWithoutAnUpdateCommandStillAsksForAUserProfile()
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var environment = await environments.ResolveAsync("env-1", default);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail"));
+
+        var outcome = await new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals).RunAsync(environment, _root, true, true, default);
+
+        Assert.Equal(["1 connection reference is not bound: cr_mail. Run `msagent deployment connection update` with a user profile to see and fix them."], outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalActivationWithEveryReferenceBoundAsksForTheCauseToBeResolvedRatherThanForAUserProfile()
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var environment = await environments.ResolveAsync("env-1", default);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail", "connection-1", ManagedAgentFixtures.Candidate("connection-1", owner: "operator@contoso.com")));
+        connections.Workflows.Add(new CopilotWorkflowView { WorkflowId = "workflow-1", DisplayName = "Send mail", CanEnable = true, ConnectionReferences = ["cr_mail"] });
+        connections.RefusedWorkflows.Add("Send mail could not be activated.");
+
+        var outcome = await new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals).RunAsync(environment, _root, true, true, ManagedAgentFixtures.UpdateCommand, default);
+
+        Assert.Equal(["1 workflow is not running. Resolve the cause, then deploy again.", "Send mail could not be activated."], outcome.Warnings);
     }
 
     [Theory]
@@ -86,6 +156,8 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
     [InlineData(true, false, "refused")]
     [InlineData(false, false, "unbound")]
     [InlineData(true, false, "unbound")]
+    [InlineData(false, false, "end-user")]
+    [InlineData(true, false, "end-user")]
     [InlineData(true, false, "cancel")]
     public async Task ServicePrincipalDeployUsesStoredTargetAndCheckedActorWithoutInventory(bool publish, bool identityRejected, string? activationFailure)
     {
@@ -126,13 +198,14 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
         if (activationFailure is not null)
         {
             connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail",
-                activationFailure == "unbound" ? null : "connection-1",
-                ManagedAgentFixtures.Candidate("connection-1", owner: "operator@contoso.com")));
-            connections.Workflows.Add(new CopilotWorkflowView
-            {
-                WorkflowId = "workflow-1", DisplayName = "Send mail",
-                CanEnable = activationFailure != "unbound", ConnectionReferences = ["cr_mail"],
-            });
+                activationFailure is "unbound" or "end-user" ? null : "connection-1",
+                ManagedAgentFixtures.Candidate("connection-1", owner: "operator@contoso.com")) with { EndUserCredentialsOnly = activationFailure == "end-user" });
+            if (activationFailure != "end-user")
+                connections.Workflows.Add(new CopilotWorkflowView
+                {
+                    WorkflowId = "workflow-1", DisplayName = "Send mail",
+                    CanEnable = activationFailure != "unbound", ConnectionReferences = ["cr_mail"],
+                });
             if (activationFailure == "refused")
                 connections.RefusedWorkflows.Add("Send mail could not be activated.");
         }
@@ -169,19 +242,24 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
             return;
         }
 
-        if (publish && activationFailure is not null)
+        var servicePrincipalWarning = $"1 workflow is not running and 1 connection reference is not bound: cr_mail. Run `msagent deployment connection update --project {Core.CommandLineArgument.Quote(_root)} --agent-id agent-1 --deployment-id slot-1` with a user profile to see and fix them.";
+        if (publish && activationFailure is not null and not "end-user")
         {
-            await Assert.ThrowsAsync<ManagedAgentException>(() => service.DeployAsync(request, default));
+            var failure = await Assert.ThrowsAsync<ManagedAgentException>(() => service.DeployAsync(request, default));
             Assert.Equal(1, workspaces.PushCalls);
             Assert.Equal(0, catalog.PublishCalls);
             Assert.Equal(0, connections.BindCalls);
+            Assert.Contains("which needs a user profile", failure.Remediation, StringComparison.Ordinal);
+            Assert.Equal(activationFailure == "unbound", failure.Message.Contains(servicePrincipalWarning, StringComparison.Ordinal));
             return;
         }
 
         var result = await service.DeployAsync(request, default);
 
         Assert.Equal(publish, result.Published);
-        Assert.Equal(activationFailure is not null, result.Warnings.Count > 0);
+        Assert.Equal(activationFailure is not null and not "end-user", result.Warnings.Count > 0);
+        Assert.Equal(activationFailure == "unbound", result.Warnings.Contains(servicePrincipalWarning));
+        Assert.Equal(activationFailure == "unbound" ? 1 : 0, result.UnboundConnectionCount);
         Assert.Equal(0, connections.BindCalls);
         Assert.Equal(0, inventory.ListCalls);
         Assert.Single(identity.Targets);
@@ -470,6 +548,74 @@ public sealed class ProfilePrincipalPreflightTests : IDisposable
 
         Assert.Contains(store.Calls, call => call.StartsWith("upsert:", StringComparison.Ordinal));
         Assert.Equal("ServicePrincipal", config.List(_root).Single().LastDeployedBy?.ObjectType);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalWorkflowDeployPointsAtTheUserProfileCommandForItsDeployment()
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var config = ManagedAgentFixtures.Store();
+        var id = WorkflowFixtures.Write(_root, "Example");
+        config.Add(_root, WorkflowFixtures.Record(workflowId: id.ToString()));
+        var deployment = WorkflowFixtures.Deployment();
+        ((IAgentDeploymentRegistry)config).Add(_root, deployment);
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail"));
+        var service = new WorkflowDeployService(new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(config),
+            new AgentConfigLocator(), environments, new FakeWorkflowWorkspacePort()), config, config, new FakeWorkflowStorePort(),
+            ManagedAgentFixtures.ActivationPass(connections), ManagedAgentFixtures.WorkflowStates(new FakeCopilotFileSystem()), principals, new FixedClock(ManagedAgentFixtures.Now));
+
+        var result = await service.DeployAsync(new ManagedAgentDeployRequest { Project = _root, AgentId = "wf-1", DeploymentName = "devwf", Publish = true }, default);
+
+        Assert.Contains($"1 connection reference is not bound: cr_mail. Run `msagent deployment connection update --project {Core.CommandLineArgument.Quote(_root)} --agent-id wf-1 --deployment-id {deployment.DeploymentId}` with a user profile to see and fix them.", result.Warnings);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalDraftWorkflowDeployPointsTheReferencesItLeftUnboundAtTheUserProfileCommand()
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        var config = ManagedAgentFixtures.Store();
+        var id = WorkflowFixtures.Write(_root, "Example", activated: false);
+        config.Add(_root, WorkflowFixtures.Record(workflowId: id.ToString()));
+        var deployment = WorkflowFixtures.Deployment();
+        ((IAgentDeploymentRegistry)config).Add(_root, deployment);
+        var store = new FakeWorkflowStorePort();
+        store.DeclaredConnectionReferences.Add("cr_teams");
+        store.UnboundConnectionReferencesOnPush.AddRange(["cr_teams", "cr_mail"]);
+        var service = new WorkflowDeployService(new WorkflowProjectResolver(ManagedAgentFixtures.AgentResolver(config),
+            new AgentConfigLocator(), environments, new FakeWorkflowWorkspacePort()), config, config, store,
+            ManagedAgentFixtures.ActivationPass(), ManagedAgentFixtures.WorkflowStates(new FakeCopilotFileSystem()), principals, new FixedClock(ManagedAgentFixtures.Now));
+
+        var result = await service.DeployAsync(new ManagedAgentDeployRequest { Project = _root, AgentId = "wf-1", DeploymentName = "devwf" }, default);
+
+        var command = $"msagent deployment connection update --project {Core.CommandLineArgument.Quote(_root)} --agent-id wf-1 --deployment-id {deployment.DeploymentId}";
+        Assert.Contains($"Declared 1 connection reference(s) the environment did not have, so the workflow could land: cr_teams. Run `{command}` with a user profile to bind them.", result.Warnings);
+        Assert.Contains($"1 connection reference(s) have no connection: cr_mail. Run `{command}` with a user profile to bind them.", result.Warnings);
+    }
+
+    [Fact]
+    public async Task ServicePrincipalDeployOfAnAgentTheServiceRenamedPointsTheUserProfileCommandAtTheDeployedSchema()
+    {
+        var (environments, principals, _) = await ContextAsync(AuthPrincipalType.ServicePrincipal);
+        File.WriteAllText(Path.Combine(_root, AgentConfigLocator.ProjectSettingsFileName), "schemaName: con_agent\ndisplayName: Example\n");
+        var config = ManagedAgentFixtures.Store();
+        config.Add(_root, ManagedAgentFixtures.Agent());
+        ((IAgentDeploymentRegistry)config).Add(_root, ManagedAgentFixtures.Deployment() with { DataverseUrl = CopilotTestFixtures.DataverseOrganization });
+        var workspaces = new FakeCopilotWorkspacePort { WorkspaceExists = false };
+        var attach = new RecordingAttachPort { SchemaNameReturns = "con_agent_renamed", OnAttach = () => workspaces.WorkspaceExists = true };
+        var catalog = new FakeCopilotCatalogPort();
+        var locator = CopilotTestFixtures.Locator(workspaces, new SystemCopilotFileSystem());
+        var connections = new FakeConnectionPort();
+        connections.Views.Add(ManagedAgentFixtures.Reference("cr_mail", "shared_mail"));
+        var service = new ManagedAgentDeployService(ManagedAgentFixtures.AgentResolver(config), config, config,
+            environments, locator, new CopilotWorkspaceService(workspaces, locator), ManagedAgentFixtures.Identities(),
+            attach, catalog,
+            new CopilotCatalogService(catalog, environments, locator, new FixedClock(ManagedAgentFixtures.Now), (_, _) => Task.CompletedTask),
+            principals, new WorkflowActivationPass(connections, ManagedAgentFixtures.WorkflowStates(), principals), ManagedAgentFixtures.AgentNames(), new FixedClock(ManagedAgentFixtures.Now));
+
+        var result = await service.DeployAsync(new ManagedAgentDeployRequest { Project = _root, AgentId = "agent-1", DeploymentName = "dev" }, default);
+
+        Assert.Contains($"1 connection reference is not bound: cr_mail. Run `msagent deployment connection update --project {Core.CommandLineArgument.Quote(_root)} --agent-id agent-1 --deployment-id slot-1 --schema-name con_agent_renamed` with a user profile to see and fix them.", result.Warnings);
     }
 
     [Fact]

@@ -121,7 +121,7 @@ public sealed class AgentDeploymentConnectionReferenceCreateService
             await _connections.BindAsync(environment, target.WorkspaceDirectory, [new CopilotConnectionBinding { LogicalName = logicalName, ConnectionId = connectionId }], cancellationToken).ConfigureAwait(false);
         }
 
-        diagnostics.AddRange(ConnectionReport.UnownedCandidates([item]));
+        diagnostics.AddRange(ConnectionReport.UnboundCandidates([item]));
 
         var reported = ConnectionReadinessPlanner.ToResultItem(item, null, ConnectionSelectionScope.Status(plan, group));
 

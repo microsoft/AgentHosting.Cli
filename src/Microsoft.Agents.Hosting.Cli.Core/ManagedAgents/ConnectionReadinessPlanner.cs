@@ -6,7 +6,7 @@ namespace Microsoft.Agents.Hosting.Cli.Core.ManagedAgents;
 
 /// <summary>What the planner decided for one connection reference.</summary>
 /// <param name="View">The reference the decision is about.</param>
-/// <param name="State">One of <c>bound</c>, <c>bound-unverified</c>, <c>already-bound</c>, <c>no-candidate</c>, <c>created</c>, <c>unbound</c>, or <c>undeclared</c>.</param>
+/// <param name="State">One of <c>bound</c>, <c>bound-unverified</c>, <c>already-bound</c>, <c>no-candidate</c>, <c>created</c>, <c>end-user</c>, <c>unbound</c>, or <c>undeclared</c>.</param>
 /// <param name="ConnectionId">The connection to bind, when one was chosen.</param>
 /// <param name="Candidates">The connected candidates that were considered.</param>
 public sealed record ConnectionPlanItem(CopilotConnectionView View, string State, string? ConnectionId, IReadOnlyList<CopilotConnectionCandidate> Candidates);
@@ -45,6 +45,9 @@ public static class ConnectionReadinessPlanner
     /// <summary>A connected connection could satisfy the reference, but nothing has bound it yet.</summary>
     public const string Unbound = "unbound";
 
+    /// <summary>Only tools and actions that run with end-user credentials use the reference, so each user connects at runtime and nothing has to be bound.</summary>
+    public const string EndUser = "end-user";
+
     private const string ConnectedStatus = "Connected";
 
     /// <summary>Reports what is true of one reference, proposing nothing.</summary>
@@ -66,6 +69,11 @@ public static class ConnectionReadinessPlanner
         if (!string.IsNullOrWhiteSpace(view.BoundConnectionId))
         {
             return new ConnectionPlanItem(view, AlreadyBound, view.BoundConnectionId, []);
+        }
+
+        if (view.EndUserCredentialsOnly)
+        {
+            return new ConnectionPlanItem(view, EndUser, null, connected);
         }
 
         return connected.Length == 0
@@ -94,11 +102,17 @@ public static class ConnectionReadinessPlanner
     /// <param name="view">The reference to plan for, with its candidates.</param>
     /// <param name="principal">The signed-in identity, which a connection has to belong to before it is bound without asking.</param>
     /// <returns>The decision.</returns>
-    public static ConnectionPlanItem Plan(CopilotConnectionView view, string? principal)
-    {
-        var observed = Observe(view);
+    public static ConnectionPlanItem Plan(CopilotConnectionView view, string? principal) => Plan(Observe(view), principal);
 
-        if (observed.State != Unbound)
+    /// <summary>Decides what a run that may write should do with a reference it has already observed.</summary>
+    /// <param name="observed">The reference as <see cref="Observe(CopilotConnectionView)"/> reported it.</param>
+    /// <param name="principal">The signed-in identity, which a connection has to belong to before it is bound without asking.</param>
+    /// <returns>The decision.</returns>
+    public static ConnectionPlanItem Plan(ConnectionPlanItem observed, string? principal)
+    {
+        ArgumentNullException.ThrowIfNull(observed);
+
+        if (observed.State != Unbound || observed.View.EndUserCredentialsOnly)
         {
             return observed;
         }
@@ -199,7 +213,7 @@ public static class ConnectionReadinessPlanner
     {
         ArgumentNullException.ThrowIfNull(item);
 
-        return item.State is Bound or AlreadyBound or Created;
+        return item.State is Bound or AlreadyBound or Created or EndUser;
     }
 
     /// <summary>Whether a decision binds the reference, confirmed or not, and so has to be written.</summary>
@@ -266,9 +280,9 @@ public static class ConnectionReadinessPlanner
     private static string Verified(CopilotConnectionView view, string state) =>
         state == Bound && view.CatalogUnavailable ? BoundUnverified : state;
 
-    /// <summary>Whether every reference in a plan ends up bound.</summary>
+    /// <summary>Whether every reference in a plan ends up bound or needs no binding.</summary>
     /// <param name="items">The decisions.</param>
-    /// <returns><see langword="true"/> when nothing is left unbound.</returns>
+    /// <returns><see langword="true"/> when nothing that needs a binding is left unbound.</returns>
     public static bool IsReady(IEnumerable<ConnectionPlanItem> items) => items.All(IsResolved);
 
     /// <summary>
