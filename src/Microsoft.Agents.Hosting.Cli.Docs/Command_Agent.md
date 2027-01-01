@@ -367,8 +367,8 @@ msagent agent show (--agent-id <id> | --agent-name <name>) [--environment-id <id
 
 The AMS route shows the agent (name, type, language, description, home environment, state, and last
 change), a table of its deployments (stage, kind `package` or `dev-endpoint`, state, bot, and a pending
-endpoint change), and the bots AMS keeps from deleted records of live deployments until
-`msagent agent delete` removes them.
+endpoint change), and the bots AMS keeps from deleted records of live deployments. A later deploy of the agent in
+a kept bot's environment takes the bot over, and `msagent agent delete` removes it.
 
 ## `msagent agent update` (Gated)
 
@@ -642,8 +642,19 @@ readiness remains a warning/blocker or partial deployment, and does not permit p
 
 The AMS route reads the deployment and has AMS put it live with the entity tag of that read. The result
 (`agent-deployment-deployed`) shows the deployment as AMS returned it, whether this deploy created or kept
-its Azure Bot Service instance (`bot`), the endpoint it replaced (`previousEndpoint`), and whether it
-switched the deployment between a package and a dev endpoint (`kindSwitched`).
+its Azure Bot Service instance (`bot`), whether it moved a deleted deployment's kept bot to it (`botMoved`),
+the endpoint it replaced (`previousEndpoint`), and whether it switched the deployment between a package and a
+dev endpoint (`kindSwitched`). `bot` follows what AMS reports, so a bot that AMS creates again after it was
+deleted outside AMS is `created`.
+
+A deploy also takes over what deleted live deployments of the agent keep in the target environment: AMS
+removes their hosting runtime copies right before it publishes the deployment, moves their bot of the
+deployment's Entra application id to the deployment with its channels and OAuth connections, and deletes their
+bots of other application ids once the deployment is live with its own bot. A bot moved this way is `kept`: the
+text names the deleted deployment it came from, and the JSON result carries that deployment's id as
+`deployment.botService.originDeploymentId`, which is omitted for any other bot. While a deploy of such a deleted
+deployment may still be running, or while the hosting runtime keeps its copy, the deploy fails with
+`agent-deployment-environment-in-use` ([14033](ErrorCodes/14033.md)) and AMS's reason.
 
 The first deploy of an App Registration or Blueprint deployment returns the federated identity credential
 that lets the agent sign in as the deployment's Entra application without a secret. A deploy returns it
@@ -660,8 +671,15 @@ shell elsewhere. A Blueprint deployment's Entra id is the agent identity created
 the blueprint holds the credential, so for Blueprint the command names `<blueprint-application-id>` for you
 to replace with that blueprint's application id. Without a credential, the output is unchanged.
 
-A Default deployment returns no credential: its first deploy has AMS create the Default identity, and the
-result shows the Entra application id and managed identity AMS created.
+A Default deployment returns no credential: its first deploy has AMS create the Default identity and bind
+the deployment to an Azure Bot Service instance whose application is that identity, and the result shows the
+Entra application id, the managed identity, and the bot. AMS creates the bot, except where a deleted deployment
+of the agent kept a bot of that identity in the environment: the deploy then keeps that bot with its channels
+and OAuth connections. The agent is reached as for the other types:
+add a Direct Line site and get a token with
+[`msagent deployment channel token`](Command_Deployment_Channel.md#msagent-deployment-channel-token), or
+build a Teams app whose bot id is the Entra application id that
+[`msagent deployment show`](Command_Deployment.md#msagent-deployment-show) prints.
 
 ## `msagent agent share` - MCS-specific
 

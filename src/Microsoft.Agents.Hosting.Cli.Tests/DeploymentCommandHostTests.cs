@@ -567,11 +567,13 @@ public class DeploymentCommandHostTests
         Assert.Empty(handlers.Requests);
     }
 
-    [Fact]
-    public void DeploymentDelete_AmsRoute_BindsTheConsentAndSaysWhatKeepsRunning()
+    [Theory]
+    [InlineData("22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333", "Still running: the deployment keeps answering in environment 33333333-3333-3333-3333-333333333333. A later deploy of the agent in this environment takes it over, and `msagent agent delete` removes it.")]
+    [InlineData("76728033-a289-e1ae-b543-f0e8bb429cf9", "76728033-A289-E1AE-B543-F0E8BB429CF9", "Stopped answering: the deployment no longer answers in environment 76728033-A289-E1AE-B543-F0E8BB429CF9; AMS keeps AHRG's copy. A later deploy of the agent in this environment takes it over, and `msagent agent delete` removes it.")]
+    public void DeploymentDelete_AmsRoute_BindsTheConsentAndSaysWhetherTheDeploymentStillAnswers(string homeEnvironmentId, string targetEnvironmentId, string deletedLiveDeploymentLine)
     {
         var ops = new FakeOperations();
-        var handlers = new RecordingAmsHandlers();
+        var handlers = new RecordingAmsHandlers { Deployment = FakeOperations.CreateStubDeploymentRecord() with { HomeEnvironmentId = homeEnvironmentId, TargetEnvironmentId = targetEnvironmentId } };
 
         var (exitCode, stdout, stderr) = RunAms(ops, handlers, "deployment", "delete", "-aid", AmsAgentId, "-dn", "dev-proof", "--non-interactive");
 
@@ -581,9 +583,7 @@ public class DeploymentCommandHostTests
         Assert.Equal((AmsAgentId, "dev-proof", true), (request.AgentId, request.DeploymentName, request.NonInteractive));
         Assert.Null(ops.LastDeleteDeploymentRequest);
         Assert.Null(ops.LastAgentDeploymentDeleteRequest);
-        var lines = NormalizeLines(stdout).Split('\n');
-        Assert.Equal($"Deployment record dev-proof ({AmsDeploymentId}) deleted.", lines[0]);
-        Assert.StartsWith("Still running: the deployment keeps answering in environment 33333333-3333-3333-3333-333333333333", lines[1], StringComparison.Ordinal);
+        Assert.Equal([$"Deployment record dev-proof ({AmsDeploymentId}) deleted.", deletedLiveDeploymentLine], NormalizeLines(stdout).Split('\n'));
     }
 
     [Theory]

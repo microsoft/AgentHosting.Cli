@@ -142,5 +142,5 @@ public sealed class AgentDeployException : AgentHostingException
                 serviceRequestId),
             ExitCodes.Failure,
             "deployment-deleting",
-            $"Finish the deletion with `msagent deployment delete --agent-id <agent-id> --deployment-id {deploymentId ?? "<deployment-id>"}`, or with `msagent agent delete` when the whole agent is being deleted. The hosting runtime keeps a deleted deployment for now, so use a deployment in another target environment afterwards.");
+            $"Finish the deletion with `msagent deployment delete --agent-id <agent-id> --deployment-id {deploymentId ?? "<deployment-id>"}`, or with `msagent agent delete` when the whole agent is being deleted. A later deploy of the agent in that environment takes over what the deleted deployment keeps there.");
 }

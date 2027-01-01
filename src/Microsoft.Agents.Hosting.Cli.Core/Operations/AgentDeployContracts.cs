@@ -70,6 +70,10 @@ public sealed record AgentDeploymentBotService
     public string? Location { get; init; }
     public string? Sku { get; init; }
     public string? Endpoint { get; init; }
+
+    /// <summary>The deleted deployment of the agent that the bot is named after, or null for a bot named after this deployment.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginDeploymentId { get; init; }
 }
 
 /// <summary>The federated identity credential that PPMI issued for a deployment's Entra application or blueprint, as AMS returns it.</summary>
@@ -154,7 +158,7 @@ public sealed record AgentDeploymentAmsRecord
         .. PackageLines(),
         $"  endpoint: {Endpoint ?? "none deployed yet"}",
         .. EndpointChangePending ? [$"  requested endpoint: {RequestedEndpoint}, not deployed yet; {PendingEndpointStep}."] : Array.Empty<string>(),
-        BotService is null ? "  Azure Bot Service: none" : $"  Azure Bot Service: {BotService.Name}, app {BotService.MsaAppId}",
+        BotService is null ? "  Azure Bot Service: none" : $"  Azure Bot Service: {BotService.Name}, app {BotService.MsaAppId}{(BotService.OriginDeploymentId is { } originDeploymentId ? $", named after deleted deployment {originDeploymentId}" : string.Empty)}",
         .. ManagedIdentityId is null ? Array.Empty<string>() : [$"  managed identity: {ManagedIdentityId}"],
     ];
 
@@ -236,12 +240,12 @@ public sealed record AgentDeploymentAmsDeleteResult : ITextGridRenderable
     public required string Status { get; init; }
     public required AgentDeploymentAmsRecord Deployment { get; init; }
 
-    /// <summary>Whether the deployment was live, so it keeps running after its record is removed.</summary>
+    /// <summary>Whether the deployment was live when its record was removed.</summary>
     public bool WasLive { get; init; }
 
     /// <inheritdoc />
     public IReadOnlyList<string> ToTextLines() => Status == DeletedStatus
-        ? [$"Deployment record {Deployment.DeploymentName} ({Deployment.DeploymentId}) deleted.", .. WasLive ? [AgentAmsConfirmation.StillRunningLine(Deployment)] : Array.Empty<string>()]
+        ? [$"Deployment record {Deployment.DeploymentName} ({Deployment.DeploymentId}) deleted.", .. WasLive ? [AgentAmsConfirmation.DeletedLiveDeploymentLine(Deployment)] : Array.Empty<string>()]
         : AgentAmsConfirmation.StoppedLines(Status, Deployment.DeploymentName);
 }
 
@@ -254,7 +258,7 @@ public sealed record AgentDeployResult : ITextGridRenderable
     /// <summary>The bot value when this deploy created the deployment's bot.</summary>
     public const string BotCreated = "created";
 
-    /// <summary>The bot value when the deployment kept the bot it had.</summary>
+    /// <summary>The bot value when the deployment kept the bot it had or one that AMS took over from a deleted deployment of the agent.</summary>
     public const string BotKept = "kept";
 
     /// <summary>The bot value when AMS bound no bot to the deployment.</summary>
@@ -266,6 +270,9 @@ public sealed record AgentDeployResult : ITextGridRenderable
 
     /// <summary>What happened to the deployment's bot: <see cref="BotCreated"/>, <see cref="BotKept"/> or <see cref="BotNone"/>.</summary>
     public required string Bot { get; init; }
+
+    /// <summary>Whether AMS reported that this deploy moved to the deployment the bot that a deleted deployment of the agent kept, with its channels and OAuth connections.</summary>
+    public bool BotMoved { get; init; }
 
     /// <summary>The endpoint deployed before this deploy, when this deploy changed it.</summary>
     public string? PreviousEndpoint { get; init; }
@@ -286,7 +293,7 @@ public sealed record AgentDeployResult : ITextGridRenderable
         Bot switch
         {
             BotCreated => $"Azure Bot Service: created {Deployment.BotService?.Name}.",
-            BotKept => $"Azure Bot Service: kept {Deployment.BotService?.Name}.",
+            BotKept => $"Azure Bot Service: kept {Deployment.BotService?.Name}{(BotMoved ? $" from deleted deployment {Deployment.BotService?.OriginDeploymentId}, with its channels and OAuth connections" : string.Empty)}.",
             _ => "Azure Bot Service: none; AMS bound no bot to this deployment.",
         },
         .. FederatedIdentityCredential is null ? Array.Empty<string>() : FederatedIdentityCredential.SetupLines(Deployment),

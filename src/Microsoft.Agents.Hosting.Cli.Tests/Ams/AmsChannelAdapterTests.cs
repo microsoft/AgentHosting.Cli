@@ -287,6 +287,15 @@ public sealed class AmsChannelAdapterTests
         Assert.DoesNotContain("fake-telegram-token", exception.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task DeploymentBotServiceRequired_GivesTheNextStepForADeploymentThatNeverGotABotAndForOneWhoseBotWasDeletedOutsideAms()
+    {
+        var exception = await Assert.ThrowsAsync<AgentDeployException>(() => Invoke(Adapter(Handler(HttpStatusCode.Conflict, """{"error":{"code":"DeploymentBotServiceRequired","message":"private-response-detail"}}"""), ReadAndUpdateTokens()), "list"));
+
+        Assert.Equal("deployment-has-no-bot", exception.ErrorKind);
+        Assert.Equal("Check the deployment's state and bot with `msagent deployment show`. When it shows no bot, the deployment never got one: if it is not deployed yet, `msagent agent deploy` gives it one; if it is deployed, Azure Bot Service is not set up for AMS in its target environment, so ask the AMS team to set it up, then deploy again. When it shows a bot, that bot was deleted outside AMS: `msagent agent deploy` creates a new one without the deleted bot's channels and OAuth connections, so add them again.", exception.Remediation);
+    }
+
     [Theory]
     [InlineData("https://slack.com/oauth/v2/authorize?client_id=1&state=a", "https://slack.com/oauth/v2/authorize?client_id=1&state=a")]
     [InlineData("http://slack.com/oauth/v2/authorize?client_id=1", null)]

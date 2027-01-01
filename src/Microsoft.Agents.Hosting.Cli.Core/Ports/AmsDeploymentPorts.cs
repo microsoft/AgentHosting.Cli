@@ -43,6 +43,15 @@ public sealed record AmsDeploymentResult
     /// <summary>The identity type whose application AMS creates at the first deploy.</summary>
     public const string DefaultIdentityType = "Default";
 
+    /// <summary>The bot outcome of a deploy that created the deployment's bot.</summary>
+    public const string CreatedBotServiceOutcome = "Created";
+
+    /// <summary>The bot outcome of a deploy that kept the bot that already belonged to the deployment.</summary>
+    public const string AdoptedBotServiceOutcome = "Adopted";
+
+    /// <summary>The bot outcome of a deploy that moved to the deployment the bot that a deleted deployment of the agent kept.</summary>
+    public const string MovedBotServiceOutcome = "Moved";
+
     public string? ClientRequestId { get; init; }
     public string? ServiceRequestId { get; init; }
     public required string DeploymentId { get; init; }
@@ -85,6 +94,9 @@ public sealed record AmsDeploymentResult
     /// <summary>The federated identity credential AMS returns once, from the first deploy of an App Registration or Blueprint deployment.</summary>
     public AgentDeploymentFederatedIdentityCredential? FederatedIdentityCredential { get; init; }
     public AgentDeploymentBotService? BotService { get; init; }
+
+    /// <summary>What the deploy that returned the deployment did to its bot, Created, Adopted or Moved, or null from the other routes and from AMS releases that do not report it.</summary>
+    public string? BotServiceOutcome { get; init; }
 
     /// <summary>Whether the deployment runs, or is being put live, in its target environment.</summary>
     public bool IsLive => State is DeployingState or DeployedState;

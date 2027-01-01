@@ -24,6 +24,7 @@ public sealed class AmsDeploymentAdapterTests
     private const string EntityTag = "\"0x8DE1\"";
     private const string TunnelEndpoint = "https://contoso-3978.usw2.devtunnels.ms/api/messages";
     private const string ManagedIdentity = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    private const string OriginDeployment = "79797979-7979-7979-7979-797979797979";
     private const string DeploymentsRoute = $"https://api.powerplatform.com/agenthosting/environments/{Home}/agents/{Agent}/deployments";
     private static readonly string Digest = new('a', 64);
 
@@ -363,6 +364,33 @@ public sealed class AmsDeploymentAdapterTests
     }
 
     [Theory]
+    [InlineData($"A deploy of deleted deployment '{OriginDeployment}' of this agent may still be running in environment '{Target}'; deploy again after 2026-12-17T04:10:00Z.")]
+    [InlineData($"Deleted deployment '{OriginDeployment}' of this agent still holds environment '{Target}'.")]
+    [InlineData(null)]
+    public async Task Deploy_AnEnvironmentThatADeletedDeploymentStillHolds_ShowsAmsOwnMessageMadeSafe(string? serviceMessage)
+    {
+        var handler = new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.Conflict, new JsonObject { ["error"] = new JsonObject { ["code"] = "DeploymentEnvironmentInUse", ["message"] = serviceMessage is null ? null : serviceMessage + "\u001b[2J" } }.ToJsonString()));
+
+        var exception = await Assert.ThrowsAsync<AgentDeployException>(() => Adapter(handler, ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default));
+
+        Assert.Equal("agent-deployment-environment-in-use", exception.ErrorKind);
+        Assert.Equal(ExitCodes.Failure, exception.ExitCode);
+        Assert.Contains($"AMS could not put the deployment live: {serviceMessage ?? "a deleted deployment of this agent still holds the target environment."}", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", exception.Message, StringComparison.Ordinal);
+        Assert.Equal("Run `msagent agent deploy` again after the time the message names. When it names no time, the hosting runtime kept the deleted deployment's copy: use a deployment in another target environment, or delete the agent with `msagent agent delete`.", exception.Remediation);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Deploy_ARuntimeThatHoldsAnotherDeployment_SaysWhatEndsItWhetherTheTakeoverIsOnOrOff()
+    {
+        var exception = await Assert.ThrowsAsync<AgentDeployException>(() => Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.Conflict, """{"error":{"code":"PreconditionFailed"}}""")), ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default));
+
+        Assert.Equal("agent-deployment-conflict", exception.ErrorKind);
+        Assert.Equal("The hosting runtime keeps one deployment per agent and environment, and a deploy takes over only what deleted deployments of this agent keep there. Use a deployment in another target environment, or delete the agent with `msagent agent delete`.", exception.Remediation);
+    }
+
+    [Theory]
     [InlineData("read", HttpStatusCode.NotFound)]
     [InlineData("create", HttpStatusCode.NotFound)]
     [InlineData("update", HttpStatusCode.NotFound)]
@@ -436,6 +464,7 @@ public sealed class AmsDeploymentAdapterTests
     [InlineData("null")]
     [InlineData("absent")]
     [InlineData("full")]
+    [InlineData("named-after-deleted-deployment")]
     [InlineData("required-only")]
     public async Task Read_ParsesTheBotServiceBinding(string shape)
     {
@@ -448,8 +477,12 @@ public sealed class AmsDeploymentAdapterTests
             case "full":
                 body["botService"] = JsonNode.Parse(BotServiceBody);
                 break;
+            case "named-after-deleted-deployment":
+                body["botService"] = JsonNode.Parse(BotServiceBody);
+                body["botService"]!["originDeploymentId"] = OriginDeployment;
+                break;
             case "required-only":
-                body["botService"] = new JsonObject { ["resourceId"] = ExpectedBotService.ResourceId, ["name"] = ExpectedBotService.Name, ["msaAppId"] = Entra, ["msaAppType"] = null, ["msaAppTenantId"] = "", ["location"] = " " };
+                body["botService"] = new JsonObject { ["resourceId"] = ExpectedBotService.ResourceId, ["name"] = ExpectedBotService.Name, ["msaAppId"] = Entra, ["msaAppType"] = null, ["msaAppTenantId"] = "", ["location"] = " ", ["originDeploymentId"] = " " };
                 break;
         }
 
@@ -460,6 +493,7 @@ public sealed class AmsDeploymentAdapterTests
         var expected = shape switch
         {
             "full" => ExpectedBotService,
+            "named-after-deleted-deployment" => ExpectedBotService with { OriginDeploymentId = OriginDeployment },
             "required-only" => new AgentDeploymentBotService { ResourceId = ExpectedBotService.ResourceId, Name = ExpectedBotService.Name, MsaAppId = Entra },
             _ => null,
         };
@@ -475,6 +509,7 @@ public sealed class AmsDeploymentAdapterTests
     [InlineData("""{"resourceId":"private-response-detail","name":"n"}""")]
     [InlineData("""{"resourceId":"private-response-detail","name":"n","msaAppId":" "}""")]
     [InlineData("""{"resourceId":"private-response-detail","name":"n","msaAppId":"a","endpoint":{}}""")]
+    [InlineData("""{"resourceId":"private-response-detail","name":"n","msaAppId":"a","originDeploymentId":42}""")]
     public async Task Deploy_AMalformedBotServiceBinding_IsRejected(string binding)
     {
         var body = JsonNode.Parse(DeploymentBody)!.AsObject();
@@ -485,6 +520,38 @@ public sealed class AmsDeploymentAdapterTests
 
         Assert.Equal("invalid-ams-response", exception.ErrorKind);
         Assert.DoesNotContain("private-response-detail", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("\"Created\"", AmsDeploymentResult.CreatedBotServiceOutcome)]
+    [InlineData("\"Adopted\"", AmsDeploymentResult.AdoptedBotServiceOutcome)]
+    [InlineData("\"Moved\"", AmsDeploymentResult.MovedBotServiceOutcome)]
+    [InlineData("\"Replaced\"", "Replaced")]
+    [InlineData("\" \"", null)]
+    [InlineData("null", null)]
+    [InlineData(null, null)]
+    public async Task Deploy_ReadsTheBotServiceOutcomeAmsReports(string? botServiceOutcome, string? expected)
+    {
+        var body = JsonNode.Parse(DeploymentBody)!.AsObject();
+        body["botService"] = JsonNode.Parse(BotServiceBody);
+        if (botServiceOutcome is not null)
+        {
+            body["botServiceOutcome"] = JsonNode.Parse(botServiceOutcome);
+        }
+
+        Assert.Equal(expected, (await Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body.ToJsonString())), ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default)).BotServiceOutcome);
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("{}")]
+    [InlineData("true")]
+    public async Task Deploy_ABotServiceOutcomeThatIsNotAString_IsRejected(string botServiceOutcome)
+    {
+        var body = JsonNode.Parse(DeploymentBody)!.AsObject();
+        body["botServiceOutcome"] = JsonNode.Parse(botServiceOutcome);
+
+        Assert.Equal("invalid-ams-response", (await Assert.ThrowsAsync<AgentDeployException>(() => Adapter(new CapturingPackageHandler(_ => FakeHttpResponse.Json(HttpStatusCode.OK, body.ToJsonString())), ReadAndUpdateTokens()).DeployAsync(DeployRequest(), default))).ErrorKind);
     }
 
     [Fact]

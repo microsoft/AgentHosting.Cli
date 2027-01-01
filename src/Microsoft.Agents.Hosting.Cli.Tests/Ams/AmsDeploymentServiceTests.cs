@@ -12,6 +12,9 @@ namespace Microsoft.Agents.Hosting.Cli.Tests.Ams;
 
 public sealed class AmsDeploymentServiceTests
 {
+    private const string TakeoverOfIt = "A later deploy of the agent in this environment takes it over, and `msagent agent delete` removes it.";
+    private const string TakeoverOfThem = "A later deploy of the agent in this environment takes them over, and `msagent agent delete` removes them.";
+
     [Fact]
     public async Task Create_WritesARecordOnlyWithTheAgentsLanguage()
     {
@@ -243,6 +246,16 @@ public sealed class AmsDeploymentServiceTests
     }
 
     [Fact]
+    public async Task Show_ABotNamedAfterADeletedDeployment_NamesThatDeploymentWithoutClaimingTheBotWasKept()
+    {
+        var result = await Service(new FakeAmsAgentTransport(), new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { BotService = Bot() with { OriginDeploymentId = OtherDeployment } }] }).ShowAsync(new AgentDeploymentAmsShowRequest { AgentId = Agent, DeploymentId = Deployment }, default);
+
+        Assert.Equal(OtherDeployment, result.Deployment.BotService?.OriginDeploymentId);
+        Assert.Contains($"  Azure Bot Service: ams-bot-1, app {Entra}, named after deleted deployment {OtherDeployment}", result.ToTextLines());
+        Assert.DoesNotContain(result.ToTextLines(), line => line.Contains("kept", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Show_ADeploymentWithAStoredCredential_PrintsItWithTheCommandThatAddsIt()
     {
         var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord() with { ManagedIdentityId = ManagedIdentity, FederatedIdentityCredential = FederatedCredential() }] };
@@ -397,23 +410,57 @@ public sealed class AmsDeploymentServiceTests
     }
 
     [Theory]
-    [InlineData(AmsDeploymentResult.DeployedState)]
-    [InlineData(AmsDeploymentResult.DeployingState)]
-    public async Task Delete_ALiveRecord_AsksForItsNameAfterSayingWhatKeepsRunning(string state)
+    [InlineData(AmsDeploymentResult.DeployedState, TargetEnvironment, false, true, RuntimeEndpoint, $"Still running: the deployment keeps answering in environment {TargetEnvironment} through its Azure Bot Service instance ams-bot-1. {TakeoverOfIt}")]
+    [InlineData(AmsDeploymentResult.DeployingState, TargetEnvironment, false, true, RuntimeEndpoint, $"May still be answering: its last deploy is still running or failed, so whether the deployment still answers in environment {TargetEnvironment} through its Azure Bot Service instance ams-bot-1 depends on how far that deploy got. {TakeoverOfIt}")]
+    [InlineData(AmsDeploymentResult.DeployingState, HomeEnvironment, false, true, RuntimeEndpoint, $"May still be answering: its last deploy is still running or failed, so whether the deployment still answers in environment {HomeEnvironment} through its Azure Bot Service instance ams-bot-1 depends on how far that deploy got. {TakeoverOfIt}")]
+    [InlineData(AmsDeploymentResult.DeployingState, HomeEnvironment, false, false, null, $"May still be answering: its last deploy is still running or failed, so whether the deployment still answers in environment {HomeEnvironment} depends on how far that deploy got. {TakeoverOfIt}")]
+    [InlineData(AmsDeploymentResult.DeployedState, HomeEnvironment, false, false, null, $"Stopped answering: the deployment no longer answers in environment {HomeEnvironment}; AMS keeps AHRG's copy. {TakeoverOfIt}")]
+    [InlineData(AmsDeploymentResult.DeployedState, HomeEnvironment, false, true, RuntimeEndpoint, $"Stopped answering: the deployment no longer answers in environment {HomeEnvironment}; AMS keeps its Azure Bot Service instance ams-bot-1 and AHRG's copy. {TakeoverOfThem}")]
+    [InlineData(AmsDeploymentResult.DeployedState, HomeEnvironment, false, true, null, $"Stopped answering: the deployment no longer answers in environment {HomeEnvironment}; AMS keeps its Azure Bot Service instance ams-bot-1 and AHRG's copy. {TakeoverOfThem}")]
+    [InlineData(AmsDeploymentResult.DeployedState, HomeEnvironment, false, true, TunnelEndpoint, $"Still running: the deployment keeps answering in environment {HomeEnvironment} through its Azure Bot Service instance ams-bot-1. {TakeoverOfIt}")]
+    [InlineData(AmsDeploymentResult.DeployedState, HomeEnvironment, true, true, RuntimeEndpoint, $"Still running: the deployment keeps answering in environment {HomeEnvironment} through its Azure Bot Service instance ams-bot-1. {TakeoverOfIt}")]
+    public async Task Delete_ALiveRecord_AsksForItsNameAfterSayingWhetherItStillAnswersAndWhatEndsWhatAmsKeeps(string state, string targetEnvironmentId, bool isDevEndpoint, bool hasBot, string? botEndpoint, string deletedLiveDeploymentLine)
     {
         var prompt = new ScriptedConfirmationPrompt();
-        var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: state)] };
+        var deployments = new FakeAmsDeploymentTransport { Deployments = [DeploymentRecord(state: state) with { TargetEnvironmentId = targetEnvironmentId, IsCustomEndpoint = isDevEndpoint, BotService = hasBot ? Bot() with { Endpoint = botEndpoint } : null }] };
 
         var result = await Service(new FakeAmsAgentTransport(), deployments, prompt).DeleteAsync(new AgentDeploymentAmsDeleteRequest { AgentId = Agent, DeploymentName = "dev-proof" }, default);
 
         Assert.Equal("dev-proof", prompt.LastExpected);
         Assert.StartsWith($"About to delete the record of live deployment dev-proof ({Deployment}).", prompt.LastDetail, StringComparison.Ordinal);
-        Assert.Contains($"Still running: the deployment keeps answering in environment {TargetEnvironment} through its Azure Bot Service instance ams-bot-1.", prompt.LastDetail, StringComparison.Ordinal);
-        Assert.Contains("Until `msagent agent delete` removes it", prompt.LastDetail, StringComparison.Ordinal);
+        Assert.Contains(deletedLiveDeploymentLine, prompt.LastDetail, StringComparison.Ordinal);
+        Assert.Contains("Until then, its channels and OAuth connections cannot be changed and AMS issues no new Direct Line tokens for it.", prompt.LastDetail, StringComparison.Ordinal);
         Assert.Equal(["list", "delete"], deployments.Calls);
         Assert.True(result.WasLive);
         Assert.Equal(AgentDeploymentAmsDeleteResult.DeletedStatus, result.Status);
-        Assert.Equal([$"Deployment record dev-proof ({Deployment}) deleted.", $"Still running: the deployment keeps answering in environment {TargetEnvironment} through its Azure Bot Service instance ams-bot-1."], result.ToTextLines());
+        Assert.Equal([$"Deployment record dev-proof ({Deployment}) deleted.", deletedLiveDeploymentLine], result.ToTextLines());
+    }
+
+    [Fact]
+    public async Task Delete_AfterAFailedSwitchOfAHomeEnvironmentDevEndpointDeploymentToAPackage_DoesNotClaimItStoppedAnswering()
+    {
+        var records = new List<AmsDeploymentResult> { DevEndpointRecord(TunnelEndpoint, TunnelEndpoint) with { TargetEnvironmentId = HomeEnvironment, BotService = Bot() with { Endpoint = TunnelEndpoint } } };
+        var deployments = new FakeAmsDeploymentTransport
+        {
+            Deployments = records,
+            OnDeploy = _ =>
+            {
+                records[0] = DeploymentRecord(state: AmsDeploymentResult.DeployingState) with { TargetEnvironmentId = HomeEnvironment, RuntimeEndpoint = null, BotService = Bot() with { Endpoint = TunnelEndpoint }, ETag = "W/\"deployment-2\"" };
+                throw AgentDeployException.ServiceRejected("The deploy failed before Azure Bot Service was updated.", ExitCodes.Failure, "deploy-failed", "Try again.");
+            },
+        };
+        var prompt = new ScriptedConfirmationPrompt();
+        var hedgedLine = $"May still be answering: its last deploy is still running or failed, so whether the deployment still answers in environment {HomeEnvironment} through its Azure Bot Service instance ams-bot-1 depends on how far that deploy got. {TakeoverOfIt}";
+
+        await Assert.ThrowsAsync<AgentDeployException>(() => new AgentDeployService(Resolver(new FakeAmsAgentTransport(), deployments), deployments).DeployAsync(new AgentDeployRequest { AgentId = Agent, DeploymentId = Deployment, CommitId = Commit }, default));
+        var result = await Service(new FakeAmsAgentTransport(), deployments, prompt).DeleteAsync(new AgentDeploymentAmsDeleteRequest { AgentId = Agent, DeploymentId = Deployment }, default);
+
+        Assert.Equal(["read", "deploy", "read", "delete"], deployments.Calls);
+        Assert.Equal("W/\"deployment-2\"", Assert.IsType<AmsDeploymentDeleteTransportRequest>(deployments.Requests[3]).ETag);
+        Assert.Contains(hedgedLine, prompt.LastDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain("Stopped answering", prompt.LastDetail, StringComparison.Ordinal);
+        Assert.True(result.WasLive);
+        Assert.Equal([$"Deployment record dev-proof ({Deployment}) deleted.", hedgedLine], result.ToTextLines());
     }
 
     [Theory]
